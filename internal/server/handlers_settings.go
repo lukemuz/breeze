@@ -1,0 +1,171 @@
+package server
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/lukemuz/breeze/internal/config"
+)
+
+type settingsPatch struct {
+	Provider              *config.ProviderKind `json:"provider"`
+	OpenRouterModel       *string              `json:"openrouter_model"`
+	OpenRouterAPIKey      *string              `json:"openrouter_api_key"`
+	ClearOpenRouterAPIKey bool                 `json:"clear_openrouter_api_key"`
+	LocalBaseURL          *string              `json:"local_base_url"`
+	LocalModel            *string              `json:"local_model"`
+	CompanionName         *string              `json:"companion_name"`
+	WorkspaceRoot         *string              `json:"workspace_root"`
+	ToggleWorker          *struct {
+		ID              string             `json:"id"`
+		Enabled         *bool              `json:"enabled"`
+		Mode            *config.WorkerMode `json:"mode"`
+		RequireApproval *bool              `json:"require_approval"`
+	} `json:"toggle_worker"`
+	Notify *struct {
+		NtfyURL        *string `json:"ntfy_url"`
+		NtfyToken      *string `json:"ntfy_token"`
+		ClearNtfyToken bool    `json:"clear_ntfy_token"`
+		IncludeDetails *bool   `json:"include_details"`
+		QuietStart     *string `json:"quiet_start"`
+		QuietEnd       *string `json:"quiet_end"`
+	} `json:"notify"`
+}
+
+func (s *Server) handleSettingsGet(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.engine.Settings.Get().Public())
+}
+
+func validClock(v string) bool {
+	if v == "" {
+		return true
+	}
+	_, err := time.Parse("15:04", v)
+	return err == nil
+}
+
+func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
+	var req settingsPatch
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// Validate before mutating.
+	var workspace string
+	if req.WorkspaceRoot != nil {
+		ws := strings.TrimSpace(*req.WorkspaceRoot)
+		if strings.HasPrefix(ws, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				ws = filepath.Join(home, ws[2:])
+			}
+		}
+		abs, err := filepath.Abs(ws)
+		if err != nil || ws == "" {
+			writeError(w, http.StatusBadRequest, "workspace_root must be a directory path")
+			return
+		}
+		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace_root %q is not an existing directory", abs))
+			return
+		}
+		workspace = abs
+	}
+	if req.Provider != nil {
+		switch *req.Provider {
+		case config.ProviderOpenRouter, config.ProviderLocal, config.ProviderMock:
+		default:
+			writeError(w, http.StatusBadRequest, "provider must be openrouter, local or mock")
+			return
+		}
+	}
+	if req.ToggleWorker != nil && req.ToggleWorker.Mode != nil {
+		switch *req.ToggleWorker.Mode {
+		case config.WorkerModeReadOnly, config.WorkerModePlan, config.WorkerModeAcceptEdits:
+		default:
+			writeError(w, http.StatusBadRequest, "worker mode must be read-only, plan or accept-edits")
+			return
+		}
+	}
+	if n := req.Notify; n != nil {
+		if (n.QuietStart != nil && !validClock(strings.TrimSpace(*n.QuietStart))) || (n.QuietEnd != nil && !validClock(strings.TrimSpace(*n.QuietEnd))) {
+			writeError(w, http.StatusBadRequest, "quiet hours must be HH:MM (24h)")
+			return
+		}
+		if n.NtfyURL != nil && strings.TrimSpace(*n.NtfyURL) != "" {
+			u := strings.TrimSpace(*n.NtfyURL)
+			if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+				writeError(w, http.StatusBadRequest, "ntfy_url must start with https:// (or http:// for a local server)")
+				return
+			}
+		}
+	}
+
+	set := func(dst *string, v *string) {
+		if v != nil && strings.TrimSpace(*v) != "" {
+			*dst = strings.TrimSpace(*v)
+		}
+	}
+	updated, err := s.engine.Settings.Update(func(cfg *config.Settings) {
+		if req.Provider != nil {
+			cfg.Provider = *req.Provider
+		}
+		set(&cfg.OpenRouterModel, req.OpenRouterModel)
+		set(&cfg.OpenRouterAPIKey, req.OpenRouterAPIKey)
+		if req.ClearOpenRouterAPIKey {
+			cfg.OpenRouterAPIKey = ""
+		}
+		set(&cfg.LocalBaseURL, req.LocalBaseURL)
+		set(&cfg.LocalModel, req.LocalModel)
+		set(&cfg.CompanionName, req.CompanionName)
+		if workspace != "" {
+			cfg.WorkspaceRoot = workspace
+		}
+		if t := req.ToggleWorker; t != nil && t.ID != "" {
+			cur := cfg.Workers[t.ID]
+			if cur.Mode == "" {
+				cur.Mode = config.WorkerModeReadOnly
+			}
+			if t.Enabled != nil {
+				cur.Enabled = *t.Enabled
+			}
+			if t.Mode != nil {
+				cur.Mode = *t.Mode
+			}
+			if t.RequireApproval != nil {
+				cur.RequireApproval = *t.RequireApproval
+			}
+			if cfg.Workers == nil {
+				cfg.Workers = map[string]config.WorkerConfig{}
+			}
+			cfg.Workers[t.ID] = cur
+		}
+		if n := req.Notify; n != nil {
+			if n.NtfyURL != nil {
+				cfg.Notify.NtfyURL = strings.TrimSpace(*n.NtfyURL)
+			}
+			set(&cfg.Notify.NtfyToken, n.NtfyToken)
+			if n.ClearNtfyToken {
+				cfg.Notify.NtfyToken = ""
+			}
+			if n.IncludeDetails != nil {
+				cfg.Notify.IncludeDetails = *n.IncludeDetails
+			}
+			if n.QuietStart != nil {
+				cfg.Notify.QuietStart = strings.TrimSpace(*n.QuietStart)
+			}
+			if n.QuietEnd != nil {
+				cfg.Notify.QuietEnd = strings.TrimSpace(*n.QuietEnd)
+			}
+		}
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, map[string]any{"settings": updated.Public()})
+}

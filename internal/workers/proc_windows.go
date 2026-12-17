@@ -1,0 +1,12 @@
+//go:build windows
+
+package workers
+
+import (
+	"os/exec"
+	"time"
+)
+
+func configureProcess(cmd *exec.Cmd) {
+	cmd.WaitDelay = 5 * time.Second
+}

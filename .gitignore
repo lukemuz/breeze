@@ -1,0 +1,13 @@
+# Build outputs
+/bin/
+/src-tauri/target/
+/src-tauri/binaries/
+/src-tauri/gen/schemas/
+/ui/dist/
+/ui/node_modules/
+*.tsbuildinfo
+
+# Local state / editor noise
+.DS_Store
+*.tmp
+.env

@@ -1,0 +1,233 @@
+// Package server exposes breezed over HTTP and WebSocket.
+//
+// Every /api/* route except /api/health requires the bearer token. The token
+// may be passed as a query parameter only on the WebSocket endpoint, because
+// browsers cannot set headers on WebSocket upgrades. CORS is answered only for
+// known origins (the Tauri shell, the Vite dev server, same-origin, and any
+// configured extras); there is no wildcard.
+package server
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/lukemuz/breeze/internal/engine"
+)
+
+// DefaultAllowedOrigins are the browser origins allowed to call the API.
+var DefaultAllowedOrigins = []string{
+	"tauri://localhost",
+	"http://tauri.localhost",
+	"https://tauri.localhost",
+	"http://localhost:5173",
+	"http://127.0.0.1:5173",
+}
+
+// Options configures a Server.
+type Options struct {
+	// Token is the required bearer token. It must not be empty.
+	Token string
+	// StaticFS optionally serves the built web UI.
+	StaticFS fs.FS
+	// AllowedOrigins are extra browser origins (e.g. a Tailscale URL) beyond
+	// DefaultAllowedOrigins and same-origin.
+	AllowedOrigins []string
+}
+
+// Server serves the breezed HTTP + WebSocket API and optional web UI.
+type Server struct {
+	engine   *engine.Engine
+	token    string
+	staticFS fs.FS
+	origins  map[string]bool
+	mux      *http.ServeMux
+}
+
+// ErrNoToken is returned when Options.Token is empty.
+var ErrNoToken = errors.New("server: a bearer token is required")
+
+// maxBody bounds request bodies (artifact HTML is the largest payload).
+const maxBody = 4 << 20
+
+// New constructs the HTTP handler.
+func New(eng *engine.Engine, opts Options) (*Server, error) {
+	tok := strings.TrimSpace(opts.Token)
+	if tok == "" {
+		return nil, ErrNoToken
+	}
+	s := &Server{
+		engine:   eng,
+		token:    tok,
+		staticFS: opts.StaticFS,
+		origins:  map[string]bool{},
+		mux:      http.NewServeMux(),
+	}
+	for _, o := range append(append([]string{}, DefaultAllowedOrigins...), opts.AllowedOrigins...) {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
+			s.origins[strings.ToLower(o)] = true
+		}
+	}
+	s.routes()
+	return s, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	origin := r.Header.Get("Origin")
+	if origin != "" && s.originAllowed(r, origin) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		h.Set("Access-Control-Max-Age", "600")
+		h.Add("Vary", "Origin")
+	}
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path != "/api/health" && !s.authorized(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized: missing or wrong token")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+// originAllowed accepts configured origins and same-origin requests (by Host
+// or X-Forwarded-Host, so reverse proxies like `tailscale serve` work).
+func (s *Server) originAllowed(r *http.Request, origin string) bool {
+	o := strings.ToLower(strings.TrimRight(origin, "/"))
+	if s.origins[o] {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	for _, h := range []string{r.Host, r.Header.Get("X-Forwarded-Host")} {
+		if h != "" && strings.EqualFold(u.Host, h) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		return subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.token)) == 1
+	}
+	if r.URL.Path == "/api/events" {
+		if q := r.URL.Query().Get("token"); q != "" {
+			return subtle.ConstantTimeCompare([]byte(q), []byte(s.token)) == 1
+		}
+	}
+	return false
+}
+
+func (s *Server) routes() {
+	m := s.mux
+	m.HandleFunc("GET /api/health", s.handleHealth)
+	m.HandleFunc("GET /api/state", s.handleState)
+	m.HandleFunc("GET /api/events", s.handleEventsWS)
+
+	m.HandleFunc("POST /api/chat", s.handleChat)
+	m.HandleFunc("POST /api/chat/cancel", s.handleChatCancel)
+	m.HandleFunc("POST /api/chat/clear", s.handleChatClear)
+
+	m.HandleFunc("POST /api/approvals/{id}", s.handleApprovalAction)
+	m.HandleFunc("POST /api/inbox/{id}/dismiss", s.handleInboxDismiss)
+
+	m.HandleFunc("GET /api/goals", s.handleGoalsList)
+	m.HandleFunc("POST /api/goals", s.handleGoalCreate)
+	m.HandleFunc("GET /api/goals/{id}", s.handleGoalGet)
+	m.HandleFunc("PATCH /api/goals/{id}", s.handleGoalPatch)
+	m.HandleFunc("DELETE /api/goals/{id}", s.handleGoalDelete)
+	m.HandleFunc("POST /api/goals/{id}/run", s.handleGoalRun)
+	m.HandleFunc("POST /api/goals/{id}/answer", s.handleGoalAnswer)
+	m.HandleFunc("GET /api/goals/{id}/runs", s.handleGoalRuns)
+
+	m.HandleFunc("POST /api/jobs/{id}/cancel", s.handleJobCancel)
+	m.HandleFunc("POST /api/workers/run", s.handleWorkerRun)
+
+	m.HandleFunc("GET /api/memory/{key}", s.handleMemoryGet)
+	m.HandleFunc("PUT /api/memory/{key}", s.handleMemoryPut)
+	m.HandleFunc("POST /api/memory/{key}", s.handleMemoryPut)
+
+	m.HandleFunc("GET /api/artifacts", s.handleArtifactsList)
+	m.HandleFunc("POST /api/artifacts", s.handleArtifactCreate)
+	m.HandleFunc("GET /api/artifacts/{slug}", s.handleArtifactGet)
+	m.HandleFunc("PUT /api/artifacts/{slug}", s.handleArtifactPut)
+	m.HandleFunc("DELETE /api/artifacts/{slug}", s.handleArtifactDelete)
+	m.HandleFunc("GET /api/artifacts/{slug}/data", s.handleArtifactDataGet)
+	m.HandleFunc("PUT /api/artifacts/{slug}/data", s.handleArtifactDataPut)
+	m.HandleFunc("POST /api/artifacts/{slug}/pin", s.handleArtifactPin)
+	m.HandleFunc("POST /api/artifacts/{slug}/refresh", s.handleArtifactRefresh)
+
+	m.HandleFunc("GET /api/settings", s.handleSettingsGet)
+	m.HandleFunc("POST /api/settings", s.handleSettingsUpdate)
+	m.HandleFunc("PUT /api/settings", s.handleSettingsUpdate)
+	m.HandleFunc("POST /api/notify/test", s.handleNotifyTest)
+
+	if s.staticFS != nil {
+		fileServer := http.FileServer(http.FS(s.staticFS))
+		m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+			clean := strings.TrimPrefix(r.URL.Path, "/")
+			if clean == "" {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			if _, err := fs.Stat(s.staticFS, clean); err == nil {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/"
+			fileServer.ServeHTTP(w, r2)
+		})
+	} else {
+		m.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]string{
+				"service": "breezed",
+				"status":  "ok",
+				"hint":    "Open the desktop app, or run breezed with -static ui/dist to serve the web UI.",
+			})
+		})
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": "breezed"})
+}
+
+func decodeJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(v); err != nil {
+		return errors.New("invalid JSON body")
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"ok": false, "error": msg})
+}
+
+func writeOK(w http.ResponseWriter, status int, extra map[string]any) {
+	body := map[string]any{"ok": true, "error": ""}
+	for k, v := range extra {
+		body[k] = v
+	}
+	writeJSON(w, status, body)
+}

@@ -1,0 +1,247 @@
+// Package engine wires Breeze together: settings, memory, artifacts, goals,
+// approvals, CLI workers, notifications and the luft agent loop. It exposes a
+// small event bus that the HTTP server fans out over WebSocket.
+package engine
+
+import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/lukemuz/breeze/internal/approvals"
+	"github.com/lukemuz/breeze/internal/artifacts"
+	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/goals"
+	"github.com/lukemuz/breeze/internal/inbox"
+	"github.com/lukemuz/breeze/internal/memory"
+	"github.com/lukemuz/breeze/internal/netguard"
+	"github.com/lukemuz/breeze/internal/notify"
+	"github.com/lukemuz/breeze/internal/workers"
+	"github.com/lukemuz/luft"
+	"github.com/lukemuz/luft/stores"
+)
+
+// MainSession is the single chat session the UI uses today.
+const MainSession = "main"
+
+// ChatMessage is the UI-friendly flattened transcript row.
+type ChatMessage struct {
+	ID        string `json:"id"`
+	Role      string `json:"role"` // "user" | "assistant" | "activity"
+	Body      string `json:"body"`
+	ToolName  string `json:"tool_name,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+// WireEvent is pushed over WebSocket /api/events to connected clients.
+//
+// Types: connected, token, tool_start, tool_end, turn_done, turn_error (chat,
+// always tagged with SessionID); approval, job, artifact_updated,
+// goal_run (Detail = "started" | "finished"), state_changed.
+type WireEvent struct {
+	Type      string `json:"type"`
+	SessionID string `json:"session_id,omitempty"`
+	GoalID    string `json:"goal_id,omitempty"`
+	Text      string `json:"text,omitempty"`
+	ToolName  string `json:"tool_name,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	Seq       int64  `json:"seq"`
+	Time      string `json:"time"`
+}
+
+// Engine ties together all subsystems.
+type Engine struct {
+	DataDir   string
+	Settings  *config.Store
+	Memory    *memory.Store
+	Artifacts *artifacts.Store
+	Approvals *approvals.Broker
+	Workers   *workers.Manager
+	Goals     *goals.Store
+	Runner    *goals.Runner
+	Inbox     *inbox.Store
+	Notify    *notify.Service
+	Sessions  luft.Store
+
+	// WebTransport is used by the model's web_fetch tool. It refuses
+	// non-public addresses by default; tests may replace it.
+	WebTransport http.RoundTripper
+
+	mu             sync.Mutex
+	chatBusy       bool
+	chatCancel     context.CancelFunc
+	liveDraft      string
+	liveActivity   string
+	customProvider luft.Provider
+	seq            int64
+	subs           map[chan WireEvent]struct{}
+	jobPublished   map[string]jobPublishState
+
+	// sessionMu serializes read-modify-write of stored chat sessions.
+	sessionMu sync.Mutex
+}
+
+type jobPublishState struct {
+	at     time.Time
+	status workers.JobStatus
+}
+
+// New initializes all subsystems under dataDir.
+func New(dataDir, workspaceRoot string) (*Engine, error) {
+	cfgStore, err := config.OpenStore(dataDir, workspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	memStore, err := memory.Open(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	artStore, err := artifacts.Open(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	sessStore, err := stores.NewFileStore(filepath.Join(dataDir, "sessions"))
+	if err != nil {
+		return nil, err
+	}
+	goalStore, err := goals.OpenStore(dataDir)
+	if err != nil {
+		return nil, err
+	}
+
+	e := &Engine{
+		DataDir:      dataDir,
+		Settings:     cfgStore,
+		Memory:       memStore,
+		Artifacts:    artStore,
+		Sessions:     sessStore,
+		Goals:        goalStore,
+		WebTransport: netguard.PublicOnlyTransport(),
+		subs:         make(map[chan WireEvent]struct{}),
+		jobPublished: make(map[string]jobPublishState),
+	}
+
+	inboxStore, err := inbox.Open(dataDir, func() { e.publish(WireEvent{Type: "state_changed"}) })
+	if err != nil {
+		return nil, err
+	}
+	e.Inbox = inboxStore
+	e.Notify = notify.New(func() config.NotifySettings { return e.Settings.Get().Notify })
+
+	e.Approvals = approvals.NewBroker(func(item approvals.Item) {
+		e.publish(WireEvent{
+			Type:      "approval",
+			SessionID: item.SessionID,
+			ToolName:  item.Tool,
+			Text:      item.Title,
+			Detail:    string(item.Status),
+		})
+	})
+	e.Workers = workers.NewManager(e.onJobChange)
+	e.Runner = goals.NewRunner(goalStore, e.executeGoal, e.onGoalEvent)
+
+	if err := e.migrateLegacy(dataDir); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// Start launches background loops (the goal scheduler) until ctx is canceled.
+func (e *Engine) Start(ctx context.Context) {
+	e.Runner.Start(ctx)
+}
+
+// SetCustomProvider injects a Provider (used by tests or custom local providers).
+func (e *Engine) SetCustomProvider(p luft.Provider) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.customProvider = p
+}
+
+// Subscribe returns a channel of live WireEvents and an unsubscribe function.
+func (e *Engine) Subscribe() (<-chan WireEvent, func()) {
+	ch := make(chan WireEvent, 256)
+	e.mu.Lock()
+	e.subs[ch] = struct{}{}
+	e.mu.Unlock()
+	return ch, func() {
+		e.mu.Lock()
+		delete(e.subs, ch)
+		e.mu.Unlock()
+	}
+}
+
+// publish fans an event out to subscribers. Slow subscribers drop events;
+// clients detect gaps via Seq and refetch state.
+func (e *Engine) publish(ev WireEvent) {
+	e.mu.Lock()
+	e.seq++
+	ev.Seq = e.seq
+	ev.Time = time.Now().UTC().Format(time.RFC3339)
+	subs := make([]chan WireEvent, 0, len(e.subs))
+	for ch := range e.subs {
+		subs = append(subs, ch)
+	}
+	e.mu.Unlock()
+
+	for _, ch := range subs {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+// onJobChange throttles per-line job progress to at most ~2 events/second per
+// job, but always publishes status changes.
+func (e *Engine) onJobChange(job workers.Job) {
+	now := time.Now()
+	e.mu.Lock()
+	last, seen := e.jobPublished[job.ID]
+	if seen && last.status == job.Status && now.Sub(last.at) < 500*time.Millisecond {
+		e.mu.Unlock()
+		return
+	}
+	if job.Status == workers.JobRunning {
+		e.jobPublished[job.ID] = jobPublishState{at: now, status: job.Status}
+	} else {
+		delete(e.jobPublished, job.ID)
+	}
+	e.mu.Unlock()
+	e.publish(WireEvent{
+		Type:     "job",
+		ToolName: job.Worker,
+		Text:     job.Prompt,
+		Detail:   string(job.Status),
+	})
+}
+
+// migrateLegacy moves pre-goals scheduler state into goals + inbox, or seeds a
+// welcome card on a fresh install.
+func (e *Engine) migrateLegacy(dataDir string) error {
+	briefings, migrated, err := goals.MigrateLegacy(dataDir, e.Goals)
+	if err != nil {
+		return err
+	}
+	if migrated {
+		for _, br := range briefings {
+			created, _ := time.Parse(time.RFC3339, br.CreatedAt)
+			kind := br.Kind
+			if kind == "watcher" {
+				kind = "goal"
+			}
+			_, _ = e.Inbox.Add(inbox.Item{Kind: kind, Title: br.Title, Body: br.Body, CreatedAt: created})
+		}
+		return nil
+	}
+	if len(e.Goals.List()) == 0 && len(e.Inbox.Active()) == 0 {
+		_, _ = e.Inbox.Add(inbox.Item{
+			Kind:  "notice",
+			Title: "Breeze is ready",
+			Body:  "Give Breeze a **goal**, something to keep working on while you're away, like *\"watch the Tauri changelog and tell me when v3 ships\"*. Pick a model under Settings and, optionally, add an ntfy topic so Breeze can reach your phone.",
+		})
+	}
+	return nil
+}
