@@ -12,6 +12,8 @@ import (
 )
 
 type settingsPatch struct {
+	LocalAPIKey           *string              `json:"local_api_key"`
+	ClearLocalAPIKey      bool                 `json:"clear_local_api_key"`
 	Provider              *config.ProviderKind `json:"provider"`
 	OpenRouterModel       *string              `json:"openrouter_model"`
 	OpenRouterAPIKey      *string              `json:"openrouter_api_key"`
@@ -19,11 +21,13 @@ type settingsPatch struct {
 	LocalBaseURL          *string              `json:"local_base_url"`
 	LocalModel            *string              `json:"local_model"`
 	CompanionName         *string              `json:"companion_name"`
+	PreferredWorker       *string              `json:"preferred_worker"`
 	WorkspaceRoot         *string              `json:"workspace_root"`
 	ToggleWorker          *struct {
 		ID              string             `json:"id"`
 		Enabled         *bool              `json:"enabled"`
 		Mode            *config.WorkerMode `json:"mode"`
+		ShareReads      *bool              `json:"share_reads"`
 		RequireApproval *bool              `json:"require_approval"`
 		TimeoutMinutes  *int               `json:"timeout_minutes"`
 	} `json:"toggle_worker"`
@@ -78,11 +82,27 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Provider != nil {
 		switch *req.Provider {
-		case config.ProviderOpenRouter, config.ProviderLocal, config.ProviderMock:
+		case config.ProviderChatGPT, config.ProviderOpenRouter, config.ProviderLocal, config.ProviderMock:
 		default:
-			writeError(w, http.StatusBadRequest, "provider must be openrouter, local or mock")
+			writeError(w, http.StatusBadRequest, "choose chatgpt, openrouter, local or mock")
 			return
 		}
+	}
+	if req.PreferredWorker != nil && *req.PreferredWorker != "" {
+		found := false
+		for _, w := range s.engine.Workers.Detect(s.engine.Settings.Get()) {
+			if w.ID == *req.PreferredWorker && w.Installed && w.Enabled {
+				found = true
+			}
+		}
+		if !found {
+			writeError(w, 400, "choose an installed, enabled CLI")
+			return
+		}
+	}
+	if t := req.ToggleWorker; t != nil && t.ShareReads != nil && t.ID != "claude" && t.ID != "codex" {
+		writeError(w, 400, "this worker does not support Breeze tools")
+		return
 	}
 	if req.ToggleWorker != nil && req.ToggleWorker.TimeoutMinutes != nil {
 		if n := *req.ToggleWorker.TimeoutMinutes; n < 1 || n > 240 {
@@ -121,12 +141,22 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		if req.Provider != nil {
 			cfg.Provider = *req.Provider
 		}
+		if req.PreferredWorker != nil {
+			cfg.PreferredWorker = *req.PreferredWorker
+		}
 		set(&cfg.OpenRouterModel, req.OpenRouterModel)
 		set(&cfg.OpenRouterAPIKey, req.OpenRouterAPIKey)
 		if req.ClearOpenRouterAPIKey {
 			cfg.OpenRouterAPIKey = ""
 		}
+		if req.LocalBaseURL != nil && strings.TrimSpace(*req.LocalBaseURL) != "" && strings.TrimSpace(*req.LocalBaseURL) != cfg.LocalBaseURL {
+			cfg.LocalAPIKey = ""
+		}
 		set(&cfg.LocalBaseURL, req.LocalBaseURL)
+		set(&cfg.LocalAPIKey, req.LocalAPIKey)
+		if req.ClearLocalAPIKey {
+			cfg.LocalAPIKey = ""
+		}
 		set(&cfg.LocalModel, req.LocalModel)
 		set(&cfg.CompanionName, req.CompanionName)
 		if workspace != "" {
@@ -139,9 +169,15 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			if t.Enabled != nil {
 				cur.Enabled = *t.Enabled
+				if !cur.Enabled && cfg.PreferredWorker == t.ID {
+					cfg.PreferredWorker = ""
+				}
 			}
 			if t.Mode != nil {
 				cur.Mode = *t.Mode
+			}
+			if t.ShareReads != nil {
+				cur.ShareReads = *t.ShareReads
 			}
 			if t.RequireApproval != nil {
 				cur.RequireApproval = *t.RequireApproval
@@ -156,6 +192,9 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if n := req.Notify; n != nil {
 			if n.NtfyURL != nil {
+				if cfg.Notify.NtfyURL != strings.TrimSpace(*n.NtfyURL) {
+					cfg.Notify.NtfyToken = ""
+				}
 				cfg.Notify.NtfyURL = strings.TrimSpace(*n.NtfyURL)
 			}
 			set(&cfg.Notify.NtfyToken, n.NtfyToken)

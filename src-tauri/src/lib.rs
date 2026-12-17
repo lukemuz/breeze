@@ -10,7 +10,7 @@ use tauri::{Manager, WebviewWindowBuilder};
 #[cfg(not(mobile))]
 mod desktop {
     use std::fs::{self, OpenOptions};
-    use std::io::{ErrorKind, Write};
+    use std::io::{ErrorKind, Read, Write};
     use std::net::TcpStream;
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -23,8 +23,37 @@ mod desktop {
 
     pub struct SidecarState(pub Mutex<Option<CommandChild>>);
 
-    pub fn breezed_already_running() -> bool {
-        TcpStream::connect_timeout(&ADDR.parse().unwrap(), Duration::from_millis(150)).is_ok()
+    // A port collision should never silently hand our connection to a
+    // different local application. Probe without the bearer token.
+    pub fn breezed_already_running() -> std::io::Result<bool> {
+        let mut stream =
+            match TcpStream::connect_timeout(&ADDR.parse().unwrap(), Duration::from_millis(300)) {
+                Ok(stream) => stream,
+                Err(e) if e.kind() == ErrorKind::ConnectionRefused => return Ok(false),
+                Err(e) => return Err(e),
+            };
+        let timeout = Some(Duration::from_secs(2));
+        stream.set_read_timeout(timeout)?;
+        stream.set_write_timeout(timeout)?;
+        write!(
+            stream,
+            "GET /api/health HTTP/1.0\r\nHost: {ADDR}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut response = String::new();
+        stream.take(8192).read_to_string(&mut response)?;
+        if let Some((headers, body)) = response.split_once("\r\n\r\n") {
+            let health: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+            if headers.split_whitespace().nth(1) == Some("200")
+                && health["service"] == "breezed"
+                && health["ok"] == true
+            {
+                return Ok(true);
+            }
+        }
+        Err(std::io::Error::new(
+            ErrorKind::AddrInUse,
+            "Another application is using Breeze's port 8787",
+        ))
     }
 
     /// Same rule as breezed: $BREEZE_DATA_DIR, else ~/.breeze.
@@ -49,7 +78,8 @@ mod desktop {
         }
         fs::create_dir_all(dir)?;
         let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| std::io::Error::new(ErrorKind::Other, e.to_string()))?;
+        getrandom::fill(&mut bytes)
+            .map_err(|e| std::io::Error::new(ErrorKind::Other, e.to_string()))?;
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
 
         let mut opts = OpenOptions::new();
@@ -66,10 +96,34 @@ mod desktop {
                 Ok(token)
             }
             // Someone (breezed) created it first: use theirs.
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(fs::read_to_string(&path)?.trim().to_string()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                Ok(fs::read_to_string(&path)?.trim().to_string())
+            }
             Err(e) => Err(e),
         }
     }
+}
+
+// OAuth must use the system browser. Never navigate the token-bearing WebView
+// to a provider or grant unrestricted shell-open permissions to the frontend.
+#[cfg(not(mobile))]
+#[tauri::command]
+fn open_sign_in(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
+    use tauri_plugin_shell::ShellExt;
+    if window.label() != "main"
+        || !(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?")
+            || url.starts_with("https://github.com/login/oauth/authorize?")
+            || url.starts_with("https://auth.openai.com/api/accounts/authorize?")
+            || url == "https://chatgpt.com/settings/usage"
+            || url == "https://developers.google.com/workspace/guides/configure-mcp-servers")
+    {
+        return Err("Invalid sign-in URL".into());
+    }
+    #[allow(deprecated)]
+    window
+        .shell()
+        .open(url, None)
+        .map_err(|_| "Could not open browser".into())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -87,6 +141,7 @@ pub fn run() {
     #[cfg(not(mobile))]
     let builder = builder
         .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![open_sign_in])
         .manage(desktop::SidecarState(std::sync::Mutex::new(None)));
 
     let builder = builder.setup(|app| {
@@ -112,7 +167,7 @@ pub fn run() {
                 Err(e) => eprintln!("breeze: could not prepare the API token in {}: {e}", data_dir.display()),
             }
 
-            if !desktop::breezed_already_running() {
+            if !desktop::breezed_already_running()? {
                 let data_arg = data_dir.to_string_lossy().to_string();
                 match app.shell().sidecar("breezed") {
                     Ok(cmd) => match cmd.args(["-addr", desktop::ADDR, "-data", &data_arg, "-exit-with-stdin"]).spawn() {

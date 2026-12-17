@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
 	"github.com/lukemuz/breeze/internal/workers"
@@ -46,8 +49,7 @@ func (e *Engine) memoryReadBinding() luft.ToolBinding {
 }
 
 // buildChatToolset assembles the tools available in chat.
-func (e *Engine) buildChatToolset(sessionID string) luft.Toolset {
-	s := e.Settings.Get()
+func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected ...connectors.Tool) luft.Toolset {
 
 	type memAppendIn struct {
 		Key  string `json:"key"`
@@ -74,28 +76,90 @@ func (e *Engine) buildChatToolset(sessionID string) luft.Toolset {
 		e.memoryReadBinding(),
 		{Tool: memAppendTool, Func: memAppendFn, Meta: luft.ToolMetadata{Source: "memory", Filesystem: true}},
 	}
-	bindings = append(bindings, e.goalChatBindings()...)
+	if sessionID == MainSession {
+		bindings = append(bindings, e.libraryBindings()...)
+		bindings = append(bindings, e.noteProposalBinding())
+	}
+	bindings = append(bindings, e.chatMCP(sessionID, s, selected)...)
+	bindings = append(bindings, e.skillBinding())
+	bindings = append(bindings, e.goalChatBindings(sessionID, selected)...)
 	bindings = append(bindings, e.artifactBindings()...)
 
 	// Enabled + installed CLI workers become approval-gated delegate tools.
 	type workerIn struct {
-		Prompt  string `json:"prompt"`
-		WorkDir string `json:"work_dir,omitempty"`
+		MCP     []string `json:"mcp"`
+		Prompt  string   `json:"prompt"`
+		WorkDir string   `json:"work_dir,omitempty"`
 	}
 	for _, info := range e.Workers.Detect(s) {
 		if !info.Enabled || !info.Installed {
 			continue
 		}
 		workerInfo := info
+		fields := []luft.Property{
+			luft.String("prompt", "Clear, complete task instructions for the worker CLI", luft.Required()),
+			luft.String("work_dir", "Optional sub-directory of the workspace to run in"),
+		}
+		if info.ShareReads && (info.ID == "claude" || info.ID == "codex") {
+			var reads []any
+			for _, t := range selected {
+				if t.ReadOnly {
+					reads = append(reads, t.ID)
+				}
+			}
+			if len(reads) > 0 {
+				fields = append(fields, luft.Array("mcp", "Only the exact tool IDs the worker needs for this job. Each shared read requires review.", luft.SchemaProperty{Type: "string", Enum: reads}))
+			}
+		}
 		t, fn := luft.NewTypedTool(
 			"delegate_"+workerInfo.ID,
 			fmt.Sprintf("%s Runs in %s mode inside the workspace (%s).", workerInfo.Description, workerInfo.Mode, s.WorkspaceRoot),
-			luft.Object(
-				luft.String("prompt", "Clear, complete task instructions for the worker CLI", luft.Required()),
-				luft.String("work_dir", "Optional sub-directory of the workspace to run in"),
-			),
-			func(_ context.Context, in workerIn) (string, error) {
-				job, err := e.StartWorkerJob(workerInfo.ID, in.Prompt, in.WorkDir, sessionID)
+			luft.Object(fields...),
+			func(ctx context.Context, in workerIn) (string, error) {
+				var shared string
+				if len(in.MCP) > 0 {
+					var err error
+					shared, err = reviewReads(workerInfo.ID, s, selected, in.MCP)
+					if err != nil {
+						return "", err
+					}
+				}
+				if workerInfo.RequireApproval || shared != "" {
+					title := fmt.Sprintf("%s · %s · %s", workerInfo.ID, workerInfo.Mode, s.WorkspaceRoot) + shared
+					if s.Provider == config.ProviderMock {
+						title = "Demo simulation · " + title
+					}
+					raw, _ := json.Marshal(in)
+					item, err := e.Approvals.Review(ctx, sessionID, "delegate_"+workerInfo.ID, title, raw, "prompt", func(prompt string) (string, error) {
+						if strings.TrimSpace(prompt) == "" {
+							return "", errors.New("enter a worker brief")
+						}
+						edited := in
+						edited.Prompt = prompt
+						b, err := json.Marshal(edited)
+						return string(b), err
+					})
+					if err != nil {
+						return "", err
+					}
+					if item.Status != approvals.StatusApproved {
+						return "Worker request was not approved and was not executed", nil
+					}
+					if err = json.Unmarshal([]byte(item.Detail), &in); err != nil {
+						return "", err
+					}
+				}
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
+				if !e.sessionAllowed(sessionID) {
+					return "", ErrSession
+				}
+				current := e.Settings.Get()
+				if current.WorkspaceRoot != s.WorkspaceRoot || current.Workers[workerInfo.ID] != s.Workers[workerInfo.ID] || current.Provider != s.Provider {
+					return "", errors.New("worker settings changed. Request a new approval")
+				}
+				job, err := e.startWorkerJob(s, workerInfo.ID, in.Prompt, in.WorkDir, sessionID, s.Provider == config.ProviderMock, in.MCP...)
 				if err != nil {
 					return "", err
 				}
@@ -118,7 +182,7 @@ func (e *Engine) buildChatToolset(sessionID string) luft.Toolset {
 		e.webToolset(),
 		luft.Tools(bindings...),
 	}
-	if s.WorkspaceRoot != "" {
+	if e.separateWorkspace(s.WorkspaceRoot) {
 		if ws, err := workspace.NewReadOnly(workspace.Config{Root: s.WorkspaceRoot}); err == nil {
 			toolsets = append(toolsets, ws.Toolset())
 		}
@@ -129,19 +193,76 @@ func (e *Engine) buildChatToolset(sessionID string) luft.Toolset {
 		luft.WithPanicRecovery(),
 		luft.WithResultLimit(24_000),
 		luft.WithConfirmation(func(ctx context.Context, b luft.ToolBinding, input json.RawMessage) (bool, error) {
-			if !b.Meta.RequiresConfirmation && !b.Meta.Destructive {
+			review := false
+			switch b.Tool.Name {
+			case "memory_append", "goal_create", "goal_update", "artifact_read", "artifact_write", "artifact_data_write":
+				review = s.Provider != config.ProviderMock || b.Tool.Name == "goal_create" && hasNoteLink(input)
+			}
+			// Worker review runs inside the typed handler so edits can
+			// replace the brief without changing paths or granted reads.
+			if strings.HasPrefix(b.Tool.Name, "delegate_") {
 				return true, nil
 			}
-			return e.Approvals.Request(ctx, sessionID, b.Tool.Name, fmt.Sprintf("Allow %s?", b.Tool.Name), input)
+			if !review && !b.Meta.RequiresConfirmation && !b.Meta.Destructive {
+				return true, nil
+			}
+			title := fmt.Sprintf("Allow %s?", b.Tool.Name)
+			if b.Tool.Name == "goal_create" {
+				var request struct {
+					NoteID  string `json:"note_id"`
+					MCP     []string
+					DailyAt string `json:"daily_at"`
+				}
+				if err := json.Unmarshal(input, &request); err != nil {
+					return false, err
+				}
+				title = "Create a recurring goal?"
+				if request.DailyAt != "" {
+					if _, ok := goals.DailyTime(request.DailyAt, time.Now(), time.Local); !ok {
+						return false, errors.New("daily time must be HH:MM")
+					}
+					title = "Check daily at " + request.DailyAt + " (" + time.Local.String() + ")?"
+				}
+				if request.NoteID != "" {
+					n, err := e.goalChatNote(sessionID, request.NoteID)
+					if err != nil {
+						return false, err
+					}
+					title += " · Share the full note “" + n.Title + "” with the goal’s model on every check"
+				}
+				for _, id := range request.MCP {
+					idx := slices.IndexFunc(selected, func(t connectors.Tool) bool { return t.ID == id })
+					if idx < 0 {
+						return false, errors.New("tool not granted to this chat")
+					}
+					t := selected[idx]
+					mode := "ask each time"
+					if t.ReadOnly {
+						mode = "read on every check"
+					}
+					title += " · " + t.Label() + " (" + mode + ")"
+				}
+			}
+			return e.Approvals.Request(ctx, sessionID, b.Tool.Name, title, input)
 		}),
 	)
 }
 
 // goalChatBindings lets chat create and manage goals.
-func (e *Engine) goalChatBindings() []luft.ToolBinding {
+func (e *Engine) goalChatBindings(sessionID string, selected []connectors.Tool) []luft.ToolBinding {
+	allowed := map[string]bool{}
+	var ids []any
+	for _, t := range selected {
+		allowed[t.ID] = true
+		ids = append(ids, t.ID)
+	}
 	toolItems := luft.SchemaProperty{Type: "string", Enum: []any{goals.ToolWeb, goals.ToolMemory}}
 
 	type createIn struct {
+		Project    string   `json:"project"`
+		NoteID     string   `json:"note_id"`
+		DailyAt    string   `json:"daily_at"`
+		MCP        []string `json:"mcp"`
 		Title      string   `json:"title"`
 		Objective  string   `json:"objective"`
 		DoneWhen   string   `json:"done_when"`
@@ -153,10 +274,14 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 		"Create a goal: a standing responsibility Breeze keeps working on in the background and reports on in Today. Use it when the user wants something watched, followed up or worked on over time.",
 		luft.Object(
 			luft.String("title", "Short title", luft.Required()),
+			luft.String("project", "Original project key to group this goal with related work."),
+			luft.String("note_id", "With permission, link a shared note so each check can read it and propose updates. Uses its project."),
 			luft.String("objective", "What to achieve or watch, specific enough to act on without the conversation", luft.Required()),
 			luft.String("done_when", "When the goal is finished (omit for ongoing monitoring)"),
 			luft.String("check_every", "How often to check, e.g. 30m, 6h, 1d (default 1h)"),
-			luft.Array("tools", "Tools the goal may use (default: web)", toolItems),
+			luft.String("daily_at", "For a daily check such as a morning briefing, use local 24-hour HH:MM instead of check_every. First runs at the next occurrence."),
+			luft.Array("tools", "Use web for public web_fetch, memory for shared memory. Defaults to web if no note or MCP tools are linked.", toolItems),
+			luft.Array("mcp", "Selected MCP tool IDs to grant to this recurring goal. Use exact names from this chat only.", luft.SchemaProperty{Type: "string", Enum: ids}),
 		),
 		func(_ context.Context, in createIn) (string, error) {
 			every, err := goals.ParseInterval(in.CheckEvery)
@@ -164,22 +289,47 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 				return "", err
 			}
 			tools := in.Tools
-			if len(tools) == 0 {
+			if tools == nil && len(in.MCP) == 0 && in.NoteID == "" {
 				tools = []string{goals.ToolWeb}
 			}
-			g, err := e.Goals.Create(goals.Goal{
+			for _, id := range in.MCP {
+				if !allowed[id] {
+					return "", errors.New("the user has not granted that tool to this chat")
+				}
+			}
+			if in.NoteID != "" {
+				n, err := e.goalChatNote(sessionID, in.NoteID)
+				if err != nil {
+					return "", err
+				}
+				in.Project = n.Project
+			}
+			if len(in.Project) > 120 || strings.ContainsAny(in.Project, "\r\n") {
+				return "", errors.New("invalid project key")
+			}
+			input := goals.Goal{
+				Project: strings.TrimSpace(in.Project), NoteID: in.NoteID,
+				DailyAt: in.DailyAt, MCP: in.MCP,
 				Title:       in.Title,
 				Objective:   in.Objective,
 				DoneWhen:    in.DoneWhen,
 				Tools:       tools,
 				MinInterval: goals.Duration(every),
 				CreatedBy:   "assistant",
-			})
+			}
+			if err := e.ValidateGoal(input); err != nil {
+				return "", err
+			}
+			g, err := e.Goals.Create(input)
 			if err != nil {
 				return "", err
 			}
 			e.publish(WireEvent{Type: "state_changed", GoalID: g.ID})
-			return fmt.Sprintf("Created goal %s %q (checks every %s, tools: %s). Its first run starts within a minute; results appear in Today.", g.ID, g.Title, g.MinInterval.Human(), strings.Join(g.Tools, ", ")), nil
+			schedule := "every " + g.MinInterval.Human()
+			if g.DailyAt != "" {
+				schedule = "daily at " + g.DailyAt
+			}
+			return fmt.Sprintf("Created goal %s %q (checks %s). Results appear in Today. Manage it in Library → Goals.", g.ID, g.Title, schedule), nil
 		},
 	)
 
@@ -194,8 +344,11 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 			}
 			var rows []row
 			for _, g := range e.Goals.List() {
+				if !e.chatGoalVisible(sessionID, g) {
+					continue
+				}
 				r := row{ID: g.ID, Title: g.Title, Status: string(g.Status)}
-				if g.LastRun != nil {
+				if !g.PrivateContext() && g.LastRun != nil {
 					r.LastOutcome = string(g.LastRun.Outcome)
 					r.LastSummary = oneLine(g.LastRun.Summary, 200)
 				}
@@ -205,7 +358,7 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 				rows = append(rows, r)
 			}
 			if len(rows) == 0 {
-				return "No goals yet.", nil
+				return "No visible goals.", nil
 			}
 			b, _ := json.MarshalIndent(rows, "", "  ")
 			return string(b), nil
@@ -218,6 +371,7 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 		Objective  string `json:"objective"`
 		DoneWhen   string `json:"done_when"`
 		CheckEvery string `json:"check_every"`
+		DailyAt    string `json:"daily_at"`
 		Note       string `json:"note"`
 	}
 	updateTool, updateFn := luft.NewTypedTool(
@@ -228,11 +382,15 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 			luft.String("status", "New status", luft.Enum("active", "paused", "done")),
 			luft.String("objective", "Replacement objective"),
 			luft.String("done_when", "Replacement done-when criterion"),
-			luft.String("check_every", "New check interval, e.g. 2h"),
+			luft.String("check_every", "New check interval, e.g. 2h. Clears the daily schedule."),
+			luft.String("daily_at", "Replace the schedule with a daily local time (24-hour HH:MM)."),
 			luft.String("note", "Information from the user to add to the goal's notes"),
 		),
 		func(_ context.Context, in updateIn) (string, error) {
 			var every time.Duration
+			if in.DailyAt != "" && in.CheckEvery != "" {
+				return "", errors.New("choose a daily time or an interval")
+			}
 			if in.CheckEvery != "" {
 				d, err := goals.ParseInterval(in.CheckEvery)
 				if err != nil {
@@ -241,6 +399,12 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 				every = d
 			}
 			g, err := e.Goals.Update(in.ID, func(g *goals.Goal) error {
+				if g.Locked() || !e.chatGoalVisible(sessionID, *g) || e.Runner.IsRunning(g.ID) {
+					return errors.New("edit this goal in Goals after its run finishes")
+				}
+				if in.Status != "" && in.Status != "active" && in.Status != "paused" && in.Status != "done" {
+					return errors.New("invalid goal status")
+				}
 				if in.Status != "" {
 					g.Status = goals.Status(in.Status)
 					if g.Status == goals.StatusActive {
@@ -255,7 +419,11 @@ func (e *Engine) goalChatBindings() []luft.ToolBinding {
 				if s := strings.TrimSpace(in.DoneWhen); s != "" {
 					g.DoneWhen = s
 				}
+				if in.DailyAt != "" {
+					g.DailyAt = in.DailyAt
+				}
 				if every > 0 {
+					g.DailyAt = ""
 					g.MinInterval = goals.Duration(every)
 					if g.MaxInterval.D() < every {
 						g.MaxInterval = goals.Duration(every)
@@ -325,7 +493,7 @@ func (e *Engine) artifactBindings() []luft.ToolBinding {
 	artWriteTool, artWriteFn := luft.NewTypedTool(
 		"artifact_write",
 		"Create or replace a self-contained HTML artifact. Artifacts run in a sandbox with NO network access: inline all CSS and JS, no external scripts, fonts or images (data: URIs are fine). "+
-			"Persist state with the injected API: `await breeze.getData()` returns the saved JSON object, `await breeze.setData(obj)` saves it, `await breeze.readMemory('loops'|'profile'|'today')` returns a memory document as text. "+
+			"For task views always use the shared data API `await breeze.getTasks()` (array of {line,text,due?,done}, empty until the user shares a note above the app) and `await breeze.setTaskDone(line, boolean)` (user confirmation required). Display task strings with textContent. Never duplicate shared tasks in app data. For app-specific state: `await breeze.getData()` returns the saved JSON object, `await breeze.setData(obj)` saves it, `await breeze.readMemory('loops'|'profile'|'today')` requests approval for a memory document as text. "+
 			"Default style: dark (#0d0e11 background, #14161b cards, #f59e0b accent), responsive.",
 		luft.Object(
 			luft.String("slug", "Short URL-safe slug, e.g. trip-planner", luft.Required()),
@@ -345,7 +513,7 @@ func (e *Engine) artifactBindings() []luft.ToolBinding {
 				return "", err
 			}
 			e.publish(WireEvent{Type: "artifact_updated", Text: art.Title, Detail: art.Slug})
-			return fmt.Sprintf("Saved artifact %q (slug=%s). The user can open it in Artifacts.", art.Title, art.Slug), nil
+			return fmt.Sprintf("Saved artifact %q (slug=%s). Open it in Library → Dashboards.", art.Title, art.Slug), nil
 		},
 	)
 
@@ -389,6 +557,26 @@ var (
 	ErrNoWorkspaceRoot = errors.New("no workspace root configured")
 )
 
+// Keep the model's read-only file tools out of settings, sessions, notes
+// and other Breeze storage, even when started from the home directory.
+func (e *Engine) separateWorkspace(workspace string) bool {
+	root, err := ResolveWorkDir(workspace, "")
+	if err != nil {
+		return false
+	}
+	data, err := ResolveWorkDir(e.DataDir, "")
+	if err != nil {
+		return false
+	}
+	for _, pair := range [][2]string{{root, data}, {data, root}} {
+		rel, err := filepath.Rel(pair[0], pair[1])
+		if err != nil || filepath.IsLocal(rel) {
+			return false
+		}
+	}
+	return true
+}
+
 // ResolveWorkDir returns an absolute directory inside workspaceRoot. Relative
 // paths are taken relative to the root; symlinks are resolved before checking.
 func ResolveWorkDir(workspaceRoot, workDir string) (string, error) {
@@ -425,7 +613,9 @@ func ResolveWorkDir(workspaceRoot, workDir string) (string, error) {
 // non-empty, receives the finished report in its chat history. Both chat
 // delegation and the Goals page use this path.
 func (e *Engine) StartWorkerJob(workerID, prompt, workDir, originSession string) (workers.Job, error) {
-	s := e.Settings.Get()
+	return e.startWorkerJob(e.Settings.Get(), workerID, prompt, workDir, originSession, false)
+}
+func (e *Engine) startWorkerJob(s config.Settings, workerID, prompt, workDir, originSession string, simulate bool, reads ...string) (workers.Job, error) {
 	cfg, ok := s.Workers[workerID]
 	if !ok || !cfg.Enabled {
 		return workers.Job{}, fmt.Errorf("%w: %s", ErrWorkerDisabled, workerID)
@@ -443,7 +633,20 @@ func (e *Engine) StartWorkerJob(workerID, prompt, workDir, originSession string)
 			name = spec.Name
 		}
 	}
-	return e.Workers.StartBackground(workerID, prompt, dir, cfg, func(job workers.Job, runErr error) {
+	if len(reads) > 0 {
+		if simulate {
+			return workers.Job{}, errors.New("worker reads disabled in demo mode")
+		}
+		if _, err := e.Connections.Resolve(reads); err != nil {
+			return workers.Job{}, err
+		}
+		return e.Workers.StartWithReads(workerID, prompt, dir, cfg, workers.Reads{Manager: e.Connections, IDs: reads}, func(job workers.Job, runErr error) { e.onWorkerJobDone(originSession, name, job, runErr) })
+	}
+	start := e.Workers.StartBackground
+	if simulate {
+		start = e.Workers.Simulate
+	}
+	return start(workerID, prompt, dir, cfg, func(job workers.Job, runErr error) {
 		e.onWorkerJobDone(originSession, name, job, runErr)
 	})
 }
@@ -478,4 +681,26 @@ func (e *Engine) onWorkerJobDone(sessionID, workerName string, job workers.Job, 
 		})
 		e.publish(WireEvent{Type: "state_changed", SessionID: sessionID, Text: title})
 	}
+}
+
+func reviewReads(worker string, s config.Settings, selected []connectors.Tool, ids []string) (string, error) {
+	if s.Provider == config.ProviderMock || !s.Workers[worker].ShareReads || (worker != "claude" && worker != "codex") || len(ids) > 32 {
+		return "", errors.New("Breeze tools are not enabled for this worker")
+	}
+	allowed := map[string]string{}
+	for _, t := range selected {
+		if t.ReadOnly {
+			allowed[t.ID] = t.Label()
+		}
+	}
+	var labels []string
+	for _, id := range ids {
+		label, ok := allowed[id]
+		if !ok {
+			return "", errors.New("worker tools must be selected reads from this chat")
+		}
+		labels = append(labels, label)
+		delete(allowed, id)
+	}
+	return " · Allow this CLI to read for this job, including repeated queries. Results go to its provider. " + strings.Join(labels, ", "), nil
 }

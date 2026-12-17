@@ -100,8 +100,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
-// originAllowed accepts configured origins and same-origin requests (by Host
-// or X-Forwarded-Host, so reverse proxies like `tailscale serve` work).
+// Reverse proxies that rewrite Host must configure -allow-origin.
 func (s *Server) originAllowed(r *http.Request, origin string) bool {
 	o := strings.ToLower(strings.TrimRight(origin, "/"))
 	if s.origins[o] {
@@ -111,12 +110,7 @@ func (s *Server) originAllowed(r *http.Request, origin string) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	for _, h := range []string{r.Host, r.Header.Get("X-Forwarded-Host")} {
-		if h != "" && strings.EqualFold(u.Host, h) {
-			return true
-		}
-	}
-	return false
+	return (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && strings.EqualFold(u.Host, r.Host)
 }
 
 func (s *Server) authorized(r *http.Request) bool {
@@ -135,22 +129,46 @@ func (s *Server) routes() {
 	m := s.mux
 	m.HandleFunc("GET /api/health", s.handleHealth)
 	m.HandleFunc("GET /api/state", s.handleState)
+	m.HandleFunc("GET /api/briefing", s.handleBriefing)
+	m.HandleFunc("POST /api/briefing/{item}", s.handleBriefingReview)
 	m.HandleFunc("GET /api/events", s.handleEventsWS)
 
+	m.HandleFunc("POST /api/connections/{service}", s.handleConnect)
+	m.HandleFunc("POST /api/chatgpt", s.handleChatGPT)
+	m.HandleFunc("GET /auth/callback", s.handleSignIn)
+	m.HandleFunc("GET /oauth/callback", s.handleSignIn)
+	m.HandleFunc("POST /api/mcp/{server}", s.handleMCP)
 	m.HandleFunc("POST /api/chat", s.handleChat)
 	m.HandleFunc("POST /api/chat/cancel", s.handleChatCancel)
 	m.HandleFunc("POST /api/chat/clear", s.handleChatClear)
+	m.HandleFunc("GET /api/chat/archives", s.handleArchives)
+	m.HandleFunc("GET /api/chat/archives/{id}", s.handleArchives)
+	m.HandleFunc("POST /api/chat/archives/{id}/resume", s.handleArchives)
 
 	m.HandleFunc("POST /api/approvals/{id}", s.handleApprovalAction)
 	m.HandleFunc("POST /api/inbox/{id}/dismiss", s.handleInboxDismiss)
 
+	m.HandleFunc("GET /api/accounts", s.handleAccounts)
+	m.HandleFunc("POST /api/accounts", s.handleAccounts)
+	m.HandleFunc("GET /api/projects", s.handleProjects)
+	m.HandleFunc("POST /api/projects", s.handleProjects)
+	m.HandleFunc("GET /api/notes", s.handleNotes)
+	m.HandleFunc("POST /api/notes", s.handleSaveNote)
+	m.HandleFunc("GET /api/notes/{id}/history", s.handleNoteHistory)
+	m.HandleFunc("GET /api/notes/{id}/history/{version}", s.handleNoteHistory)
+	m.HandleFunc("POST /api/notes/{id}/task", s.handleTask)
 	m.HandleFunc("GET /api/goals", s.handleGoalsList)
 	m.HandleFunc("POST /api/goals", s.handleGoalCreate)
 	m.HandleFunc("GET /api/goals/{id}", s.handleGoalGet)
 	m.HandleFunc("PATCH /api/goals/{id}", s.handleGoalPatch)
 	m.HandleFunc("DELETE /api/goals/{id}", s.handleGoalDelete)
 	m.HandleFunc("POST /api/goals/{id}/run", s.handleGoalRun)
+	m.HandleFunc("POST /api/goals/{id}/actions/{action}/revise", s.handleRevise)
+	m.HandleFunc("POST /api/goals/{id}/actions/{action}", s.handleGoalAction)
+	m.HandleFunc("POST /api/goals/{id}/thread", s.handleGoalMessage)
 	m.HandleFunc("POST /api/goals/{id}/answer", s.handleGoalAnswer)
+	m.HandleFunc("POST /api/goals/{id}/inquiry", s.handleInquiry)
+	m.HandleFunc("GET /api/goals/{id}/runs/{run}", s.handleGoalReceipt)
 	m.HandleFunc("GET /api/goals/{id}/runs", s.handleGoalRuns)
 
 	m.HandleFunc("POST /api/jobs/{id}/cancel", s.handleJobCancel)
@@ -167,6 +185,7 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/artifacts/{slug}", s.handleArtifactDelete)
 	m.HandleFunc("GET /api/artifacts/{slug}/data", s.handleArtifactDataGet)
 	m.HandleFunc("PUT /api/artifacts/{slug}/data", s.handleArtifactDataPut)
+	m.HandleFunc("POST /api/artifacts/{slug}/undo/{kind}", s.handleArtifactUndo)
 	m.HandleFunc("POST /api/artifacts/{slug}/pin", s.handleArtifactPin)
 	m.HandleFunc("POST /api/artifacts/{slug}/refresh", s.handleArtifactRefresh)
 

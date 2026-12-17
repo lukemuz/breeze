@@ -1,0 +1,15 @@
+[Unit]
+Description=Breeze personal assistant
+After=network.target
+
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=%h/.local/share/breeze/workspace
+ExecStart=%h/.local/share/breeze/breezed -addr 127.0.0.1:8787
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

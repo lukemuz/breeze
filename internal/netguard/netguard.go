@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"syscall"
 	"time"
 )
@@ -65,8 +66,15 @@ func PublicOnlyTransport() *http.Transport {
 		Control:   control,
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil // check the destination address itself, even with HTTP_PROXY set
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return dialer.DialContext(ctx, network, addr)
 	}
 	return t
+}
+
+// ValidWebURL checks syntax. PublicOnlyTransport enforces the destination at dial time.
+func ValidWebURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && len(raw) <= 2048
 }

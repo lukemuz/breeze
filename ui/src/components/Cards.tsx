@@ -11,30 +11,73 @@ export function ApprovalCard({
 }: {
   item: ApprovalItem;
   busy: boolean;
-  onResolve: (id: string, approved: boolean) => void;
+  onResolve: (id: string, approved: boolean, edit?: string) => void;
 }) {
+  const [edit, setEdit] = useState<string>();
+  const note = item.editor === 'note' ? JSON.parse(item.detail) : undefined;
+  const worker = item.editor === 'prompt' ? JSON.parse(item.detail) : undefined;
   return (
     <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] p-4 shadow-lg shadow-black/20">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-amber-300">
           <ShieldAlert className="h-4 w-4" />
-          <span>Approval needed · {item.tool.replace(/^delegate_/, '')}</span>
+          <span>
+            Approval needed ·{' '}
+            {note ? 'Notebook' : item.tool.startsWith('mcp_') ? 'External tool' : item.tool.replace(/^delegate_/, '').replaceAll('_', ' ')}
+          </span>
         </div>
         <span className="text-xs text-zinc-500">{relativeTime(item.created_at)}</span>
       </div>
       <p className="mt-1.5 text-sm font-medium text-zinc-100">{item.title}</p>
-      <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-zinc-800/80 bg-[#0d0e11]/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
-        {formatApprovalDetail(item.detail)}
-      </div>
-      <div className="mt-3 flex items-center gap-2">
+      {note && (
+        <div className="mt-2 text-xs leading-relaxed text-zinc-300">
+          <p>{note.project || 'Unfiled'} · Chat and linked goals</p>
+          {note.before && (
+            <>
+              <p className="mt-2 text-zinc-400">Current text</p>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{note.before}</pre>
+              <p className="mt-2 text-zinc-400">Replacement</p>
+            </>
+          )}
+        </div>
+      )}
+      {edit !== undefined ? (
+        <label className="mt-3 block text-xs text-zinc-300">
+          {note ? 'Note text' : worker ? 'Worker brief' : 'Tool arguments (JSON)'}
+          {worker?.work_dir && <span> · Folder {worker.work_dir}</span>}
+          <textarea
+            autoFocus
+            rows={8}
+            value={edit}
+            disabled={busy}
+            className={inputClass + ' mt-1 font-mono text-sm'}
+            onChange={(e) => setEdit(e.target.value)}
+          />
+        </label>
+      ) : (
+        <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-zinc-800/80 bg-[#0d0e11]/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
+          {item.tool.startsWith('delegate_') ? formatApprovalDetail(item.detail) : (note?.text ?? item.detail)}
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {item.editor && (
+          <button
+            type="button"
+            className={secondaryButton}
+            disabled={busy}
+            onClick={() => setEdit(edit === undefined ? (note?.text ?? worker?.prompt ?? item.detail) : undefined)}
+          >
+            {edit === undefined ? 'Edit' : 'Revert'}
+          </button>
+        )}
         <button
           type="button"
-          disabled={busy}
-          onClick={() => onResolve(item.id, true)}
+          disabled={busy || (edit !== undefined && !edit.trim())}
+          onClick={() => onResolve(item.id, true, edit)}
           className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
         >
           <Check className="h-3.5 w-3.5" />
-          Approve
+          {edit === undefined ? 'Approve' : 'Approve edits'}
         </button>
         <button
           type="button"
@@ -100,9 +143,7 @@ export function JobCard({ job, onCancel }: { job: JobItem; onCancel: (id: string
       {expanded && (
         <div className="mt-3 space-y-3 border-t border-zinc-800/80 pt-3">
           {job.work_dir && <div className="font-mono text-[11px] text-zinc-500">{job.work_dir}</div>}
-          {job.error && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{job.error}</div>
-          )}
+          {job.error && <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{job.error}</div>}
           {job.summary && (
             <div className="rounded-xl bg-[#0d0e11] p-3.5">
               <Markdown content={job.summary} />
@@ -125,9 +166,7 @@ export function JobCard({ job, onCancel }: { job: JobItem; onCancel: (id: string
 
 export function SectionTitle({ children, tone = 'muted' }: { children: React.ReactNode; tone?: 'muted' | 'amber' }) {
   return (
-    <h2
-      className={`text-xs font-semibold uppercase tracking-wider ${tone === 'amber' ? 'text-amber-400' : 'text-zinc-500'}`}
-    >
+    <h2 className={`text-xs font-semibold uppercase tracking-wider ${tone === 'amber' ? 'text-amber-400' : 'text-zinc-500'}`}>
       {children}
     </h2>
   );

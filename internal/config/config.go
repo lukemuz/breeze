@@ -1,20 +1,28 @@
 package config
 
 import (
+	"context"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/lukemuz/breeze/internal/keystore"
+	"github.com/lukemuz/breeze/internal/localfile"
 )
 
 // ProviderKind identifies which LLM backend drives the companion brain.
 type ProviderKind string
 
 const (
+	ProviderChatGPT    ProviderKind = "chatgpt"
 	ProviderOpenRouter ProviderKind = "openrouter"
 	ProviderLocal      ProviderKind = "local"
 	ProviderMock       ProviderKind = "mock"
@@ -33,6 +41,7 @@ const (
 type WorkerConfig struct {
 	Enabled         bool       `json:"enabled"`
 	Mode            WorkerMode `json:"mode"`
+	ShareReads      bool       `json:"share_reads,omitempty"`
 	RequireApproval bool       `json:"require_approval"`
 	Model           string     `json:"model,omitempty"`
 	// TimeoutMinutes limits one delegated job; 0 means the default (30 minutes).
@@ -48,6 +57,7 @@ type Settings struct {
 	LocalBaseURL     string                  `json:"local_base_url"`
 	LocalModel       string                  `json:"local_model"`
 	LocalAPIKey      string                  `json:"local_api_key,omitempty"`
+	PreferredWorker  string                  `json:"preferred_worker,omitempty"`
 	WorkspaceRoot    string                  `json:"workspace_root"`
 	Workers          map[string]WorkerConfig `json:"workers"`
 	CompanionName    string                  `json:"companion_name"`
@@ -80,9 +90,11 @@ type PublicNotify struct {
 type PublicSettings struct {
 	Provider            ProviderKind            `json:"provider"`
 	OpenRouterModel     string                  `json:"openrouter_model"`
+	HasLocalAPIKey      bool                    `json:"has_local_api_key"`
 	HasOpenRouterAPIKey bool                    `json:"has_openrouter_api_key"`
 	LocalBaseURL        string                  `json:"local_base_url"`
 	LocalModel          string                  `json:"local_model"`
+	PreferredWorker     string                  `json:"preferred_worker,omitempty"`
 	WorkspaceRoot       string                  `json:"workspace_root"`
 	Workers             map[string]WorkerConfig `json:"workers"`
 	CompanionName       string                  `json:"companion_name"`
@@ -112,7 +124,6 @@ func Default(workspaceRoot string) Settings {
 		OpenRouterModel: orModel,
 		LocalBaseURL:    localURL,
 		LocalModel:      localModel,
-		LocalAPIKey:     "local",
 		WorkspaceRoot:   workspaceRoot,
 		CompanionName:   "Breeze",
 		Notify:          NotifySettings{IncludeDetails: true},
@@ -153,9 +164,11 @@ func (s Settings) Public() PublicSettings {
 	return PublicSettings{
 		Provider:            s.Provider,
 		OpenRouterModel:     s.OpenRouterModel,
+		HasLocalAPIKey:      s.LocalAPIKey != "",
 		HasOpenRouterAPIKey: s.EffectiveOpenRouterKey() != "",
 		LocalBaseURL:        s.LocalBaseURL,
 		LocalModel:          s.LocalModel,
+		PreferredWorker:     s.PreferredWorker,
 		WorkspaceRoot:       s.WorkspaceRoot,
 		Workers:             workersCopy,
 		CompanionName:       s.CompanionName,
@@ -174,11 +187,34 @@ type Store struct {
 	mu       sync.RWMutex
 	path     string
 	settings Settings
+	vault    string
+	cipher   cipher.AEAD
+}
+
+// Keep preferences and sealed secrets in the same atomic replacement.
+type diskSettings struct {
+	Settings
+	Vault  string `json:"vault,omitempty"`
+	Sealed []byte `json:"sealed,omitempty"`
+}
+
+type secrets struct{ OpenRouter, Local, Ntfy string }
+
+func (s Settings) secrets() secrets {
+	return secrets{s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken}
+}
+
+func unlock(id string, create bool) (cipher.AEAD, error) {
+	key, err := keystore.Key(context.Background(), id, create)
+	if err != nil {
+		return nil, fmt.Errorf("unlock settings: %w", err)
+	}
+	return keystore.Cipher(key)
 }
 
 // OpenStore loads settings from dataDir/settings.json or seeds defaults.
 func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
 	p := filepath.Join(dataDir, "settings.json")
@@ -194,8 +230,31 @@ func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
 		}
 		return st, nil
 	}
-	if err := json.Unmarshal(data, &s); err != nil {
+	disk := diskSettings{Settings: s}
+	if err := json.Unmarshal(data, &disk); err != nil {
 		return nil, err
+	}
+	s = disk.Settings
+	// Older versions persisted the local provider's built-in fallback.
+	legacy := s.secrets() != (secrets{})
+	if s.LocalAPIKey == "local" {
+		s.LocalAPIKey = ""
+	}
+	st := &Store{path: p, vault: disk.Vault}
+	if disk.Vault != "" || disk.Sealed != nil {
+		if disk.Vault == "" || len(disk.Sealed) == 0 || legacy {
+			return nil, errors.New("inconsistent sealed settings")
+		}
+		st.cipher, err = unlock(disk.Vault, false)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := st.cipher.Open(nil, nil, disk.Sealed, []byte("settings/"+disk.Vault))
+		var keys secrets
+		if err != nil || json.Unmarshal(raw, &keys) != nil {
+			return nil, errors.New("could not unlock saved settings credentials")
+		}
+		s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken = keys.OpenRouter, keys.Local, keys.Ntfy
 	}
 	if s.Workers == nil {
 		s.Workers = Default(workspaceRoot).Workers
@@ -206,7 +265,13 @@ func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
 	if s.WorkspaceRoot == "" {
 		s.WorkspaceRoot = workspaceRoot
 	}
-	return &Store{path: p, settings: s}, nil
+	st.settings = s
+	if legacy {
+		if err = st.saveLocked(); err != nil {
+			return nil, fmt.Errorf("migrate settings credentials: %w", err)
+		}
+	}
+	return st, nil
 }
 
 // Get returns a copy of the current settings.
@@ -225,8 +290,11 @@ func (s *Store) Get() Settings {
 func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev := s.settings
+	s.settings.Workers = maps.Clone(prev.Workers)
 	fn(&s.settings)
 	if err := s.saveLocked(); err != nil {
+		s.settings = prev
 		return Settings{}, err
 	}
 	cp := s.settings
@@ -238,15 +306,26 @@ func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 }
 
 func (s *Store) saveLocked() error {
-	data, err := json.MarshalIndent(s.settings, "", "  ")
-	if err != nil {
-		return err
+	disk := diskSettings{Settings: s.settings}
+	keys := disk.secrets()
+	disk.OpenRouterAPIKey, disk.LocalAPIKey, disk.Notify.NtfyToken = "", "", ""
+	if keys != (secrets{}) {
+		if s.cipher == nil {
+			id := rand.Text()
+			aead, err := unlock(id, true)
+			if err != nil {
+				return err
+			}
+			s.vault, s.cipher = id, aead
+		}
+		raw, err := json.Marshal(keys)
+		if err != nil {
+			return err
+		}
+		disk.Vault = s.vault
+		disk.Sealed = s.cipher.Seal(nil, nil, raw, []byte("settings/"+s.vault))
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return localfile.Save(s.path, disk)
 }
 
 // TokenFile is the name of the API token file inside the data directory.

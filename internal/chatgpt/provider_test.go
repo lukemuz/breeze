@@ -1,0 +1,58 @@
+package chatgpt
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/lukemuz/luft"
+)
+
+func TestNoPartialOrUnauthorizedToolCalls(t *testing.T) {
+	p := &Provider{}
+	for _, tc := range []struct {
+		data  string
+		limit bool
+	}{
+		{`{"type":"response.output_item.done","item":{"type":"function_call","name":"danger"}}`, false},
+		{`{"type":"response.incomplete","response":{"output":[]}}`, false},
+		{`{"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"private-data"}}}`, true},
+		{`{"type":"response.completed","response":{"output":[{"type":"function_call","name":"danger","arguments":"{}","call_id":"id"}]}}`, false},
+	} {
+		out, err := p.readStream(strings.NewReader("data: "+tc.data+"\n\n"), []luft.Tool{{Name: "read"}}, nil)
+		if err == nil || strings.Contains(err.Error(), "private-data") || errors.Is(err, ErrLimit) != tc.limit || len(out.Content) != 0 {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestReplayMixedAssistantOutputOnce(t *testing.T) {
+	p := &Provider{}
+	tools := []luft.Tool{{Name: "read"}}
+	out, err := p.complete(response{Output: []json.RawMessage{
+		json.RawMessage(`{"type":"message","content":[{"type":"output_text","text":"Checking now"}]}`),
+		json.RawMessage(`{"type":"reasoning","encrypted_content":"reasoning-token"}`),
+		json.RawMessage(`{"type":"function_call","namespace":"breeze","name":"read","arguments":"{}","call_id":"one"}`),
+		json.RawMessage(`{"type":"function_call","namespace":"breeze","name":"read","arguments":"{}","call_id":"two"}`),
+	}}, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := luft.ProviderRequest{Tools: tools, Messages: []luft.Message{
+		{Role: luft.RoleAssistant, Content: out.Content},
+		{Role: luft.RoleUser, Content: []luft.ContentBlock{
+			{Type: luft.TypeToolResult, ToolUseID: "one", Content: "first"},
+			{Type: luft.TypeToolResult, ToolUseID: "two", Content: "second"},
+		}},
+	}}
+	data, err := p.payload(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, n := range map[string]int{"Checking now": 1, "reasoning-token": 1, `"type":"function_call"`: 2, "function_call_output": 2} {
+		if strings.Count(string(data), text) != n {
+			t.Fatal(text, string(data))
+		}
+	}
+}

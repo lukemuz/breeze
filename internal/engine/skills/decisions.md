@@ -1,0 +1,1 @@
+Restate the decision in the user's words. Separate constraints and evidence from inferences. Identify the strongest alternative and counterargument. Explain which assumption matters most and what evidence would reverse the recommendation. Leave unresolved questions visible. Suggest a reversible next step. Preserve the user's rationale only with permission.

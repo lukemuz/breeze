@@ -113,6 +113,14 @@ func (s *Server) handleArtifactDataPut(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, nil)
 }
 
+func (s *Server) handleArtifactUndo(w http.ResponseWriter, r *http.Request) {
+	if err := s.engine.Artifacts.Undo(r.PathValue("slug"), r.PathValue("kind")); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, nil)
+}
+
 func (s *Server) handleArtifactPin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Pinned bool `json:"pinned"`

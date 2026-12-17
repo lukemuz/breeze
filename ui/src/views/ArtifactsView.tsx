@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Code2, LayoutGrid, Pin, PinOff, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { Code2, Pin, PinOff, RefreshCw, Trash2 } from 'lucide-react';
 import type { ArtifactMeta, BreezeClient } from '../lib/api';
 import { errorMessage } from '../lib/format';
 import { ArtifactFrame } from '../components/ArtifactFrame';
@@ -13,7 +13,6 @@ export function ArtifactsView({
   chatBusy,
   notify,
   refresh,
-  onCreateWithBreeze,
   onRefreshArtifact,
 }: {
   client: BreezeClient;
@@ -24,12 +23,10 @@ export function ArtifactsView({
   chatBusy: boolean;
   notify: (msg: string) => void;
   refresh: () => void;
-  onCreateWithBreeze: (idea: string) => void;
   onRefreshArtifact: (slug: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [htmlDraft, setHtmlDraft] = useState('');
-  const [idea, setIdea] = useState('');
   const active = artifacts.find((a) => a.slug === selectedSlug);
 
   useEffect(() => {
@@ -38,11 +35,23 @@ export function ArtifactsView({
 
   useEffect(() => {
     if (!editing || !active) return;
+    let live = true;
+    setHtmlDraft('');
     client
       .getArtifact(active.slug)
-      .then((a) => setHtmlDraft(a.html))
-      .catch(() => {});
-  }, [editing, active, client]);
+      .then((a) => {
+        if (live) setHtmlDraft(a.html);
+      })
+      .catch(() => {
+        if (live) {
+          setEditing(false);
+          notify('Cannot load HTML');
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [editing, active?.slug, client]);
 
   const run = async (fn: () => Promise<unknown>, msg: string) => {
     try {
@@ -56,30 +65,26 @@ export function ArtifactsView({
     }
   };
 
-  const create = () => {
-    if (!idea.trim()) return;
-    onCreateWithBreeze(idea.trim());
-    setIdea('');
-  };
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#111318] px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {artifacts.map((art) => (
-            <button
-              key={art.slug}
-              type="button"
-              onClick={() => onSelect(art.slug)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-                art.slug === selectedSlug ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40' : 'bg-zinc-900/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              {art.title}
-            </button>
-          ))}
-        </div>
+        {artifacts.length > 0 && (
+          <select
+            aria-label="Dashboard"
+            className="max-w-full truncate rounded-xl bg-zinc-900 px-3 py-2 text-sm text-zinc-200"
+            value={selectedSlug}
+            onChange={(e) => onSelect(e.target.value)}
+          >
+            {[...artifacts]
+              .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+              .map((a) => (
+                <option key={a.slug} value={a.slug}>
+                  {a.pinned ? '★ ' : ''}
+                  {a.title}
+                </option>
+              ))}
+          </select>
+        )}
         {active && (
           <div className="flex items-center gap-1.5">
             <button
@@ -95,7 +100,7 @@ export function ArtifactsView({
               type="button"
               onClick={() => run(() => client.pinArtifact(active.slug, !active.pinned), active.pinned ? 'Unpinned' : 'Pinned')}
               className="rounded-xl border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-              title={active.pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}
+              title={active.pinned ? 'Unpin dashboard' : 'Pin to top'}
             >
               {active.pinned ? <PinOff className="h-3.5 w-3.5 text-amber-400" /> : <Pin className="h-3.5 w-3.5" />}
             </button>
@@ -103,7 +108,9 @@ export function ArtifactsView({
               type="button"
               onClick={() => setEditing((v) => !v)}
               className={`rounded-xl border p-1.5 transition ${
-                editing ? 'border-amber-500/40 bg-amber-500/15 text-amber-300' : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                editing
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
               }`}
               title="View or edit HTML"
             >
@@ -125,39 +132,39 @@ export function ArtifactsView({
         )}
       </div>
 
-      <div className="flex items-center gap-2 border-b border-zinc-800/60 bg-[#0d0e11] px-4 py-2">
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-        <input
-          type="text"
-          value={idea}
-          onChange={(e) => setIdea(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && create()}
-          placeholder="Ask Breeze to build a dashboard (e.g. trip planner with packing list and budget)…"
-          className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none"
-        />
-        <button
-          type="button"
-          disabled={!idea.trim() || chatBusy}
-          onClick={create}
-          className="rounded-lg bg-zinc-800 px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
-        >
-          Create
-        </button>
-      </div>
-
       {active ? (
         editing ? (
           <div className="flex min-h-0 flex-1 flex-col p-4">
             <div className="mb-2 flex items-center justify-between text-xs text-zinc-400">
               <span className="font-mono">artifacts/{active.slug}.html</span>
               <div className="flex gap-2">
-                <button type="button" onClick={() => setEditing(false)} className="rounded-lg border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800">
+                {(['html', 'data'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    className="rounded-lg border border-zinc-700 px-2"
+                    onClick={async () => {
+                      if (
+                        window.confirm(`Swap current ${kind} with the previous saved version? Unsaved HTML edits will be discarded.`) &&
+                        (await run(() => client.undoArtifact(active.slug, kind), 'Previous version restored'))
+                      )
+                        setEditing(false);
+                    }}
+                  >
+                    Restore {kind === 'html' ? 'HTML' : 'app data'}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="rounded-lg border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+                >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={async () => {
-                    if (await run(() => client.saveArtifact(active.slug, { html: htmlDraft }), 'Saved')) setEditing(false);
+                    if (htmlDraft.trim() && (await run(() => client.saveArtifact(active.slug, { html: htmlDraft }), 'Saved')))
+                      setEditing(false);
                   }}
                   className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
                 >
@@ -177,7 +184,7 @@ export function ArtifactsView({
         )
       ) : (
         <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-zinc-500">
-          No artifacts yet. Use the bar above to ask Breeze to build one.
+          Ask Breeze in Chat to build a dashboard for a project or a decision.
         </div>
       )}
     </div>

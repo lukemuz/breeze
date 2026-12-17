@@ -1,7 +1,6 @@
 package goals
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
@@ -27,10 +26,11 @@ const maxRunLines = 400
 // Store persists goals under dataDir/goals/<id>/{goal.json,notes.md,runs.jsonl}.
 // Goal metadata is cached in memory and written through on every change.
 type Store struct {
-	mu    sync.RWMutex
-	dir   string
-	goals map[string]*Goal
-	now   func() time.Time
+	issues map[string]string
+	mu     sync.RWMutex
+	dir    string
+	goals  map[string]*Goal
+	now    func() time.Time
 }
 
 // OpenStore loads all goals from disk.
@@ -39,7 +39,7 @@ func OpenStore(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, goals: map[string]*Goal{}, now: func() time.Time { return time.Now().UTC() }}
+	s := &Store{issues: map[string]string{}, dir: dir, goals: map[string]*Goal{}, now: func() time.Time { return time.Now().UTC() }}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -50,16 +50,47 @@ func OpenStore(dataDir string) (*Store, error) {
 		}
 		b, err := os.ReadFile(filepath.Join(dir, e.Name(), "goal.json"))
 		if err != nil {
+			s.issues[e.Name()] = "Cannot read goal.json"
 			continue
 		}
 		var g Goal
-		if err := json.Unmarshal(b, &g); err != nil || g.ID != e.Name() {
+		if err := json.Unmarshal(b, &g); err != nil || g.ID != e.Name() || (!g.Status.Valid() && g.Status != "") || (g.Locked() && (g.Action == nil || g.Action.ID == "")) || strings.TrimSpace(g.Objective) == "" {
+			s.issues[e.Name()] = "Damaged goal.json. Check your backup."
 			continue
 		}
 		g.applyDefaults()
 		s.goals[g.ID] = &g
+		if runs, err := s.Runs(g.ID, 0); err != nil {
+			s.issues[g.ID] = "Cannot read check history"
+		} else {
+			found := g.LastRun == nil
+			for _, r := range runs {
+				if g.LastRun != nil && r.ID == g.LastRun.ID {
+					found = true
+				}
+			}
+			if !found {
+				s.issues[g.ID] = "The latest check is missing from history"
+			}
+		}
 	}
 	return s, nil
+}
+
+// Issues lists load and persistence problems for the local briefing.
+func (s *Store) Issues() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[string]string{}
+	for k, v := range s.issues {
+		out[k] = v
+	}
+	return out
+}
+func (s *Store) warn(id, msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.issues[id] = msg
 }
 
 // Dir returns the goals root directory.
@@ -105,7 +136,13 @@ func (s *Store) Create(g Goal) (Goal, error) {
 	if g.CreatedBy == "" {
 		g.CreatedBy = "user"
 	}
-	if g.NextRunAt.IsZero() {
+	if g.DailyAt != "" {
+		at, ok := DailyTime(g.DailyAt, now, time.Local)
+		if !ok {
+			return Goal{}, errors.New("daily time must be HH:MM")
+		}
+		g.NextRunAt = at
+	} else if g.NextRunAt.IsZero() {
 		g.NextRunAt = now
 	}
 	g.applyDefaults()
@@ -123,7 +160,7 @@ func (s *Store) Create(g Goal) (Goal, error) {
 	if err := s.saveLocked(&g); err != nil {
 		return Goal{}, err
 	}
-	cp := g
+	cp := cloneGoal(&g)
 	s.goals[g.ID] = &cp
 	return cloneGoal(&cp), nil
 }
@@ -168,6 +205,18 @@ func (s *Store) Update(id string, fn func(*Goal) error) (Goal, error) {
 	}
 	next.ID = id
 	next.UpdatedAt = s.now()
+	if next.DailyAt != cur.DailyAt {
+		next.DeferredFrom = nil
+		if next.DailyAt != "" {
+			at, ok := DailyTime(next.DailyAt, next.UpdatedAt, time.Local)
+			if !ok {
+				return Goal{}, errors.New("daily time must be HH:MM")
+			}
+			next.NextRunAt = at
+		} else {
+			next.NextRunAt = next.UpdatedAt.Add(next.MinInterval.D())
+		}
+	}
 	next.applyDefaults()
 	if err := s.saveLocked(&next); err != nil {
 		return Goal{}, err
@@ -191,6 +240,7 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	delete(s.goals, id)
+	delete(s.issues, id)
 	return nil
 }
 
@@ -266,8 +316,17 @@ func (s *Store) AppendRun(rec RunRecord) error {
 		return fmt.Errorf("%w: %s", ErrNotFound, rec.GoalID)
 	}
 	p := filepath.Join(dir, "runs.jsonl")
-	existing, _ := os.ReadFile(p)
+	existing, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	lines := splitLines(existing)
+	for _, row := range lines {
+		var r RunRecord
+		if json.Unmarshal(row, &r) != nil || r.ID == "" || r.GoalID != rec.GoalID {
+			return errors.New("damaged check history")
+		}
+	}
 	lines = append(lines, line)
 	if len(lines) > maxRunLines {
 		lines = lines[len(lines)-maxRunLines:]
@@ -297,8 +356,10 @@ func (s *Store) Runs(id string, limit int) ([]RunRecord, error) {
 	out := make([]RunRecord, 0, len(lines))
 	for _, l := range lines {
 		var r RunRecord
-		if json.Unmarshal(l, &r) == nil {
+		if json.Unmarshal(l, &r) == nil && r.ID != "" && r.GoalID == id {
 			out = append(out, r)
+		} else {
+			return out, errors.New("damaged check history")
 		}
 	}
 	return out, nil
@@ -318,12 +379,10 @@ func (s *Store) saveLocked(g *Goal) error {
 
 func splitLines(b []byte) [][]byte {
 	var out [][]byte
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		l := bytes.TrimSpace(sc.Bytes())
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		l := bytes.TrimSpace(line)
 		if len(l) > 0 {
-			out = append(out, append([]byte(nil), l...))
+			out = append(out, l)
 		}
 	}
 	return out
@@ -337,11 +396,51 @@ func atomicWrite(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
+func copyTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
+}
 func cloneGoal(g *Goal) Goal {
 	cp := *g
-	cp.Tools = append([]string(nil), g.Tools...)
+	cp.MCP = append([]string(nil), g.MCP...)
+	if g.Inquiry != nil {
+		i := *g.Inquiry
+		cp.Inquiry = &i
+	}
+	if g.Comparison != nil {
+		c := *g.Comparison
+		c.URLs = append([]string(nil), c.URLs...)
+		c.Exclude = append([]string(nil), c.Exclude...)
+		cp.Comparison = &c
+	}
+	cp.DeferredFrom = copyTime(g.DeferredFrom)
+	if g.LastGap != nil {
+		gap := *g.LastGap
+		gap.Previous = copyTime(gap.Previous)
+		cp.LastGap = &gap
+	}
+	if g.Action != nil {
+		a := *g.Action
+		cp.Action = &a
+	}
+	cp.Tools = append([]string{}, g.Tools...)
+	if g.LastVerified != nil {
+		v := *g.LastVerified
+		cp.LastVerified = &v
+	}
 	if g.LastRun != nil {
 		lr := *g.LastRun
+		lr.Offers = append([]Offer(nil), lr.Offers...)
+		lr.ScheduledFor = copyTime(lr.ScheduledFor)
+		lr.PreviousVerified = copyTime(lr.PreviousVerified)
+		lr.Evidence = append([]Evidence(nil), lr.Evidence...)
+		if lr.Action != nil {
+			a := *lr.Action
+			lr.Action = &a
+		}
 		lr.ToolCalls = append([]string(nil), g.LastRun.ToolCalls...)
 		cp.LastRun = &lr
 	}
@@ -354,4 +453,25 @@ func truncateRunes(s string, n int) string {
 		return string(r)
 	}
 	return strings.TrimSpace(string(r[:n])) + "…"
+}
+
+// UpdateInquiryStatus serializes a receipt with the goal without changing the
+// scheduler revision. An in-flight check preserves the latest inquiry.
+func (s *Store) UpdateInquiryStatus(id string, v Inquiry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.goals[id]
+	if cur == nil {
+		return ErrNotFound
+	}
+	if cur.Inquiry == nil || cur.Inquiry.ID != v.ID {
+		return errors.New("request changed")
+	}
+	cp := cloneGoal(cur)
+	cp.Inquiry = &v
+	if err := s.saveLocked(&cp); err != nil {
+		return err
+	}
+	s.goals[id] = &cp
+	return nil
 }

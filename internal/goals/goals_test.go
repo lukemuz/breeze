@@ -333,3 +333,89 @@ func TestDurationHuman(t *testing.T) {
 		}
 	}
 }
+
+func TestManualTokenLimitResetsNextDay(t *testing.T) {
+	now := time.Date(2026, 12, 16, 23, 0, 0, 0, time.UTC)
+	out := report(OutcomeNothingNew, "")
+	out.InputTokens = 7
+	out.OutputTokens = 4
+	ex := &fakeExec{outs: []RunOutput{out, out}}
+	store, r, _ := newTestRunner(t, ex, &now)
+	goal, err := store.Create(Goal{Objective: "check", Budget: Budget{MaxTokensPerDay: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := r.RunNow(goal.ID, "manual"); err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+		g, _ := store.Get(goal.ID)
+		if g.TokensToday != 11 || g.RunsToday != 1 {
+			t.Fatal(g)
+		}
+		if err := r.RunNow(goal.ID, "manual"); err == nil {
+			t.Fatal("budget bypassed")
+		}
+		now = now.Add(24 * time.Hour)
+	}
+}
+
+func TestWeekendGapSurvivesRecovery(t *testing.T) {
+	now := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	friday := now
+	due := friday.Add(6 * time.Hour)
+	checked := report(OutcomeProgress, "Changed")
+	checked.Evidence = []Evidence{{URL: "https://example.org", Digest: "abc"}}
+	ex := &fakeExec{outs: []RunOutput{checked, checked, checked}}
+	st, r, _ := newTestRunner(t, ex, &now)
+	g, err := st.Create(Goal{Objective: "Check prices", LastVerified: &friday, NextRunAt: due})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(62 * time.Hour)
+	if r.DispatchDue(context.Background()) != 1 {
+		t.Fatal("overdue goal not started")
+	}
+	r.Wait()
+	monday := now
+	now = now.Add(10 * time.Minute)
+	if err := r.RunNow(g.ID, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	again, err := OpenStore(filepath.Dir(st.Dir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := again.Get(g.ID)
+	gap := got.LastGap
+	if gap == nil || !gap.Due.Equal(due) || !gap.Attempt.Equal(monday) || !gap.Previous.Equal(friday) || gap.Reason != "late" {
+		t.Fatalf("lost weekend gap %+v", got)
+	}
+	history, err := again.Runs(g.ID, 10)
+	if err != nil || len(history) != 2 || !history[0].ScheduledFor.Equal(due) || history[1].ScheduledFor != nil {
+		t.Fatalf("history %+v %v", history, err)
+	}
+}
+
+func TestBudgetDelayRetainsOriginalDeadline(t *testing.T) {
+	now := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	due := now
+	st, r, _ := newTestRunner(t, &fakeExec{outs: []RunOutput{report(OutcomeNothingNew, "")}}, &now)
+	g, _ := st.Create(Goal{Objective: "Budget", RunsToday: 1, RunsDay: "2026-12-18", Budget: Budget{MaxRunsPerDay: 1}})
+	if r.DispatchDue(context.Background()) != 0 {
+		t.Fatal("ignored budget")
+	}
+	postponed, _ := st.Get(g.ID)
+	if postponed.DeferredFrom == nil || !postponed.DeferredFrom.Equal(due) {
+		t.Fatal("missing deferral")
+	}
+	now = postponed.NextRunAt
+	r.DispatchDue(context.Background())
+	r.Wait()
+	after, _ := st.Get(g.ID)
+	if after.DeferredFrom != nil || after.LastGap == nil || after.LastGap.Reason != "budget" || !after.LastRun.ScheduledFor.Equal(due) {
+		t.Fatal(after)
+	}
+}

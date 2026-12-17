@@ -1,6 +1,8 @@
 import type { Goal, GoalOutcome, GoalStatus } from '../lib/api';
 
 const statusStyle: Record<GoalStatus, string> = {
+  waiting_approval: 'border-amber-400/30 bg-amber-500/10 text-amber-300',
+  working: 'border-sky-400/30 bg-sky-500/10 text-sky-300',
   active: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
   paused: 'border-zinc-700 bg-zinc-800/60 text-zinc-400',
   needs_user: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
@@ -9,6 +11,8 @@ const statusStyle: Record<GoalStatus, string> = {
 };
 
 const statusLabel: Record<GoalStatus, string> = {
+  waiting_approval: 'needs approval',
+  working: 'working',
   active: 'active',
   paused: 'paused',
   needs_user: 'needs you',
@@ -33,6 +37,7 @@ export function GoalStatusBadge({ goal }: { goal: Pick<Goal, 'status' | 'running
 }
 
 const outcomeStyle: Record<GoalOutcome, string> = {
+  approval: 'text-amber-300',
   progress: 'text-emerald-300',
   nothing_new: 'text-zinc-500',
   needs_user: 'text-amber-300',
@@ -42,16 +47,12 @@ const outcomeStyle: Record<GoalOutcome, string> = {
 };
 
 export function OutcomeLabel({ outcome }: { outcome: GoalOutcome }) {
-  return (
-    <span className={`font-mono text-[11px] ${outcomeStyle[outcome] ?? 'text-zinc-400'}`}>
-      {outcome.replace('_', ' ')}
-    </span>
-  );
+  return <span className={`font-mono text-[11px] ${outcomeStyle[outcome] ?? 'text-zinc-400'}`}>{outcome.replace('_', ' ')}</span>;
 }
 
 export const EXAMPLE_GOALS = [
   'Watch the Tauri changelog and tell me when v3 ships',
-  'Keep an eye on flights from SFO to Tokyo in April and tell me if one drops under $700',
-  'Check the Go release notes weekly and summarize anything that affects my projects',
+  'Check https://go.dev/blog/ for new Go releases and summarize changes',
+  'Watch the Breeze project notes for new follow-ups',
   'Track new posts on simonwillison.net and send me the ones about local models',
 ];

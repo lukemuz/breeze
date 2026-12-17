@@ -10,7 +10,9 @@ import (
 
 	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/artifacts"
+	"github.com/lukemuz/breeze/internal/chatgpt"
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
@@ -27,22 +29,27 @@ type GoalView struct {
 
 // StateResponse is the snapshot clients load on connect and on state_changed.
 type StateResponse struct {
-	CompanionName string                `json:"companion_name"`
-	SessionID     string                `json:"session_id"`
-	Messages      []engine.ChatMessage  `json:"messages"`
-	ChatBusy      bool                  `json:"chat_busy"`
-	LiveDraft     string                `json:"live_draft"`
-	LiveActivity  string                `json:"live_activity"`
-	Approvals     []approvals.Item      `json:"approvals"`
-	PendingCount  int                   `json:"pending_count"`
-	Inbox         []inbox.Item          `json:"inbox"`
-	Goals         []GoalView            `json:"goals"`
-	Workers       []workers.WorkerInfo  `json:"workers"`
-	Jobs          []workers.Job         `json:"jobs"`
-	Memory        []memory.Doc          `json:"memory"`
-	Artifacts     []artifacts.Meta      `json:"artifacts"`
-	Settings      config.PublicSettings `json:"settings"`
-	ServerTime    string                `json:"server_time"`
+	ChatGPT        chatgpt.State           `json:"chatgpt"`
+	Connections    []connectors.Connection `json:"connections"`
+	MCP            []connectors.Server     `json:"mcp"`
+	Connectors     []connectors.Info       `json:"connectors"`
+	ConnectorError string                  `json:"connector_error,omitempty"`
+	CompanionName  string                  `json:"companion_name"`
+	SessionID      string                  `json:"session_id"`
+	Messages       []engine.ChatMessage    `json:"messages"`
+	ChatBusy       bool                    `json:"chat_busy"`
+	LiveDraft      string                  `json:"live_draft"`
+	LiveActivity   string                  `json:"live_activity"`
+	Approvals      []approvals.Item        `json:"approvals"`
+	PendingCount   int                     `json:"pending_count"`
+	Inbox          []inbox.Item            `json:"inbox"`
+	Goals          []GoalView              `json:"goals"`
+	Workers        []workers.WorkerInfo    `json:"workers"`
+	Jobs           []workers.Job           `json:"jobs"`
+	Memory         []memory.Doc            `json:"memory"`
+	Artifacts      []artifacts.Meta        `json:"artifacts"`
+	Settings       config.PublicSettings   `json:"settings"`
+	ServerTime     string                  `json:"server_time"`
 }
 
 func (s *Server) goalViews() []GoalView {
@@ -64,7 +71,10 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	msgs, busy, draft, activity := s.engine.Messages(r.Context(), sessionID)
 	docs, _ := s.engine.Memory.List()
 	arts, _ := s.engine.Artifacts.List()
+	services, servers, available, problem := s.engine.Connections.Snapshot()
 	writeJSON(w, http.StatusOK, StateResponse{
+		ChatGPT:     s.engine.ChatGPT.State(),
+		Connections: services, MCP: servers, Connectors: available, ConnectorError: problem,
 		CompanionName: settings.CompanionName,
 		SessionID:     sessionID,
 		Messages:      msgs,
@@ -133,11 +143,26 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Action, Revision string }
+	if decodeJSON(r, &req) != nil || req.Action != "discover" && req.Action != "disconnect" {
+		writeError(w, 400, "choose discovery or disconnect")
+		return
+	}
+	if err := connectors.Configure(r.Context(), s.engine.DataDir, r.PathValue("server"), req.Revision, req.Action == "disconnect"); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
+	s.engine.GoalChanged("")
+	writeOK(w, 200, nil)
+}
+
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SessionID string `json:"session_id"`
-		Message   string `json:"message"`
-		Sync      bool   `json:"sync"`
+		MCP       []string `json:"mcp"`
+		SessionID string   `json:"session_id"`
+		Message   string   `json:"message"`
+		Sync      bool     `json:"sync"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -147,16 +172,27 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "message is required")
 		return
 	}
-	if s.engine.IsBusy() {
+	if s.engine.SessionBusy(req.SessionID) {
 		writeError(w, http.StatusConflict, engine.ErrBusy.Error())
 		return
 	}
 	if !req.Sync {
-		go func() { _, _ = s.engine.SendMessage(context.Background(), req.SessionID, req.Message) }()
+		if err := s.engine.StartChat(context.Background(), req.SessionID, req.Message, req.MCP...); err != nil {
+			code := http.StatusBadRequest
+			if errors.Is(err, engine.ErrBusy) {
+				code = http.StatusConflict
+			}
+			writeError(w, code, err.Error())
+			return
+		}
 		writeOK(w, http.StatusAccepted, nil)
 		return
 	}
-	reply, err := s.engine.SendMessage(r.Context(), req.SessionID, req.Message)
+	reply, err := s.engine.SendMessage(r.Context(), req.SessionID, req.Message, req.MCP...)
+	if errors.Is(err, engine.ErrBusy) {
+		writeError(w, 409, err.Error())
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -164,33 +200,72 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, map[string]any{"reply": reply})
 }
 
-func (s *Server) handleChatCancel(w http.ResponseWriter, _ *http.Request) {
-	writeOK(w, http.StatusOK, map[string]any{"stopped": s.engine.CancelChat()})
+func (s *Server) handleChatCancel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if r.ContentLength != 0 && decodeJSON(r, &req) != nil {
+		writeError(w, 400, "invalid session")
+		return
+	}
+	writeOK(w, 200, map[string]any{"stopped": s.engine.CancelChat(req.SessionID)})
 }
 
 func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SessionID string `json:"session_id"`
 	}
-	_ = decodeJSON(r, &req)
-	if err := s.engine.ClearSession(r.Context(), req.SessionID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if r.ContentLength != 0 && decodeJSON(r, &req) != nil {
+		writeError(w, 400, "invalid session")
 		return
 	}
-	writeOK(w, http.StatusOK, nil)
+	chatResponse(w, map[string]bool{"ok": true}, s.engine.ClearSession(r.Context(), req.SessionID))
+}
+
+func (s *Server) handleArchives(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, session := r.PathValue("id"), q.Get("session")
+	switch {
+	case r.Method == "POST":
+		chatResponse(w, map[string]bool{"ok": true}, s.engine.ResumeArchive(r.Context(), session, id))
+	case id != "":
+		messages, err := s.engine.ArchiveMessages(r.Context(), session, id)
+		chatResponse(w, messages, err)
+	default:
+		list, err := s.engine.Archives(r.Context(), session, q.Get("q"))
+		chatResponse(w, list, err)
+	}
+}
+
+func chatResponse(w http.ResponseWriter, body any, err error) {
+	switch {
+	case err == nil:
+		writeJSON(w, 200, body)
+	case errors.Is(err, engine.ErrBusy):
+		writeError(w, 409, err.Error())
+	case errors.Is(err, engine.ErrSession):
+		writeError(w, 404, err.Error())
+	default:
+		writeError(w, 500, err.Error())
+	}
 }
 
 func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Approved bool `json:"approved"`
+		Approved *bool   `json:"approved"`
+		Edit     *string `json:"edit"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	item, err := s.engine.Approvals.Resolve(r.PathValue("id"), req.Approved)
+	if req.Approved == nil {
+		writeError(w, 400, "approval decision required")
+		return
+	}
+	item, err := s.engine.Approvals.ResolveEdit(r.PathValue("id"), *req.Approved, req.Edit)
 	if err != nil {
-		status := http.StatusInternalServerError
+		status := http.StatusBadRequest
 		if errors.Is(err, approvals.ErrNotFound) {
 			status = http.StatusNotFound
 		}

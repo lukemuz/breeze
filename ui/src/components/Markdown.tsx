@@ -1,3 +1,4 @@
+import type { Task } from '../lib/api';
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -35,19 +36,36 @@ function CodeBlock({ children, className }: { children?: React.ReactNode; classN
   );
 }
 
-export function Markdown({ content }: { content: string }) {
+export function Markdown({ content, tasks, onToggle }: { content: string; tasks?: Task[]; onToggle?: (task: Task) => void }) {
+  const byLine = new Map(tasks?.map((t) => [t.line, t]));
   return (
     <div className="breeze-md space-y-2.5 text-[15px] leading-7 text-zinc-200">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          img: ({ alt }) => <span>{alt || 'Image omitted'}</span>,
           h1: ({ children }) => <h1 className="mt-4 text-xl font-semibold tracking-tight text-zinc-50">{children}</h1>,
           h2: ({ children }) => <h2 className="mt-4 text-lg font-semibold tracking-tight text-zinc-100">{children}</h2>,
           h3: ({ children }) => <h3 className="mt-3 text-base font-semibold text-zinc-100">{children}</h3>,
           p: ({ children }) => <p className="leading-7 text-zinc-200">{children}</p>,
           ul: ({ children }) => <ul className="list-disc space-y-1 pl-5 text-zinc-200">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal space-y-1 pl-5 text-zinc-200">{children}</ol>,
-          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+          li: ({ children, node, className }) => {
+            const task = byLine.get((node?.position?.start.line ?? 0) - 1);
+            if (!task || !onToggle || !className?.includes('task-list-item')) return <li className="leading-7">{children}</li>;
+            return (
+              <li className="relative list-none leading-7 [&>input:disabled]:hidden [&>p>input:disabled]:hidden">
+                <input
+                  aria-label={task.text}
+                  className="absolute top-1.5 -left-5 size-4 cursor-pointer"
+                  type="checkbox"
+                  checked={task.done}
+                  onChange={() => onToggle(task)}
+                />
+                {children}
+              </li>
+            );
+          },
           strong: ({ children }) => <strong className="font-semibold text-zinc-50">{children}</strong>,
           a: ({ href, children }) => (
             <a
@@ -76,10 +94,7 @@ export function Markdown({ content }: { content: string }) {
               return <CodeBlock className={className}>{children}</CodeBlock>;
             }
             return (
-              <code
-                {...props}
-                className="rounded-md bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[13px] text-amber-200"
-              >
+              <code {...props} className="rounded-md bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[13px] text-amber-200">
                 {children}
               </code>
             );

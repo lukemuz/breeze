@@ -59,9 +59,37 @@ func parseClock(s string) (int, int, bool) {
 	return 0, 0, false
 }
 
+// Daily checks use the daemon's wall clock. After a late check the next run
+// returns to the original local time, including across daylight saving time.
+func DailyTime(clock string, now time.Time, loc *time.Location) (time.Time, bool) {
+	if loc == nil {
+		loc = time.Local
+	}
+	c, err := time.Parse("15:04", clock)
+	if err != nil || c.Format("15:04") != clock {
+		return time.Time{}, false
+	}
+	local := now.In(loc)
+	for offset := 0; offset <= 1; offset++ {
+		day := local.AddDate(0, 0, offset)
+		at := time.Date(day.Year(), day.Month(), day.Day(), c.Hour(), c.Minute(), 0, 0, loc)
+		// A missing hour in spring moves forward to the first valid minute.
+		for at.Format("15:04") < clock && at.Day() == day.Day() {
+			at = at.Add(time.Minute)
+		}
+		if at.After(now) {
+			return at.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
 // NextRun computes the next run time from an optional model request, clamped
 // to the goal's [MinInterval, MaxInterval] window.
 func NextRun(g Goal, requested string, now time.Time, loc *time.Location) time.Time {
+	if at, ok := DailyTime(g.DailyAt, now, loc); ok {
+		return at
+	}
 	minAt := now.Add(g.MinInterval.D())
 	maxAt := now.Add(g.MaxInterval.D())
 	t, ok := ParseNextCheck(requested, now, loc)

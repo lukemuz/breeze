@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -33,7 +34,7 @@ func main() {
 	token := flag.String("token", os.Getenv("BREEZE_TOKEN"), "Bearer token for /api/* (default: generated and stored in <data>/token)")
 	staticDir := flag.String("static", os.Getenv("BREEZE_STATIC_DIR"), "Optional directory containing the built web UI (ui/dist)")
 	allowOrigins := flag.String("allow-origin", os.Getenv("BREEZE_ALLOW_ORIGINS"), "Comma-separated extra browser origins allowed to call the API (e.g. https://breeze.tailnet.ts.net)")
-	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (openrouter | local | mock)")
+	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (chatgpt | local | openrouter | mock)")
 	exitWithStdin := flag.Bool("exit-with-stdin", false, "Shut down when stdin closes. The desktop app sets this so breezed stops if the app dies.")
 	flag.Parse()
 
@@ -44,6 +45,14 @@ func main() {
 			log.Fatalf("breezed: token: %v", err)
 		}
 	}
+
+	// Reserve the port before touching goal state. A second daemon must not
+	// mark running actions interrupted or dispatch scheduled checks.
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatalf("breezed: listen: %v", err)
+	}
+	defer listener.Close()
 
 	eng, err := engine.New(*dataDir, *workspace)
 	if err != nil {
@@ -111,7 +120,7 @@ func main() {
 		}
 	}
 
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("breezed: listen: %v", err)
 	}
 	eng.Runner.Wait()

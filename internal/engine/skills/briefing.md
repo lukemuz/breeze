@@ -1,0 +1,1 @@
+Lead with decisions and deadlines. Include changes that affect the person's plans, upcoming meetings, promises awaiting a reply and sources that could not be checked. Prefer specific times, owners and links to evidence. Distinguish scheduled checks from completed observations. Keep routine checks quiet. If a required source is unavailable, say what is unknown.

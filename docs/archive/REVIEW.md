@@ -1,3 +1,5 @@
+> Historical review of an earlier release. See the [current guide](../guide.md) and [delivery plan](../roadmap.md) for current behavior.
+
 # Breeze repository review
 
 ## 1. Design & Niche

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/config"
@@ -14,12 +15,9 @@ import (
 )
 
 // ErrNoProvider explains how to configure a model when none is usable.
-var ErrNoProvider = errors.New("no model configured: add an OpenRouter key, point Breeze at a local model, or pick Demo mode in Settings")
+var ErrNoProvider = errors.New("no model configured: sign in to ChatGPT, choose a local model or add an OpenRouter key in Settings")
 
-// buildClient constructs a luft client for the configured provider.
-// It returns the model name for run records.
-func (e *Engine) buildClient(rec luft.Recorder, maxTokens int) (*luft.Client, string, error) {
-	s := e.Settings.Get()
+func (e *Engine) clientFor(s config.Settings, rec luft.Recorder, maxTokens int, background bool) (*luft.Client, string, error) {
 	e.mu.Lock()
 	custom := e.customProvider
 	e.mu.Unlock()
@@ -32,6 +30,11 @@ func (e *Engine) buildClient(rec luft.Recorder, maxTokens int) (*luft.Client, st
 	case custom != nil:
 		provider = custom
 		model = "custom"
+	case s.Provider == config.ProviderChatGPT:
+		provider, model, err = e.ChatGPT.Provider(background)
+		if err != nil {
+			return nil, "", err
+		}
 	case s.Provider == config.ProviderLocal:
 		apiKey := s.LocalAPIKey
 		if apiKey == "" {
@@ -41,8 +44,9 @@ func (e *Engine) buildClient(rec luft.Recorder, maxTokens int) (*luft.Client, st
 			return nil, "", ErrNoProvider
 		}
 		provider, err = openai.NewProvider(openai.Config{
-			APIKey:  apiKey,
-			BaseURL: strings.TrimRight(s.LocalBaseURL, "/"),
+			HTTPClient: &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
+			APIKey:     apiKey,
+			BaseURL:    strings.TrimRight(s.LocalBaseURL, "/"),
 		})
 		if err != nil {
 			return nil, "", err
@@ -54,7 +58,7 @@ func (e *Engine) buildClient(rec luft.Recorder, maxTokens int) (*luft.Client, st
 	case s.Provider == config.ProviderMock:
 		provider = builtInMockProvider{}
 		model = "breeze-demo"
-	default:
+	case s.Provider == config.ProviderOpenRouter:
 		key := s.EffectiveOpenRouterKey()
 		if key == "" {
 			return nil, "", ErrNoProvider
@@ -67,6 +71,8 @@ func (e *Engine) buildClient(rec luft.Recorder, maxTokens int) (*luft.Client, st
 		if model == "" {
 			model = "google/gemini-2.5-flash"
 		}
+	default:
+		return nil, "", ErrNoProvider
 	}
 
 	if maxTokens <= 0 {
@@ -163,7 +169,7 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 		}
 	}
 
-	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **OpenRouter** or a **local model** in Settings when you're ready.\n- Try `remember check flights next Tuesday`, `watch the Tauri changelog for v3` (creates a goal), or `ask claude to summarize this repo` (approval card).", lastUser)
+	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `remember check flights next Tuesday`, `watch the Tauri changelog for v3` (creates a goal), or `ask claude to summarize this repo` (approval card).", lastUser)
 	if hasToolResult {
 		switch {
 		case strings.Contains(lastResult, "was not approved"):

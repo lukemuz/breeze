@@ -6,7 +6,7 @@ CARGO   ?= cargo
 TRIPLE  := $(shell rustc -vV 2>/dev/null | sed -n 's/^host: //p')
 EXE     := $(if $(findstring windows,$(TRIPLE)),.exe,)
 
-.PHONY: all breezed ui sidecar desktop test vet check dev clean
+.PHONY: install-service all breezed ui sidecar desktop test vet check dev clean
 
 all: breezed ui
 
@@ -31,6 +31,13 @@ sidecar: breezed
 desktop: sidecar ui
 	rm -f src-tauri/target/release/breezed$(EXE)
 	$(CARGO) build --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
+
+# Opt-in per-user service. Installing files does not start a second daemon.
+install-service: breezed
+	install -d -m 700 "$(HOME)/.local/share/breeze/workspace"
+	install -m 755 bin/breezed "$(HOME)/.local/share/breeze/breezed"
+	install -D -m 644 packaging/breezed.service "$(HOME)/.config/systemd/user/breezed.service"
+	@echo "Close Breeze, then run systemctl --user daemon-reload and systemctl --user enable --now breezed.service"
 
 vet:
 	gofmt -l cmd internal | (! grep .) || (echo "gofmt needed on the files above" && exit 1)

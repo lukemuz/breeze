@@ -10,20 +10,26 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/agenda"
 	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/artifacts"
+	"github.com/lukemuz/breeze/internal/briefing"
+	"github.com/lukemuz/breeze/internal/chatgpt"
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
 	"github.com/lukemuz/breeze/internal/memory"
 	"github.com/lukemuz/breeze/internal/netguard"
+	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/notify"
+	"github.com/lukemuz/breeze/internal/projects"
 	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 	"github.com/lukemuz/luft/stores"
 )
 
-// MainSession is the single chat session the UI uses today.
+// MainSession is the default chat. Attached notes use separate sessions.
 const MainSession = "main"
 
 // ChatMessage is the UI-friendly flattened transcript row.
@@ -32,6 +38,8 @@ type ChatMessage struct {
 	Role      string `json:"role"` // "user" | "assistant" | "activity"
 	Body      string `json:"body"`
 	ToolName  string `json:"tool_name,omitempty"`
+	Target    string `json:"target,omitempty"`
+	ToolError bool   `json:"tool_error,omitempty"`
 	CreatedAt string `json:"created_at"`
 }
 
@@ -51,29 +59,38 @@ type WireEvent struct {
 	Time      string `json:"time"`
 }
 
+type sessionStore interface {
+	luft.Store
+	ListIDs(context.Context, string, int) ([]string, error)
+}
+
 // Engine ties together all subsystems.
 type Engine struct {
-	DataDir   string
-	Settings  *config.Store
-	Memory    *memory.Store
-	Artifacts *artifacts.Store
-	Approvals *approvals.Broker
-	Workers   *workers.Manager
-	Goals     *goals.Store
-	Runner    *goals.Runner
-	Inbox     *inbox.Store
-	Notify    *notify.Service
-	Sessions  luft.Store
+	Agenda      *agenda.Store
+	Projects    *projects.Store
+	ChatGPT     *chatgpt.Manager
+	Connections *connectors.Manager
+	DataDir     string
+	Settings    *config.Store
+	Memory      *memory.Store
+	Notebook    *notebook.Store
+	Artifacts   *artifacts.Store
+	Approvals   *approvals.Broker
+	Workers     *workers.Manager
+	Goals       *goals.Store
+	Runner      *goals.Runner
+	Briefing    *briefing.Store
+	Inbox       *inbox.Store
+	Notify      *notify.Service
+	Sessions    sessionStore
 
 	// WebTransport is used by the model's web_fetch tool. It refuses
 	// non-public addresses by default; tests may replace it.
 	WebTransport http.RoundTripper
 
+	inquiryMu      sync.Mutex
 	mu             sync.Mutex
-	chatBusy       bool
-	chatCancel     context.CancelFunc
-	liveDraft      string
-	liveActivity   string
+	turns          map[string]*chatTurn
 	customProvider luft.Provider
 	seq            int64
 	subs           map[chan WireEvent]struct{}
@@ -98,6 +115,10 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	book, err := notebook.Open(dataDir)
+	if err != nil {
+		return nil, err
+	}
 	artStore, err := artifacts.Open(dataDir)
 	if err != nil {
 		return nil, err
@@ -112,9 +133,16 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 	}
 
 	e := &Engine{
+		turns:        make(map[string]*chatTurn),
+		Agenda:       &agenda.Store{Dir: dataDir},
+		Projects:     projects.Open(dataDir),
+		ChatGPT:      chatgpt.New(dataDir),
+		Connections:  connectors.NewManager(dataDir),
 		DataDir:      dataDir,
+		Briefing:     briefing.Open(dataDir),
 		Settings:     cfgStore,
 		Memory:       memStore,
+		Notebook:     book,
 		Artifacts:    artStore,
 		Sessions:     sessStore,
 		Goals:        goalStore,
@@ -139,9 +167,16 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 			Detail:    string(item.Status),
 		})
 	})
-	e.Workers = workers.NewManager(e.onJobChange)
+	e.Workers = workers.OpenManager(dataDir, e.onJobChange)
 	e.Runner = goals.NewRunner(goalStore, e.executeGoal, e.onGoalEvent)
 
+	for _, g := range e.Goals.List() {
+		if g.Status == goals.StatusWorking && g.Action != nil {
+			if err := e.finishAction(g.ID, g.Action.ID, "interrupted", "Breeze restarted during the action. Check for partial changes before resuming.", ""); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := e.migrateLegacy(dataDir); err != nil {
 		return nil, err
 	}
@@ -245,3 +280,4 @@ func (e *Engine) migrateLegacy(dataDir string) error {
 	}
 	return nil
 }
+func (e *Engine) NotesChanged() { e.publish(WireEvent{Type: "notes_changed"}) }

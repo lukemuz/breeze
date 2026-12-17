@@ -1,6 +1,6 @@
-# Goals: turning Breeze into a model-agnostic Dot
+# Original goals design
 
-*Design sketch, 2026-12-16. Status: M0 and M1 built (see "Build status" at the end); M2 onward are proposals.*
+> Historical design sketch from 2026-12-16. Its milestone status describes the initial release. See the [current guide](guide.md), [product vision](vision.md) and [delivery plan](roadmap.md).
 
 ## Summary
 
@@ -183,8 +183,8 @@ Push fires on: approval requested, `needs_user`, `done`, `failed`, and surfaced 
 | Milestone | Scope | What you get |
 |---|---|---|
 | **M0** (prerequisite) | Security P0 from the review: token always on, CORS allowlist, isolated artifacts, gated `/api/workers/run`. Git, `luft` pinned to a real version | Safe enough to give an agent connected apps |
-| **M1** | `internal/goals`, `goal_report`, migrate watchers, Today activity view, ntfy. Read-only tools only (clock, web, memory_read), `fast` profile | A Dot that monitors and actually stays quiet |
-| **M2** | Non-blocking persisted approvals; goals can use memory, artifacts and CLI workers; finished jobs trigger goal runs | A Dot that acts, with your sign-off |
+| **M1** | `internal/goals`, `goal_report`, migrate watchers, Today activity view, ntfy. Read-only tools only (clock, web, memory_read), `fast` profile | Breeze monitors a source and stays quiet when nothing changes |
+| **M2** | Non-blocking persisted approvals; goals can use memory, artifacts and CLI workers; finished jobs trigger goal runs | Breeze takes action with your approval |
 | **M3** | Model profiles plus the Anthropic, OpenAI, Bedrock and Vertex providers; per-goal model; private goals; escalation tier | The model-agnostic part, visible to the user |
 | **M4** | MCP connectors with the per-tool approval UI | Calendar, email, notes |
 | **M5** | Multi-session chat, goal threads | A full chat experience |

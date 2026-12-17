@@ -1,6 +1,9 @@
 package artifacts
 
 import (
+	"bytes"
+	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +15,9 @@ import (
 	"sync"
 	"time"
 )
+
+//go:embed tasks.html
+var sharedTasks string
 
 // Meta describes one living HTML artifact stored under ~/.breeze/artifacts/.
 type Meta struct {
@@ -85,19 +91,19 @@ func Open(dataDir string) (*Store, error) {
 	if !hasAny && errors.Is(markerErr, os.ErrNotExist) {
 		_, _ = s.Put(Meta{
 			Slug:          "focus-board",
-			Title:         "Focus & Tasks",
-			Description:   "Interactive personal task board & daily focus list backed by Breeze storage.",
+			Title:         "Project progress",
+			Description:   "Completion and deadlines for a task list you share.",
 			Pinned:        true,
-			RefreshPrompt: "Review my memory/profile.md and memory/loops.md and refresh this Focus & Tasks HTML dashboard with my current priorities while keeping its clean dark aesthetic and interactive persistence.",
-		}, starterFocusBoardHTML)
+			RefreshPrompt: "Refine my project progress dashboard. Keep using breeze.getTasks and setTaskDone.",
+		}, strings.Replace(sharedTasks, "IS_WEEK", "false", 1))
 
 		_, _ = s.Put(Meta{
 			Slug:          "week-planner",
-			Title:         "Week Planner",
-			Description:   "Calm 7-day personal schedule and weekly intentions grid.",
+			Title:         "Seven days",
+			Description:   "Upcoming deadlines for a shared task list.",
 			Pinned:        true,
-			RefreshPrompt: "Review my memory/loops.md and profile.md and update this Week Planner HTML artifact with upcoming milestones and reminders while preserving interactive day notes.",
-		}, starterWeekPlannerHTML)
+			RefreshPrompt: "Refine my rolling seven day view. Keep using breeze.getTasks and setTaskDone.",
+		}, strings.Replace(sharedTasks, "IS_WEEK", "true", 1))
 	}
 	if errors.Is(markerErr, os.ErrNotExist) {
 		_ = os.WriteFile(marker, []byte("starter artifacts seeded\n"), 0o600)
@@ -208,6 +214,7 @@ func (s *Store) Put(meta Meta, html string) (Artifact, error) {
 
 	// Preserve existing metadata fields if updating HTML only.
 	if existing, err := s.readMetaLocked(slug); err == nil {
+		meta.Pinned = existing.Pinned
 		if meta.Title == "" {
 			meta.Title = existing.Title
 		}
@@ -225,7 +232,7 @@ func (s *Store) Put(meta Meta, html string) (Artifact, error) {
 	}
 	meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	if err := atomicWrite(htmlPath, []byte(html)); err != nil {
+	if err := replace(htmlPath, []byte(html)); err != nil {
 		return Artifact{}, err
 	}
 	mb, err := json.MarshalIndent(meta, "", "  ")
@@ -269,7 +276,7 @@ func (s *Store) Delete(slug string) error {
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{htmlPath, metaPath, dataPath} {
+	for _, p := range []string{htmlPath, metaPath, dataPath, htmlPath + ".previous", dataPath + ".previous"} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -298,10 +305,56 @@ func (s *Store) GetData(slug string) (json.RawMessage, error) {
 	return json.RawMessage(b), nil
 }
 
+// Snapshot binds an approval to both the app code and its data. Metadata
+// such as sidebar pinning has no effect on the approved operation.
+func (s *Store) Snapshot(slug string) (json.RawMessage, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.snapshot(slug)
+}
+func (s *Store) snapshot(slug string) (json.RawMessage, string, error) {
+	html, _, data, err := s.paths(slug)
+	if err != nil {
+		return nil, "", err
+	}
+	code, err := os.ReadFile(html)
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := os.ReadFile(data)
+	if errors.Is(err, os.ErrNotExist) {
+		raw = []byte("{}")
+	} else if err != nil {
+		return nil, "", err
+	}
+	if !json.Valid(raw) {
+		return nil, "", errors.New("cannot read app data")
+	}
+	rev := fmt.Sprintf("%x-%x", sha256.Sum256(code), sha256.Sum256(raw))
+	return raw, rev, nil
+}
+
+func (s *Store) ApplyData(slug, revision string, raw json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, current, err := s.snapshot(slug)
+	if err != nil {
+		return err
+	}
+	if revision != current {
+		return errors.New("app or data changed. Request a new proposal")
+	}
+	return s.putData(slug, raw)
+}
+
 // PutData saves a JSON state blob for an interactive HTML artifact.
 func (s *Store) PutData(slug string, raw json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.putData(slug, raw)
+}
+
+func (s *Store) putData(slug string, raw json.RawMessage) error {
 	_, _, dataPath, err := s.paths(slug)
 	if err != nil {
 		return err
@@ -309,248 +362,59 @@ func (s *Store) PutData(slug string, raw json.RawMessage) error {
 	if !json.Valid(raw) {
 		return errors.New("artifact data must be valid JSON")
 	}
-	return atomicWrite(dataPath, raw)
+	if _, err := os.Stat(dataPath); errors.Is(err, os.ErrNotExist) {
+		if err := atomicWrite(dataPath, []byte("{}")); err != nil {
+			return err
+		}
+	}
+	return replace(dataPath, raw)
+}
+
+// Retain one previous version per surface. Undo swaps it with the current
+// copy, so an accidental rollback can itself be undone.
+func replace(path string, data []byte) error {
+	old, err := os.ReadFile(path)
+	if err == nil {
+		if bytes.Equal(old, data) {
+			return nil
+		}
+		if err = atomicWrite(path+".previous", old); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return atomicWrite(path, data)
+}
+
+func (s *Store) Undo(slug, kind string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path, _, data, err := s.paths(slug)
+	if err != nil {
+		return err
+	}
+	switch kind {
+	case "html":
+	case "data":
+		path = data
+	default:
+		return errors.New("choose html or data")
+	}
+	old, err := os.ReadFile(path + ".previous")
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("no earlier version available")
+	}
+	if err != nil {
+		return err
+	}
+	return replace(path, old)
 }
 
 func atomicWrite(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
 }
-
-const starterFocusBoardHTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Focus &amp; Tasks</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; padding: 28px 24px 48px;
-    background: #0d0e11; color: #f4f4f5;
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
-  }
-  .wrap { max-width: 780px; margin: 0 auto; }
-  h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
-  .sub { margin: 4px 0 22px; color: #a1a1aa; font-size: 13px; }
-  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-  .card {
-    background: #14161b; border: 1px solid #27272a; border-radius: 16px; padding: 18px;
-  }
-  .card h2 {
-    margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #f59e0b;
-  }
-  .row { display: flex; gap: 8px; margin-bottom: 12px; }
-  input[type=text] {
-    flex: 1; background: #0d0e11; border: 1px solid #27272a; border-radius: 10px;
-    color: #f4f4f5; padding: 8px 11px; font-size: 13px; outline: none;
-  }
-  input[type=text]:focus { border-color: rgba(245, 158, 11, 0.6); }
-  button {
-    background: #f59e0b; color: #09090b; border: 0; border-radius: 10px;
-    padding: 8px 13px; font-weight: 600; font-size: 12px; cursor: pointer;
-  }
-  button.ghost {
-    background: transparent; color: #71717a; padding: 4px 7px; font-weight: 500;
-  }
-  button.ghost:hover { color: #f87171; }
-  ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
-  li {
-    display: flex; align-items: center; gap: 10px; padding: 9px 11px;
-    background: #0d0e11; border: 1px solid #20222a; border-radius: 10px;
-  }
-  li.done span { text-decoration: line-through; color: #71717a; }
-  li span { flex: 1; font-size: 13.5px; }
-  input[type=checkbox] { accent-color: #f59e0b; width: 16px; height: 16px; cursor: pointer; }
-  .meta { margin-top: 12px; font-size: 11px; color: #71717a; display: flex; justify-content: space-between; }
-  .loop-item { font-size: 13px; color: #d4d4d8; padding: 7px 10px; background: #0d0e11; border-radius: 10px; border: 1px solid #20222a; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <h1>Focus &amp; Tasks</h1>
-  <p class="sub">Changes save to Breeze on disk and stay readable by your assistant.</p>
-  <div class="grid">
-    <div class="card">
-      <h2>Today's Priorities</h2>
-      <form class="row" id="add-form">
-        <input id="task-input" type="text" placeholder="Add a priority..." autocomplete="off" />
-        <button type="submit">Add</button>
-      </form>
-      <ul id="task-list"></ul>
-      <div class="meta">
-        <span id="count-label">0 remaining</span>
-        <span id="save-status">Synced</span>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Open Loops (from loops.md)</h2>
-      <ul id="loops-list"></ul>
-    </div>
-  </div>
-</div>
-<script>
-let state = {
-  tasks: [
-    { id: 't1', text: 'Pick 1-2 real personal routines to automate with Breeze', done: false },
-    { id: 't2', text: 'Ask Breeze to generate a custom HTML dashboard for a project', done: false }
-  ]
-};
-
-async function loadAll() {
-  try {
-    const d = await breeze.getData();
-    if (d && Array.isArray(d.tasks)) state = d;
-  } catch {}
-  try {
-    const loops = await breeze.readMemory('loops');
-    {
-      const lines = (loops || '').split('\n')
-        .map(s => s.trim())
-        .filter(s => s.startsWith('- '));
-      const el = document.getElementById('loops-list');
-      el.innerHTML = lines.length
-        ? lines.map(l => '<li class="loop-item">' + escapeHtml(l.replace(/^- (\[[ xX]\] )?/, '')) + '</li>').join('')
-        : '<li class="loop-item" style="color:#71717a">No open loops in loops.md yet.</li>';
-    }
-  } catch {}
-  render();
-}
-
-async function persist() {
-  document.getElementById('save-status').textContent = 'Saving...';
-  try {
-    await breeze.setData(state);
-    document.getElementById('save-status').textContent = 'Saved';
-  } catch {
-    document.getElementById('save-status').textContent = 'Not saved';
-  }
-}
-
-function escapeHtml(s) {
-  return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-}
-
-function render() {
-  const ul = document.getElementById('task-list');
-  ul.innerHTML = '';
-  for (const t of state.tasks) {
-    const li = document.createElement('li');
-    if (t.done) li.className = 'done';
-    li.innerHTML = '<input type="checkbox" ' + (t.done ? 'checked' : '') + ' /><span>' + escapeHtml(t.text) + '</span><button class="ghost" type="button">✕</button>';
-    li.querySelector('input').onchange = (e) => { t.done = e.target.checked; render(); persist(); };
-    li.querySelector('button').onclick = () => { state.tasks = state.tasks.filter(x => x.id !== t.id); render(); persist(); };
-    ul.appendChild(li);
-  }
-  const left = state.tasks.filter(t => !t.done).length;
-  document.getElementById('count-label').textContent = left + ' remaining';
-}
-
-document.getElementById('add-form').onsubmit = (e) => {
-  e.preventDefault();
-  const inp = document.getElementById('task-input');
-  const v = inp.value.trim();
-  if (!v) return;
-  state.tasks.unshift({ id: 't' + Date.now(), text: v, done: false });
-  inp.value = '';
-  render();
-  persist();
-};
-
-loadAll();
-</script>
-</body>
-</html>
-`
-
-const starterWeekPlannerHTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Week Planner</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; padding: 26px 22px 48px;
-    background: #0d0e11; color: #f4f4f5;
-    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
-  }
-  .wrap { max-width: 1020px; margin: 0 auto; }
-  .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 18px; }
-  h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
-  .status { font-size: 12px; color: #71717a; }
-  .days { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-  .day {
-    background: #14161b; border: 1px solid #27272a; border-radius: 14px; padding: 14px;
-    display: flex; flex-direction: column; gap: 8px;
-  }
-  .day.today { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.04); }
-  .day-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #e4e4e7; }
-  .day.today .day-head { color: #fbbf24; }
-  textarea {
-    width: 100%; min-height: 110px; resize: vertical;
-    background: #0d0e11; border: 1px solid #20222a; border-radius: 10px;
-    color: #e4e4e7; padding: 9px 10px; font: 13px/1.5 inherit; outline: none;
-  }
-  textarea:focus { border-color: rgba(245, 158, 11, 0.5); }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="top">
-    <h1>Week Planner</h1>
-    <span class="status" id="status">Synced</span>
-  </div>
-  <div class="days" id="days"></div>
-</div>
-<script>
-const NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const todayIdx = (new Date().getDay() + 6) % 7;
-let notes = {};
-let saveTimer = null;
-
-async function init() {
-  try {
-    const d = await breeze.getData();
-    if (d && typeof d === 'object') notes = d;
-  } catch {}
-  const grid = document.getElementById('days');
-  grid.innerHTML = '';
-  NAMES.forEach((name, idx) => {
-    const card = document.createElement('div');
-    card.className = 'day' + (idx === todayIdx ? ' today' : '');
-    card.innerHTML = '<div class="day-head"><span>' + name + '</span><span>' + (idx === todayIdx ? 'Today' : '') + '</span></div>';
-    const ta = document.createElement('textarea');
-    ta.placeholder = 'Key focus, meetings, errands...';
-    ta.value = notes[name] || '';
-    ta.oninput = () => {
-      notes[name] = ta.value;
-      document.getElementById('status').textContent = 'Saving...';
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(save, 400);
-    };
-    card.appendChild(ta);
-    grid.appendChild(card);
-  });
-}
-
-async function save() {
-  try {
-    await breeze.setData(notes);
-    document.getElementById('status').textContent = 'Saved';
-  } catch {
-    document.getElementById('status').textContent = 'Not saved';
-  }
-}
-
-init();
-</script>
-</body>
-</html>
-`

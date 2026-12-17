@@ -28,6 +28,8 @@ type Item struct {
 	Tool       string `json:"tool"`
 	Title      string `json:"title"`
 	Detail     string `json:"detail"`
+	Editor     string `json:"editor,omitempty"`
+	Edited     bool   `json:"edited,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	Status     Status `json:"status"`
 	CreatedAt  string `json:"created_at"`
@@ -38,8 +40,9 @@ type Item struct {
 var ErrNotFound = errors.New("approval request not found")
 
 type pendingEntry struct {
-	item Item
-	ch   chan bool
+	item   Item
+	ch     chan Item
+	revise func(string) (string, error)
 }
 
 // Broker pauses tool goroutines via Request until a user resolves them via Resolve.
@@ -66,23 +69,35 @@ func newID() string {
 
 // Request registers an approval request, emits an event, and blocks until resolved or ctx cancels.
 func (b *Broker) Request(ctx context.Context, sessionID, tool, title string, input json.RawMessage) (bool, error) {
+	item, err := b.Review(ctx, sessionID, tool, title, input, "", nil)
+	return item.Status == StatusApproved, err
+}
+
+// Review waits for a single decision. The tool supplies a pure validator
+// that converts an edit into the actual arguments to execute.
+func (b *Broker) Review(ctx context.Context, sessionID, tool, title string, input json.RawMessage, editor string, revise func(string) (string, error)) (Item, error) {
+	if err := ctx.Err(); err != nil {
+		return Item{}, err
+	}
 	// Show the user the full input they are approving; cap only pathological sizes.
 	detail := string(input)
 	if len(detail) > 64*1024 {
-		detail = detail[:64*1024] + "\n...(truncated)"
+		return Item{}, errors.New("approval input exceeds 64 KiB. Request a smaller change")
 	}
 	item := Item{
 		ID:        newID(),
 		Tool:      tool,
 		Title:     title,
 		Detail:    detail,
+		Editor:    editor,
 		SessionID: sessionID,
 		Status:    StatusPending,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	entry := &pendingEntry{
-		item: item,
-		ch:   make(chan bool, 1),
+		item:   item,
+		ch:     make(chan Item, 1),
+		revise: revise,
 	}
 
 	b.mu.Lock()
@@ -99,31 +114,54 @@ func (b *Broker) Request(ctx context.Context, sessionID, tool, title string, inp
 		return approved, nil
 	case <-ctx.Done():
 		b.mu.Lock()
-		if _, ok := b.pending[item.ID]; ok {
-			delete(b.pending, item.ID)
-			item.Status = StatusCanceled
-			item.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
-			b.appendHistoryLocked(item)
+		if _, ok := b.pending[item.ID]; !ok {
+			// Resolve already won the race and queued the only decision.
+			b.mu.Unlock()
+			return <-entry.ch, nil
 		}
+		delete(b.pending, item.ID)
+		item.Status = StatusCanceled
+		item.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
+		b.appendHistoryLocked(item)
 		cb := b.onChange
 		b.mu.Unlock()
 		if cb != nil {
 			cb(item)
 		}
-		return false, ctx.Err()
+		return item, ctx.Err()
 	}
 }
 
 // Resolve completes a pending approval request and unblocks the waiting tool goroutine.
 func (b *Broker) Resolve(id string, approved bool) (Item, error) {
+	return b.ResolveEdit(id, approved, nil)
+}
+
+func (b *Broker) ResolveEdit(id string, approved bool, edit *string) (Item, error) {
 	b.mu.Lock()
 	entry, ok := b.pending[id]
 	if !ok {
 		b.mu.Unlock()
 		return Item{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
-	delete(b.pending, id)
 	item := entry.item
+	if edit != nil {
+		if !approved || entry.revise == nil || len(*edit) > 64*1024 {
+			b.mu.Unlock()
+			return Item{}, errors.New("invalid approval edit")
+		}
+		detail, err := entry.revise(*edit)
+		if err != nil || len(detail) > 64*1024 {
+			b.mu.Unlock()
+			if err != nil {
+				return Item{}, err
+			}
+			return Item{}, errors.New("approval input exceeds 64 KiB")
+		}
+		item.Detail = detail
+		item.Edited = true
+	}
+	delete(b.pending, id)
 	if approved {
 		item.Status = StatusApproved
 	} else {
@@ -131,10 +169,9 @@ func (b *Broker) Resolve(id string, approved bool) (Item, error) {
 	}
 	item.ResolvedAt = time.Now().UTC().Format(time.RFC3339)
 	b.appendHistoryLocked(item)
+	entry.ch <- item
 	cb := b.onChange
 	b.mu.Unlock()
-
-	entry.ch <- approved
 	if cb != nil {
 		cb(item)
 	}

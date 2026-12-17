@@ -161,6 +161,10 @@ func TestCORSAllowlist(t *testing.T) {
 		e.ts.URL:                 true, // same-origin
 		"http://127.0.0.1:1":     false,
 	}
+	spoofed := e.do(t, http.MethodOptions, "/api/state", nil, "Origin", "https://evil.example", "X-Forwarded-Host", "evil.example")
+	if spoofed.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("trusted forwarded host")
+	}
 	for origin, allowed := range cases {
 		resp := e.do(t, http.MethodOptions, "/api/state", nil, "Origin", origin)
 		got := resp.Header.Get("Access-Control-Allow-Origin")
@@ -243,6 +247,11 @@ func TestWebSocketAuthAndOrigin(t *testing.T) {
 }
 
 func TestChatRemembersAndSettingsRedact(t *testing.T) {
+	key := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(key, make([]byte, 32), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BREEZE_CONNECTION_KEY_FILE", key)
 	e := newEnv(t)
 	resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "remember check flights next Tuesday", "sync": true})
 	if resp.StatusCode != http.StatusOK {
@@ -264,6 +273,7 @@ func TestChatRemembersAndSettingsRedact(t *testing.T) {
 
 	resp = e.do(t, http.MethodPost, "/api/settings", map[string]any{
 		"openrouter_api_key": "sk-or-secret-test",
+		"local_api_key":      "private-local",
 		"notify":             map[string]any{"ntfy_url": "https://ntfy.sh/abc", "ntfy_token": "secret-ntfy"},
 		"workspace_root":     filepath.Join(e.workspace, "sub"),
 	})
@@ -271,11 +281,11 @@ func TestChatRemembersAndSettingsRedact(t *testing.T) {
 		t.Fatalf("settings: %d", resp.StatusCode)
 	}
 	raw, _ := json.Marshal(e.state(t).Settings)
-	if strings.Contains(string(raw), "sk-or-secret-test") || strings.Contains(string(raw), "secret-ntfy") {
+	if strings.Contains(string(raw), "private-local") || strings.Contains(string(raw), "sk-or-secret-test") || strings.Contains(string(raw), "secret-ntfy") {
 		t.Fatalf("secrets leaked in public settings: %s", raw)
 	}
 	st = e.state(t)
-	if !st.Settings.HasOpenRouterAPIKey || !st.Settings.Notify.HasNtfyToken || st.Settings.WorkspaceRoot != filepath.Join(e.workspace, "sub") {
+	if !st.Settings.HasLocalAPIKey || !st.Settings.HasOpenRouterAPIKey || !st.Settings.Notify.HasNtfyToken || st.Settings.WorkspaceRoot != filepath.Join(e.workspace, "sub") {
 		t.Fatalf("unexpected settings: %+v", st.Settings)
 	}
 	if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"workspace_root": "/definitely/not/here"}); resp.StatusCode != http.StatusBadRequest {
@@ -632,5 +642,34 @@ func TestWorkerTimeoutSetting(t *testing.T) {
 		if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"toggle_worker": map[string]any{"id": "claude", "timeout_minutes": bad}}); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("timeout %d: expected 400, got %d", bad, resp.StatusCode)
 		}
+	}
+}
+
+func TestArchiveAPI(t *testing.T) {
+	e := newEnv(t)
+	post := func(path string, body any) {
+		t.Helper()
+		if r := e.do(t, "POST", path, body); r.StatusCode != 200 {
+			t.Fatal(path, r.StatusCode)
+		}
+	}
+	post("/api/chat", map[string]any{"message": "test archive needle", "sync": true})
+	post("/api/chat/clear", map[string]string{"session_id": "main"})
+	path := "/api/chat/archives"
+	var archives []engine.Archive
+	if err := json.NewDecoder(e.do(t, "GET", path+"?q=NEEDLE", nil).Body).Decode(&archives); err != nil || len(archives) != 1 {
+		t.Fatal(err, archives)
+	}
+	id := archives[0].ID
+	var msgs []engine.ChatMessage
+	if err := json.NewDecoder(e.do(t, "GET", path+"/"+id, nil).Body).Decode(&msgs); err != nil || len(msgs) == 0 || msgs[0].Body != "test archive needle" {
+		t.Fatal(err, msgs)
+	}
+	if r := e.do(t, "GET", path+"/main", nil); r.StatusCode != 404 {
+		t.Fatal("read non-archive")
+	}
+	post(path+"/"+id+"/resume", nil)
+	if len(e.state(t).Messages) != len(msgs) {
+		t.Fatal("resume lost messages")
 	}
 }

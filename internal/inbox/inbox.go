@@ -20,14 +20,16 @@ const MaxItems = 100
 
 // Item is one update card.
 type Item struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"` // "goal" | "job" | "notice"
-	GoalID    string    `json:"goal_id,omitempty"`
-	Outcome   string    `json:"outcome,omitempty"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
-	Dismissed bool      `json:"dismissed"`
+	RunID     string     `json:"run_id,omitempty"`
+	Verified  *time.Time `json:"verified,omitempty"`
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"` // "goal" | "job" | "notice"
+	GoalID    string     `json:"goal_id,omitempty"`
+	Outcome   string     `json:"outcome,omitempty"`
+	Title     string     `json:"title"`
+	Body      string     `json:"body"`
+	CreatedAt time.Time  `json:"created_at"`
+	Dismissed bool       `json:"dismissed"`
 }
 
 // Store persists items in dataDir/inbox.json.

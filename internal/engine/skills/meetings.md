@@ -1,0 +1,1 @@
+Check the selected calendar for the latest time, time zone and cancellations. Use the invited participants, project and thread links to find relevant decisions or outstanding promises in granted sources. Provide the purpose, one decision to make, unresolved questions and preparation tasks. Distinguish tentative plans from confirmations. Avoid exposing unrelated calendar details.
