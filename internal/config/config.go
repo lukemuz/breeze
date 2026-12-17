@@ -35,6 +35,8 @@ type WorkerConfig struct {
 	Mode            WorkerMode `json:"mode"`
 	RequireApproval bool       `json:"require_approval"`
 	Model           string     `json:"model,omitempty"`
+	// TimeoutMinutes limits one delegated job; 0 means the default (30 minutes).
+	TimeoutMinutes int `json:"timeout_minutes,omitempty"`
 }
 
 // Settings is the persistent runtime configuration for breezed.

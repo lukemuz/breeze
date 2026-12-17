@@ -88,6 +88,8 @@ export interface WorkerInfo {
   enabled: boolean;
   mode: 'read-only' | 'plan' | 'accept-edits' | string;
   require_approval: boolean;
+  /** Effective time limit for one job, in minutes. */
+  timeout_minutes: number;
   description: string;
 }
 

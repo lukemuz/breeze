@@ -19,8 +19,30 @@ import (
 	"github.com/lukemuz/breeze/internal/config"
 )
 
-// DefaultTimeout bounds any single delegated CLI worker run so it can never spin forever.
-const DefaultTimeout = 3 * time.Minute
+// DefaultTimeout is how long a delegated job may run when its worker has no
+// limit configured. Real research or refactoring jobs take 10-30 minutes.
+const DefaultTimeout = 30 * time.Minute
+
+// MaxTimeout caps a configured limit so a job can never run unbounded.
+const MaxTimeout = 4 * time.Hour
+
+// JobTimeout returns how long one job for this worker may run.
+func JobTimeout(cfg config.WorkerConfig) time.Duration {
+	if cfg.TimeoutMinutes <= 0 {
+		return DefaultTimeout
+	}
+	return min(time.Duration(cfg.TimeoutMinutes)*time.Minute, MaxTimeout)
+}
+
+func humanDuration(d time.Duration) string {
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("%dm", d/time.Minute)
+	}
+	return d.String()
+}
 
 // Spec describes an external CLI worker that Breeze can delegate heavy tasks to.
 type Spec struct {
@@ -62,6 +84,7 @@ type WorkerInfo struct {
 	Enabled         bool              `json:"enabled"`
 	Mode            config.WorkerMode `json:"mode"`
 	RequireApproval bool              `json:"require_approval"`
+	TimeoutMinutes  int               `json:"timeout_minutes"`
 	Description     string            `json:"description"`
 }
 
@@ -103,7 +126,8 @@ type Manager struct {
 	runner   CommandRunner
 	lookPath func(string) (string, error)
 	onChange func(Job)
-	timeout  time.Duration
+	// timeoutOverride replaces per-worker limits when set (tests only).
+	timeoutOverride time.Duration
 }
 
 // NewManager creates a Manager using real OS subprocesses.
@@ -114,7 +138,6 @@ func NewManager(onChange func(Job)) *Manager {
 		runner:   defaultRunner,
 		lookPath: exec.LookPath,
 		onChange: onChange,
-		timeout:  DefaultTimeout,
 	}
 }
 
@@ -152,6 +175,7 @@ func (m *Manager) Detect(settings config.Settings) []WorkerInfo {
 			Enabled:         cfg.Enabled,
 			Mode:            cfg.Mode,
 			RequireApproval: cfg.RequireApproval,
+			TimeoutMinutes:  int(JobTimeout(cfg) / time.Minute),
 			Description:     spec.Description,
 		})
 	}
@@ -168,7 +192,6 @@ func BuildArgs(workerID, prompt string, cfg config.WorkerConfig) (string, []stri
 			"--output-format", "stream-json",
 			"--sandbox",
 			"--disable-slash-commands",
-			"--print-timeout", "180s",
 		}
 		switch cfg.Mode {
 		case config.WorkerModeAcceptEdits:
@@ -247,7 +270,10 @@ func (m *Manager) StartBackground(workerID, prompt, workDir string, cfg config.W
 	m.mu.Lock()
 	lp := m.lookPath
 	runner := m.runner
-	timeout := m.timeout
+	timeout := JobTimeout(cfg)
+	if m.timeoutOverride > 0 {
+		timeout = m.timeoutOverride
+	}
 	m.mu.Unlock()
 
 	if _, err := lp(bin); err != nil {
@@ -257,9 +283,6 @@ func (m *Manager) StartBackground(workerID, prompt, workDir string, cfg config.W
 		workDir = "."
 	}
 	absDir, _ := filepath.Abs(workDir)
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	job := &Job{
@@ -320,7 +343,7 @@ func (m *Manager) StartBackground(workerID, prompt, workDir string, cfg config.W
 			switch {
 			case errors.Is(jobCtx.Err(), context.DeadlineExceeded):
 				job.Status = JobFailed
-				job.Error = fmt.Sprintf("timed out after %s", timeout)
+				job.Error = fmt.Sprintf("stopped at the %s time limit (change it in Settings → Coding CLIs)", humanDuration(timeout))
 				job.LastLog = job.Error
 			case errors.Is(jobCtx.Err(), context.Canceled):
 				job.Status = JobCanceled

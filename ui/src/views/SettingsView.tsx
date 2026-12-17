@@ -259,7 +259,21 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
               </div>
               <p className="mt-0.5 text-xs text-zinc-500">{w.description}</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={w.timeout_minutes}
+                onChange={(e) => save({ toggle_worker: { id: w.id, timeout_minutes: Number(e.target.value) } }, `${w.name} time limit updated`)}
+                title="How long one job may run before Breeze stops it"
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-300"
+              >
+                {[...new Set([10, 30, 60, 120, 240, w.timeout_minutes])]
+                  .sort((a, b) => a - b)
+                  .map((m) => (
+                    <option key={m} value={m}>
+                      {m < 60 ? `${m} min` : `${m / 60} h`} limit
+                    </option>
+                  ))}
+              </select>
               <select
                 value={w.mode}
                 onChange={(e) => save({ toggle_worker: { id: w.id, mode: e.target.value } })}

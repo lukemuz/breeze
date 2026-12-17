@@ -25,6 +25,7 @@ type settingsPatch struct {
 		Enabled         *bool              `json:"enabled"`
 		Mode            *config.WorkerMode `json:"mode"`
 		RequireApproval *bool              `json:"require_approval"`
+		TimeoutMinutes  *int               `json:"timeout_minutes"`
 	} `json:"toggle_worker"`
 	Notify *struct {
 		NtfyURL        *string `json:"ntfy_url"`
@@ -83,6 +84,12 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.ToggleWorker != nil && req.ToggleWorker.TimeoutMinutes != nil {
+		if n := *req.ToggleWorker.TimeoutMinutes; n < 1 || n > 240 {
+			writeError(w, http.StatusBadRequest, "timeout_minutes must be between 1 and 240")
+			return
+		}
+	}
 	if req.ToggleWorker != nil && req.ToggleWorker.Mode != nil {
 		switch *req.ToggleWorker.Mode {
 		case config.WorkerModeReadOnly, config.WorkerModePlan, config.WorkerModeAcceptEdits:
@@ -138,6 +145,9 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			if t.RequireApproval != nil {
 				cur.RequireApproval = *t.RequireApproval
+			}
+			if t.TimeoutMinutes != nil {
+				cur.TimeoutMinutes = *t.TimeoutMinutes
 			}
 			if cfg.Workers == nil {
 				cfg.Workers = map[string]config.WorkerConfig{}

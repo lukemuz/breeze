@@ -608,3 +608,29 @@ func TestNotifyTestEndpoint(t *testing.T) {
 		t.Fatalf("expected 1 ntfy hit, got %d", hits)
 	}
 }
+
+func TestWorkerTimeoutSetting(t *testing.T) {
+	e := newEnv(t)
+	findClaude := func() int {
+		for _, w := range e.state(t).Workers {
+			if w.ID == "claude" {
+				return w.TimeoutMinutes
+			}
+		}
+		return -1
+	}
+	if got := findClaude(); got != 30 {
+		t.Fatalf("default timeout: expected 30 minutes, got %d", got)
+	}
+	if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"toggle_worker": map[string]any{"id": "claude", "timeout_minutes": 90}}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("set timeout: %d", resp.StatusCode)
+	}
+	if got := findClaude(); got != 90 {
+		t.Fatalf("expected 90 minutes, got %d", got)
+	}
+	for _, bad := range []int{0, 241} {
+		if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"toggle_worker": map[string]any{"id": "claude", "timeout_minutes": bad}}); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("timeout %d: expected 400, got %d", bad, resp.StatusCode)
+		}
+	}
+}

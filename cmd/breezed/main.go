@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -33,6 +34,7 @@ func main() {
 	staticDir := flag.String("static", os.Getenv("BREEZE_STATIC_DIR"), "Optional directory containing the built web UI (ui/dist)")
 	allowOrigins := flag.String("allow-origin", os.Getenv("BREEZE_ALLOW_ORIGINS"), "Comma-separated extra browser origins allowed to call the API (e.g. https://breeze.tailnet.ts.net)")
 	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (openrouter | local | mock)")
+	exitWithStdin := flag.Bool("exit-with-stdin", false, "Shut down when stdin closes. The desktop app sets this so breezed stops if the app dies.")
 	flag.Parse()
 
 	tok := strings.TrimSpace(*token)
@@ -57,6 +59,15 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if *exitWithStdin {
+		// The parent holds the write end of our stdin. If it exits for any
+		// reason, including a crash, the pipe closes and we follow it.
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			log.Printf("breezed: stdin closed, shutting down")
+			stop()
+		}()
+	}
 	eng.Start(ctx)
 
 	var staticFS fs.FS

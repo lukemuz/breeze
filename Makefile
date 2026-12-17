@@ -26,8 +26,11 @@ sidecar: breezed
 	mkdir -p src-tauri/binaries
 	cp bin/breezed$(EXE) src-tauri/binaries/breezed-$(TRIPLE)$(EXE)
 
+# tauri/custom-protocol bundles ui/dist; without it the app loads the Vite dev server.
+# The old sidecar copy is removed first: overwriting a running binary fails ("text file busy").
 desktop: sidecar ui
-	$(CARGO) build --release --manifest-path src-tauri/Cargo.toml
+	rm -f src-tauri/target/release/breezed$(EXE)
+	$(CARGO) build --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
 
 vet:
 	gofmt -l cmd internal | (! grep .) || (echo "gofmt needed on the files above" && exit 1)

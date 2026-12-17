@@ -74,6 +74,14 @@ mod desktop {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKitGTK's DMABUF renderer crashes on some Wayland + NVIDIA setups
+    // ("Error 71 (Protocol error) dispatching to Wayland display"). Turn it off
+    // unless the user chose a value. Runs before any other thread exists.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     let builder = tauri::Builder::default();
 
     #[cfg(not(mobile))]
@@ -107,7 +115,7 @@ pub fn run() {
             if !desktop::breezed_already_running() {
                 let data_arg = data_dir.to_string_lossy().to_string();
                 match app.shell().sidecar("breezed") {
-                    Ok(cmd) => match cmd.args(["-addr", desktop::ADDR, "-data", &data_arg]).spawn() {
+                    Ok(cmd) => match cmd.args(["-addr", desktop::ADDR, "-data", &data_arg, "-exit-with-stdin"]).spawn() {
                         Ok((_rx, child)) => {
                             if let Ok(mut guard) = app.state::<desktop::SidecarState>().0.lock() {
                                 *guard = Some(child);
