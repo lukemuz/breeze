@@ -88,26 +88,7 @@ func TestArchiveScopeSearchAndResume(t *testing.T) {
 	if _, err = e.ArchiveMessages(ctx, session, id); err == nil {
 		t.Fatal("read revoked note")
 	}
-}
-
-func TestLegacyArchiveIsLabeledAndScoped(t *testing.T) {
-	e := newTestEngine(t)
-	ctx := t.Context()
-	old := &luft.Session{ID: "archive-20261201-111213", History: []luft.Message{luft.NewUserMessage("older decision")}}
-	if err := e.Sessions.Create(ctx, old); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := e.Archives(ctx, MainSession, "older")
-	if err != nil || len(rows) != 1 || !rows[0].Legacy {
-		t.Fatal(rows, err)
-	}
-	if _, err = e.ArchiveMessages(ctx, "elsewhere", old.ID); err == nil {
-		t.Fatal("cross-session access")
-	}
-	if err = e.ResumeArchive(ctx, MainSession, old.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.ClearSession(ctx, old.ID); err == nil {
+	if err = e.ClearSession(ctx, id); err == nil {
 		t.Fatal("archive mutated directly")
 	}
 }

@@ -51,8 +51,8 @@ type Server struct {
 // ErrNoToken is returned when Options.Token is empty.
 var ErrNoToken = errors.New("server: a bearer token is required")
 
-// maxBody bounds request bodies (artifact HTML is the largest payload).
-const maxBody = 4 << 20
+// maxBody bounds request bodies (chat attachments and voice uploads).
+const maxBody = 12 << 20
 
 // New constructs the HTTP handler.
 func New(eng *engine.Engine, opts Options) (*Server, error) {
@@ -130,6 +130,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/health", s.handleHealth)
 	m.HandleFunc("GET /api/state", s.handleState)
 	m.HandleFunc("GET /api/briefing", s.handleBriefing)
+	m.HandleFunc("POST /api/briefing/summary", s.handleBriefingSummary)
 	m.HandleFunc("POST /api/briefing/{item}", s.handleBriefingReview)
 	m.HandleFunc("GET /api/events", s.handleEventsWS)
 
@@ -139,8 +140,15 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /oauth/callback", s.handleSignIn)
 	m.HandleFunc("POST /api/mcp/{server}", s.handleMCP)
 	m.HandleFunc("POST /api/chat", s.handleChat)
+	m.HandleFunc("POST /api/chat/search", s.handleSearch)
+	m.HandleFunc("GET /api/chat/conversations/{ref}", s.handleConversation)
+	m.HandleFunc("POST /api/chat/suggestions/{id}", s.handleSuggestion)
+	m.HandleFunc("POST /api/voice/transcribe", s.handleVoiceTranscribe)
 	m.HandleFunc("POST /api/chat/cancel", s.handleChatCancel)
 	m.HandleFunc("POST /api/chat/clear", s.handleChatClear)
+	m.HandleFunc("GET /api/chat/threads", s.handleThreads)
+	m.HandleFunc("POST /api/chat/threads", s.handleThreads)
+	m.HandleFunc("DELETE /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("GET /api/chat/archives", s.handleArchives)
 	m.HandleFunc("GET /api/chat/archives/{id}", s.handleArchives)
 	m.HandleFunc("POST /api/chat/archives/{id}/resume", s.handleArchives)
@@ -167,7 +175,6 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/goals/{id}/actions/{action}", s.handleGoalAction)
 	m.HandleFunc("POST /api/goals/{id}/thread", s.handleGoalMessage)
 	m.HandleFunc("POST /api/goals/{id}/answer", s.handleGoalAnswer)
-	m.HandleFunc("POST /api/goals/{id}/inquiry", s.handleInquiry)
 	m.HandleFunc("GET /api/goals/{id}/runs/{run}", s.handleGoalReceipt)
 	m.HandleFunc("GET /api/goals/{id}/runs", s.handleGoalRuns)
 

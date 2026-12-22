@@ -1,8 +1,7 @@
 // Package notify sends push notifications for things that need the user:
 // approval requests, goal questions, finished or failed goals.
 //
-// The first backend is ntfy (https://ntfy.sh or self-hosted). Notifications
-// are opt-in: nothing is sent until the user configures a topic URL.
+// Pushes require an explicit topic on a self-hosted ntfy server.
 package notify
 
 import (
@@ -28,10 +27,12 @@ type Message struct {
 	// Urgent notifications bypass quiet hours and use high priority.
 	Urgent bool
 	Tags   []string
+	// Path is an optional deep-link path (e.g. "/?goal=g_123") appended to AppURL.
+	Path string
 }
 
-// ErrNotConfigured is returned by Test when no topic URL is set.
-var ErrNotConfigured = errors.New("notifications are not configured (set an ntfy topic URL)")
+// ErrNotConfigured is returned by Test when no supported topic URL is set.
+var ErrNotConfigured = errors.New("set a self-hosted ntfy topic URL to test notifications")
 
 // Service applies user preferences (quiet hours, detail level) and delivers
 // messages. The settings function is read on every send so changes apply live.
@@ -46,9 +47,13 @@ type Service struct {
 func New(settings func() config.NotifySettings) *Service {
 	return &Service{
 		settings: settings,
-		client:   &http.Client{Timeout: 10 * time.Second},
-		now:      time.Now,
-		loc:      time.Local,
+		client: &http.Client{
+			Timeout: 10 * time.Second,
+			// Never forward a push or its credentials to a redirect target.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		now: time.Now,
+		loc: time.Local,
 	}
 }
 
@@ -56,7 +61,8 @@ func New(settings func() config.NotifySettings) *Service {
 // It returns (sent, error).
 func (s *Service) Send(ctx context.Context, m Message) (bool, error) {
 	cfg := s.settings()
-	if strings.TrimSpace(cfg.NtfyURL) == "" {
+	topic, err := config.ParseNtfyTopic(cfg.NtfyURL)
+	if err != nil || topic == nil {
 		return false, nil
 	}
 	if !m.Urgent && InQuietHours(cfg.QuietStart, cfg.QuietEnd, s.now().In(s.loc)) {
@@ -65,19 +71,21 @@ func (s *Service) Send(ctx context.Context, m Message) (bool, error) {
 	if !cfg.IncludeDetails {
 		m.Body = ""
 	}
-	return true, publishNtfy(ctx, s.client, cfg.NtfyURL, cfg.NtfyToken, m)
+	return true, publishNtfy(ctx, s.client, topic, cfg.NtfyToken, cfg.AppURL, m)
 }
 
 // Test sends a test message, ignoring quiet hours.
 func (s *Service) Test(ctx context.Context) error {
 	cfg := s.settings()
-	if strings.TrimSpace(cfg.NtfyURL) == "" {
+	topic, err := config.ParseNtfyTopic(cfg.NtfyURL)
+	if err != nil || topic == nil {
 		return ErrNotConfigured
 	}
-	return publishNtfy(ctx, s.client, cfg.NtfyURL, cfg.NtfyToken, Message{
+	return publishNtfy(ctx, s.client, topic, cfg.NtfyToken, cfg.AppURL, Message{
 		Title: "Breeze notifications work",
 		Body:  "You'll get a push when a goal needs you, finishes, or something needs approval.",
 		Tags:  []string{"wind_face"},
+		Path:  "/?view=today",
 	})
 }
 
@@ -103,21 +111,11 @@ func InQuietHours(start, end string, now time.Time) bool {
 }
 
 // publishNtfy uses ntfy's JSON publishing API so titles and bodies can carry
-// any UTF-8. topicURL is e.g. https://ntfy.sh/my-topic.
-func publishNtfy(ctx context.Context, client *http.Client, topicURL, token string, m Message) error {
-	u, err := url.Parse(strings.TrimSpace(topicURL))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return fmt.Errorf("invalid ntfy URL %q", topicURL)
-	}
+// any UTF-8. The URL has already passed config.ParseNtfyTopic.
+func publishNtfy(ctx context.Context, client *http.Client, u *url.URL, token, appURL string, m Message) error {
 	topic := path.Base(u.Path)
-	if topic == "" || topic == "/" || topic == "." {
-		return fmt.Errorf("ntfy URL must include a topic, e.g. https://ntfy.sh/my-topic")
-	}
 	u.Path = path.Dir(u.Path)
-	if u.Path == "." {
-		u.Path = "/"
-	}
-	u.RawQuery = ""
+	u.RawPath, u.RawQuery, u.Fragment = "", "", ""
 
 	payload := map[string]any{"topic": topic, "priority": 3}
 	if m.Urgent {
@@ -131,6 +129,13 @@ func publishNtfy(ctx context.Context, client *http.Client, topicURL, token strin
 	}
 	if len(m.Tags) > 0 {
 		payload["tags"] = m.Tags
+	}
+	if base := strings.TrimRight(strings.TrimSpace(appURL), "/"); base != "" && (strings.HasPrefix(base, "https://") || strings.HasPrefix(base, "http://")) {
+		click := base
+		if strings.HasPrefix(m.Path, "/") {
+			click += m.Path
+		}
+		payload["click"] = click
 	}
 	body, _ := json.Marshal(payload)
 

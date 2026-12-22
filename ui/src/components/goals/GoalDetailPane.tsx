@@ -1,4 +1,3 @@
-import { ComparisonPanel, OfferTable } from '../legacy/Comparison';
 import { useWorkspace } from '../../lib/workspace';
 import { Proposal } from '../Proposal';
 import { useEffect, useState } from 'react';
@@ -122,7 +121,6 @@ export function GoalDetailPane({
               <span>
                 {g.profile || 'default'}
                 {g.worker ? ' · ' + g.worker + ' by approval' : ''}
-                {g.connector ? ' · ' + g.connector + ' by approval' : ''}
                 {g.mcp?.map((id) => {
                   const server = w.state?.mcp?.find((s) => s.tools.some((t) => t.id === id));
                   const tool = server?.tools.find((t) => t.id === id);
@@ -151,7 +149,22 @@ export function GoalDetailPane({
           </>
         )}
 
-        {g.comparison && <ComparisonPanel goal={g} />}
+        {g.status === 'active' && g.deferred_from && (
+          <p className="text-xs text-amber-200">
+            Daily budget reached. The check due {new Date(g.deferred_from).toLocaleString()} was deferred.
+          </p>
+        )}
+        {g.last_gap && (
+          <details className="text-xs leading-relaxed text-zinc-400">
+            <summary className="cursor-pointer">Last gap in coverage · {new Date(g.last_gap.due).toLocaleDateString()}</summary>
+            <p className="mt-2">
+              {g.last_gap.reason === 'budget' ? 'The daily budget delayed this check.' : 'This check ran late.'}
+              {' '}Due {new Date(g.last_gap.due).toLocaleString()}, attempted {new Date(g.last_gap.attempt).toLocaleString()}.
+              {' '}{g.last_gap.previous ? 'Last verified before the gap on ' + new Date(g.last_gap.previous).toLocaleString() + '.' : 'No earlier verification.'}
+              {' '}Changes during the gap are unknown.
+            </p>
+          </details>
+        )}
         <Proposal key={g.action?.id} goal={g} />
         {g.status === 'working' && <p className="text-sm text-sky-300">Approved action in progress</p>}
         {g.status === 'needs_user' && g.question && (
@@ -254,7 +267,7 @@ export function GoalDetailPane({
         )}
       </div>
 
-      {g.status === 'active' && !g.comparison && g.profile !== 'watch' && (
+      {g.status === 'active' && g.profile !== 'watch' && (
         <form
           className="flex gap-2"
           onSubmit={async (e) => {
@@ -349,12 +362,6 @@ export function GoalDetailPane({
               {r.summary && <p className="mt-1.5 text-sm text-zinc-200">{r.summary}</p>}
               {r.question && <p className="mt-1 text-sm text-amber-200">{r.question}</p>}
               {r.error && <p className="mt-1.5 text-xs text-rose-300">{r.error}</p>}
-              {r.offers && (
-                <details className="mt-2 text-xs">
-                  <summary className="cursor-pointer">Source quotes</summary>
-                  <OfferTable offers={r.offers} trip={!!g.comparison?.earliest} />
-                </details>
-              )}
               {r.context_revision && (
                 <p className="mt-1 font-mono text-xs text-zinc-500">Note revision {r.context_revision.slice(0, 10)}</p>
               )}

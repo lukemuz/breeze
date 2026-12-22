@@ -22,7 +22,6 @@ import (
 
 type Info struct {
 	ID          string `json:"id"`
-	Tool        string `json:"tool"`
 	Description string `json:"description"`
 }
 
@@ -56,8 +55,8 @@ func load(dir string) ([]Connector, error) {
 	}
 	seen := map[string]bool{}
 	for _, c := range items {
-		if seen[c.ID] || !validName.MatchString(c.ID) || (c.Tool != "" && (!validName.MatchString(c.Tool) || len(c.ReadOnly) > 0)) || !filepath.IsAbs(c.Command) || len(c.Description) > 2000 || strings.TrimSpace(c.Description) == "" {
-			return nil, errors.New("check connector IDs, tool names, descriptions and absolute command paths")
+		if seen[c.ID] || !validName.MatchString(c.ID) || !filepath.IsAbs(c.Command) || len(c.Description) > 2000 || strings.TrimSpace(c.Description) == "" {
+			return nil, errors.New("check connector IDs, descriptions and absolute command paths")
 		}
 		for _, tool := range c.ReadOnly {
 			if !validName.MatchString(tool) {
@@ -69,31 +68,6 @@ func load(dir string) ([]Connector, error) {
 	return items, nil
 }
 
-func List(dir string) ([]Info, string) {
-	items, err := load(dir)
-	if err != nil {
-		return nil, err.Error()
-	}
-	out := []Info{}
-	for _, c := range items {
-		if c.Tool != "" {
-			out = append(out, c.Info)
-		}
-	}
-	return out, ""
-}
-func Get(dir, id string) (Connector, error) {
-	items, err := load(dir)
-	if err != nil {
-		return Connector{}, err
-	}
-	for _, c := range items {
-		if c.ID == id && c.Tool != "" {
-			return c, nil
-		}
-	}
-	return Connector{}, errors.New("connector unavailable. Check connectors.json")
-}
 func (c Connector) Revision() string {
 	raw, _ := json.Marshal(c)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
@@ -183,11 +157,7 @@ func (c Connector) exchange(parent context.Context, use func(request) error) err
 	return use(rpc)
 }
 
-func (c Connector) Call(parent context.Context, input string) (string, error) {
-	return c.invoke(parent, input, nil)
-}
-
-func (c Connector) invoke(parent context.Context, input string, check func(request) error) (string, error) {
+func (c Connector) invoke(parent context.Context, tool, input string, check func(request) error) (string, error) {
 	args, err := Arguments(input)
 	if err != nil {
 		return "", err
@@ -200,7 +170,7 @@ func (c Connector) invoke(parent context.Context, input string, check func(reque
 			}
 		}
 		var err error
-		data, err = rpc(100, "tools/call", map[string]any{"name": c.Tool, "arguments": json.RawMessage(args)})
+		data, err = rpc(100, "tools/call", map[string]any{"name": tool, "arguments": json.RawMessage(args)})
 		return err
 	})
 	if err != nil {

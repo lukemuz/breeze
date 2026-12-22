@@ -84,9 +84,6 @@ func Catalog(dir string) ([]Server, error) {
 	}
 	list := []Server{}
 	for _, c := range cfg {
-		if c.Tool != "" {
-			continue
-		}
 		server := Server{ID: c.ID, Description: c.Description, Revision: c.Revision(), Tools: []Tool{}}
 		if s := cached[c.ID]; s.Revision == server.Revision && s.Generation != "" {
 			for _, d := range s.Definitions {
@@ -103,7 +100,7 @@ func find(dir, id, revision string) (Connector, error) {
 		return Connector{}, err
 	}
 	for _, c := range items {
-		if c.ID == id && c.Tool == "" && c.Revision() == revision {
+		if c.ID == id && c.Revision() == revision {
 			return c, nil
 		}
 	}
@@ -252,9 +249,7 @@ func (t Tool) Call(ctx context.Context, dir, input string) (string, error) {
 	if !valid(reg.Definitions) {
 		return "", errors.New("tool is no longer authorized")
 	}
-	call := c
-	call.Tool = t.Name
-	return call.invoke(ctx, input, func(rpc request) error {
+	return c.invoke(ctx, t.Name, input, func(rpc request) error {
 		defs, err := listTools(rpc)
 		if err != nil {
 			return err

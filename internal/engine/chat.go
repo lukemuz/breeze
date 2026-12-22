@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +18,23 @@ import (
 var ErrBusy = errors.New("Breeze is still working on the previous message")
 
 type chatTurn struct {
+	suggestion      *Suggestion
 	cancel          context.CancelFunc
 	draft, activity string
+	dispatches      []ChatMessage
+}
+
+// Only Breeze's successful delegate receipt can link a job to this chat.
+// Call IDs, prompts and worker names can all repeat across turns.
+var dispatchReceipt = regexp.MustCompile(`^Dispatched background job (job_[0-9a-f]{12}) on `)
+
+func dispatchedJob(tool, output string) string {
+	if strings.HasPrefix(tool, "delegate_") {
+		if match := dispatchReceipt.FindStringSubmatch(output); match != nil {
+			return match[1]
+		}
+	}
+	return ""
 }
 
 // chatRecorder streams tool activity for chat turns.
@@ -37,7 +54,7 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 		switch {
 		case strings.HasPrefix(ev.ToolName, "mcp_"):
 			r.turn.activity = "Using an external tool…"
-		case ev.ToolName == "skill_read":
+		case ev.ToolName == "skill_read" || ev.ToolName == "suggest_save":
 			r.turn.activity = "Thinking…"
 		default:
 			r.turn.activity = fmt.Sprintf("Running %s...", ev.ToolName)
@@ -47,6 +64,11 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 	case luft.EventToolCallEnd:
 		r.engine.mu.Lock()
 		r.turn.activity = ""
+		if id := dispatchedJob(ev.ToolName, ev.ToolOutput); !ev.IsError && id != "" {
+			r.turn.dispatches = append(r.turn.dispatches, ChatMessage{
+				ID: id, Role: "activity", ToolName: ev.ToolName, Target: id, Body: "Dispatched · " + ev.ToolName,
+			})
+		}
 		r.engine.mu.Unlock()
 		r.engine.publish(WireEvent{Type: "tool_end", SessionID: r.sessionID, ToolName: ev.ToolName})
 	}
@@ -76,6 +98,7 @@ func (e *Engine) appendToSession(ctx context.Context, sessionID string, msg luft
 	if err != nil {
 		return err
 	}
+	stampMessages(sess, len(sess.History), 1)
 	sess.History = append(sess.History, msg)
 	return luft.Save(ctx, e.Sessions, sess)
 }
@@ -84,28 +107,40 @@ func (e *Engine) appendToSession(ctx context.Context, sessionID string, msg luft
 // has passed validation and is durably stored. There is one reservation for
 // both synchronous and asynchronous callers.
 func (e *Engine) StartChat(ctx context.Context, sessionID, text string, tools ...string) error {
+	return e.StartChatRequest(ctx, ChatRequest{SessionID: sessionID, Text: text, Tools: tools})
+}
+
+// StartChatRequest starts an asynchronous turn with optional attachments.
+func (e *Engine) StartChatRequest(ctx context.Context, req ChatRequest) error {
 	accepted := make(chan error, 1)
-	go func() { _, _ = e.sendMessage(ctx, sessionID, text, accepted, tools) }()
+	go func() { _, _ = e.sendMessage(ctx, req, accepted) }()
 	return <-accepted
 }
 
 // SendMessage runs one streaming user turn in sessionID (default "main").
 func (e *Engine) SendMessage(ctx context.Context, sessionID, text string, tools ...string) (ChatMessage, error) {
-	return e.sendMessage(ctx, sessionID, text, nil, tools)
+	return e.sendMessage(ctx, ChatRequest{SessionID: sessionID, Text: text, Tools: tools}, nil)
 }
 
-func (e *Engine) sendMessage(ctx context.Context, sessionID, text string, accepted chan error, ids []string) (_ ChatMessage, turnErr error) {
+// SendChatRequest runs one synchronous streaming turn with optional attachments.
+func (e *Engine) SendChatRequest(ctx context.Context, req ChatRequest) (ChatMessage, error) {
+	return e.sendMessage(ctx, req, nil)
+}
+
+func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan error) (_ ChatMessage, turnErr error) {
 	defer func() {
 		if accepted != nil {
 			accepted <- turnErr
 		}
 	}()
+	sessionID := req.SessionID
 	if sessionID == "" {
 		sessionID = MainSession
 	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return ChatMessage{}, errors.New("message cannot be empty")
+	ids := req.Tools
+	userMsg, err := buildUserMessage(ctx, req.Text, req.Attachments)
+	if err != nil {
+		return ChatMessage{}, err
 	}
 
 	if !validChatID(sessionID) {
@@ -150,12 +185,12 @@ func (e *Engine) sendMessage(ctx context.Context, sessionID, text string, accept
 	if len(ids) > 0 && cfg.Provider == config.ProviderMock {
 		return fail(errors.New("choose a real model before enabling external tools"))
 	}
-	selected, err := e.Connections.ChatTools(ids, sessionID == MainSession && cfg.Provider != config.ProviderMock)
+	selected, err := e.Connections.ChatTools(ids, isGeneralChat(sessionID) && cfg.Provider != config.ProviderMock)
 	if err != nil {
 		return fail(err)
 	}
-	system := e.chatPrompt()
-	if sessionID == MainSession {
+	system := e.chatPromptFor(sessionID)
+	if isGeneralChat(sessionID) {
 		system += libraryPrompt
 	}
 	if id, ok := strings.CutPrefix(sessionID, "note-"); ok {
@@ -174,7 +209,13 @@ func (e *Engine) sendMessage(ctx context.Context, sessionID, text string, accept
 		e.sessionMu.Unlock()
 		return fail(err)
 	}
-	sess.History = append(sess.History, luft.NewUserMessage(text))
+	stampMessages(sess, len(sess.History), 1)
+	sess.History = append(sess.History, userMsg)
+	if existingTitle, _ := luft.GetState[string](sess, "title"); existingTitle == "" {
+		if title := threadTitleFromMessage(userMsg); title != "" {
+			_ = luft.SetState(sess, "title", title)
+		}
+	}
 	if err := luft.Save(turnCtx, e.Sessions, sess); err != nil {
 		e.sessionMu.Unlock()
 		return fail(err)
@@ -210,8 +251,26 @@ func (e *Engine) sendMessage(ctx context.Context, sessionID, text string, accept
 	// Keep complete request/result pairs even if a later model call fails or
 	// context trimming drops earlier messages. Never save a half-issued call.
 	var newTurns []luft.Message
+	surfaces := map[string]string{}
 	result, stepErr := agent.StepStream(turnCtx, history, onToken, func(results []luft.ToolResult) {
 		if recorder.lastModel != nil {
+			errIDs := map[string]bool{}
+			for _, r := range results {
+				if r.IsError {
+					errIDs[r.ToolUseID] = true
+				}
+			}
+			for _, call := range recorder.lastModel.Content {
+				if call.Type != luft.TypeToolUse || errIDs[call.ID] {
+					continue
+				}
+				if call.Name == "notebook_read" || call.Name == "goal_read" {
+					var link struct{ ID string }
+					if json.Unmarshal(call.Input, &link) == nil && link.ID != "" {
+						surfaces[call.ID] = link.ID
+					}
+				}
+			}
 			request, receipt := storedExchange(*recorder.lastModel, results)
 			newTurns = append(newTurns, request, receipt)
 			recorder.lastModel = nil
@@ -230,7 +289,29 @@ func (e *Engine) sendMessage(ctx context.Context, sessionID, text string, accept
 	if err == nil && len(cur.History) >= baseLen {
 		extra := append([]luft.Message(nil), cur.History[baseLen:]...)
 		merged := append(append(cur.History[:baseLen:baseLen], newTurns...), extra...)
+		stampMessages(cur, baseLen, len(newTurns))
 		cur.History = merged
+		if stepErr == nil && turn.suggestion != nil && result.FinalText() != "" {
+			offers, _ := luft.GetState[map[string]Suggestion](cur, "suggestions")
+			if offers == nil {
+				offers = map[string]Suggestion{}
+			}
+			offers[fmt.Sprintf("msg-%d", baseLen+len(newTurns))] = *turn.suggestion
+			_ = luft.SetState(cur, "suggestions", offers)
+			previous, _ := luft.GetState[[]string](cur, "offered")
+			previous = append(previous, turn.suggestion.fingerprint())
+			_ = luft.SetState(cur, "offered", previous[max(0, len(previous)-32):])
+		}
+		if len(surfaces) > 0 {
+			existing, _ := luft.GetState[map[string]string](cur, "surfaces")
+			if existing == nil {
+				existing = map[string]string{}
+			}
+			for k, v := range surfaces {
+				existing[k] = v
+			}
+			_ = luft.SetState(cur, "surfaces", existing)
+		}
 		err = luft.Save(context.Background(), e.Sessions, cur)
 	}
 	e.sessionMu.Unlock()
@@ -283,6 +364,13 @@ func (e *Engine) Messages(ctx context.Context, sessionID string) ([]ChatMessage,
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if turn := e.turns[sessionID]; turn != nil {
+		// The model may still be streaming or waiting for another approval.
+		// The full exchange enters history only when this turn is saved.
+		for _, dispatch := range turn.dispatches {
+			if !slices.ContainsFunc(out, func(m ChatMessage) bool { return m.ID == dispatch.ID }) {
+				out = append(out, dispatch)
+			}
+		}
 		return out, true, turn.draft, turn.activity
 	}
 	return out, false, "", ""
@@ -290,13 +378,29 @@ func (e *Engine) Messages(ctx context.Context, sessionID string) ([]ChatMessage,
 
 func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 	out := []ChatMessage{}
+	surfaces, _ := luft.GetState[map[string]string](sess, "surfaces")
+	offers, _ := luft.GetState[map[string]Suggestion](sess, "suggestions")
+	times, _ := luft.GetState[[]string](sess, "message_times")
 	// Match results in message order. Call IDs need only be unique within a turn.
 	pending := map[string]int{}
 	var names map[string]string
 	var gmailDraft string
 	for idx, msg := range sess.History {
-		if txt := strings.TrimSpace(luft.TextContent(msg)); txt != "" {
-			out = append(out, ChatMessage{ID: fmt.Sprintf("msg-%d", idx+1), Role: string(msg.Role), Body: txt})
+		at := ""
+		if idx < len(times) {
+			at = times[idx]
+		}
+		if msg.Role == luft.RoleUser {
+			body, atts := splitUserMessage(msg)
+			if body != "" || len(atts) > 0 {
+				out = append(out, ChatMessage{ID: fmt.Sprintf("msg-%d", idx+1), Role: string(msg.Role), CreatedAt: at, Body: body, Attachments: atts})
+			}
+		} else if txt := strings.TrimSpace(luft.TextContent(msg)); txt != "" {
+			row := ChatMessage{ID: fmt.Sprintf("msg-%d", idx+1), Role: string(msg.Role), Body: txt, CreatedAt: at}
+			if offer, ok := offers[row.ID]; ok && e.suggestionCurrent(offer) {
+				row.Suggestion = &offer
+			}
+			out = append(out, row)
 		}
 		for bIdx, blk := range msg.Content {
 			if blk.Type == luft.TypeToolResult {
@@ -315,17 +419,20 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 					} else if out[i].ToolName == "goal_create" {
 						// The goal ID comes from Breeze's own tool result.
 						_, _ = fmt.Sscanf(blk.Content, "Created goal %s", &out[i].Target)
+					} else if id := dispatchedJob(out[i].ToolName, blk.Content); id != "" {
+						status = "Dispatched · "
+						out[i].ID, out[i].Target = id, id
 					}
 					out[i].Body = status + strings.TrimPrefix(out[i].Body, "Requested · ")
 					delete(pending, blk.ToolUseID)
 				}
 			}
-			if blk.Type == luft.TypeToolUse && blk.Name != "skill_read" {
+			if blk.Type == luft.TypeToolUse && blk.Name != "skill_read" && blk.Name != "suggest_save" {
 				label := blk.Name
 				if strings.HasPrefix(label, "mcp_") {
 					if names == nil {
 						names = map[string]string{}
-						_, servers, _, _ := e.Connections.Snapshot()
+						_, servers, _ := e.Connections.Snapshot()
 						for _, s := range servers {
 							for _, t := range s.Tools {
 								names[t.ID] = t.Label()
@@ -343,21 +450,47 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 				}
 				var target string
 				switch blk.Name {
+				case "briefing_read":
+					label = "Check Today"
 				case "notebook_propose":
 					label = "Notebook change"
 				case "notebook_read":
 					label = "Read note"
+					if id := surfaces[blk.ID]; id != "" {
+						if _, err := e.chatNote(id); err == nil {
+							target = id
+						}
+					}
+				case "conversation_search":
+					label = "Search conversations"
 				case "notebook_search":
 					label = "Search notes"
 				case "project_read":
 					label = "Read project"
 				case "project_search":
 					label = "Search projects"
-				case "goal_update", "artifact_write", "artifact_data_write":
+				case "goal_read":
+					label = "Read goal"
+					if id := surfaces[blk.ID]; id != "" {
+						if g, err := e.Goals.Get(id); err == nil && e.chatGoalVisible(sess.ID, g) {
+							target = id
+						}
+					}
+				case "goal_update", "goal_answer", "goal_run", "artifact_read", "artifact_write", "artifact_data_write":
+					switch blk.Name {
+					case "goal_answer":
+						label = "Answer goal"
+					case "goal_run":
+						label = "Run goal check"
+					case "artifact_read":
+						label = "Read dashboard"
+					}
 					var link struct{ Slug, ID string }
 					if json.Unmarshal(blk.Input, &link) == nil {
-						if blk.Name == "goal_update" {
-							target = link.ID
+						if strings.HasPrefix(blk.Name, "goal_") {
+							if g, err := e.Goals.Get(link.ID); err == nil && e.chatGoalVisible(sess.ID, g) {
+								target = link.ID
+							}
 						} else {
 							target = link.Slug
 						}

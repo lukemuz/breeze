@@ -2,102 +2,13 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lukemuz/breeze/internal/config"
-	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/goals"
 )
-
-// An isolated stdio fixture. Wait for the request before writing any result.
-func TestConnectorHelper(t *testing.T) {
-	file := os.Getenv("BREEZE_TEST_MCP_CALL")
-	if file == "" {
-		return
-	}
-	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
-	for _, method := range []string{"initialize", "notifications/initialized", "tools/call"} {
-		var message struct {
-			Method string
-			ID     int
-			Params struct {
-				Name      string
-				Arguments map[string]string
-			}
-		}
-		if in.Decode(&message) != nil || message.Method != method {
-			os.Exit(2)
-		}
-		if method == "initialize" {
-			_ = out.Encode(map[string]any{"id": message.ID, "jsonrpc": "2.0", "result": map[string]any{}})
-		}
-		if method == "tools/call" {
-			if message.Params.Name != "draft" || message.Params.Arguments["subject"] != "test" {
-				os.Exit(3)
-			}
-			if os.WriteFile(file, []byte("called"), 0600) != nil {
-				os.Exit(4)
-			}
-			_ = out.Encode(map[string]any{"id": message.ID, "jsonrpc": "2.0", "result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "draft saved"}}}})
-		}
-	}
-}
-
-func TestConnectorWaitsForApproval(t *testing.T) {
-	for _, changed := range []bool{false, true} {
-		e := newTestEngine(t)
-		called := filepath.Join(t.TempDir(), "calls")
-		t.Setenv("BREEZE_TEST_MCP_CALL", called)
-		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		configure := func(tool string) {
-			raw, _ := json.Marshal([]connectors.Connector{{Info: connectors.Info{ID: "mail", Tool: tool, Description: "Prepare a draft"}, Command: exe, Args: []string{"-test.run=^TestConnectorHelper$"}}})
-			if err := os.WriteFile(filepath.Join(e.DataDir, "connectors.json"), raw, 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		configure("draft")
-		e.SetCustomProvider(reportProvider{goals.Report{Outcome: goals.OutcomeProgress, Summary: "Draft?", Action: "connector", Input: `{"subject":"test"}`}})
-		g := runGoal(t, e, goals.Goal{Objective: "Prepare a draft", Connector: "mail"})
-		if g.Status != goals.StatusWaiting {
-			t.Fatalf("expected proposal %+v", g.LastRun)
-		}
-		if _, err := os.Stat(called); !os.IsNotExist(err) {
-			t.Fatal("executed before approval")
-		}
-		if changed {
-			configure("other")
-		}
-		err = e.ResolveAction(g.ID, g.Action.ID, true, "")
-		if changed {
-			if err == nil {
-				t.Fatal("dispatched to changed tool")
-			}
-			if _, err := os.Stat(called); !os.IsNotExist(err) {
-				t.Fatal("unexpected dispatch")
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitForGoalFollowup(t, e, g)
-		g, _ = e.Goals.Get(g.ID)
-		if g.Action.State != "done" || g.Action.Result != "draft saved" {
-			t.Fatalf("result %+v", g.Action)
-		}
-		if _, err := os.Stat(called); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
 
 func waitForGoalFollowup(t *testing.T, e *Engine, g goals.Goal) {
 	t.Helper()

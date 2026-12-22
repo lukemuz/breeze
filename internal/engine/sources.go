@@ -12,9 +12,7 @@ import (
 	"sync"
 
 	"github.com/lukemuz/breeze/internal/config"
-	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/goals"
-	"github.com/lukemuz/breeze/internal/legacy"
 	"github.com/lukemuz/breeze/internal/netguard"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/luft"
@@ -56,14 +54,7 @@ func (e *Engine) goalContext(g goals.Goal) (config.Settings, notebook.Note, erro
 	cfg := e.Settings.Get()
 	var n notebook.Note
 	fail := func(msg string) (config.Settings, notebook.Note, error) { return cfg, n, errors.New(msg) }
-	if g.Comparison != nil && g.Profile != "compare" {
-		return fail("comparison requires compare mode")
-	}
 	switch g.Profile {
-	case "compare":
-		if err := legacy.ValidateComparison(g); err != nil {
-			return cfg, n, err
-		}
 	case "", "default":
 	case "local":
 		cfg.Provider = config.ProviderLocal
@@ -100,18 +91,10 @@ func (e *Engine) goalContext(g goals.Goal) (config.Settings, notebook.Note, erro
 		}
 	}
 	if len(g.MCP) > 0 {
-		if g.Profile == "local" || g.Profile == "watch" || g.Profile == "compare" || cfg.Provider == config.ProviderMock {
+		if g.Profile == "local" || g.Profile == "watch" || cfg.Provider == config.ProviderMock {
 			return fail("MCP tools require an AI goal outside demo and local-only modes")
 		}
 		if _, err := e.Connections.Resolve(g.MCP); err != nil {
-			return cfg, n, err
-		}
-	}
-	if g.Connector != "" {
-		if g.Profile == "local" || g.Profile == "watch" || cfg.Provider == config.ProviderMock {
-			return fail("connectors require an AI goal outside demo and local-only modes")
-		}
-		if _, err := connectors.Get(e.DataDir, g.Connector); err != nil {
 			return cfg, n, err
 		}
 	}

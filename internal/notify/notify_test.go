@@ -11,6 +11,58 @@ import (
 	"github.com/lukemuz/breeze/internal/config"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestUnsupportedTopicsNeverSend(t *testing.T) {
+	cfg := config.NotifySettings{NtfyToken: "saved", IncludeDetails: true}
+	svc := New(func() config.NotifySettings { return cfg })
+	svc.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("blocked topic reached the HTTP transport")
+		return nil, nil
+	})
+	for _, raw := range []string{
+		"", "topic", "https://", "https://push.example.org/", "https://ntfy.sh/topic",
+		" http://NTFY.SH.:8080/topic ", "https://sub.ntfy.sh/topic",
+		"https://private.example@ntfy.sh/topic", "https://ntfy。sh/topic",
+	} {
+		cfg.NtfyURL = raw
+		for _, urgent := range []bool{false, true} {
+			if sent, err := svc.Send(t.Context(), Message{Title: "goal", Urgent: urgent}); sent || err != nil {
+				t.Errorf("Send(%q) = %v, %v", raw, sent, err)
+			}
+		}
+		if err := svc.Test(t.Context()); err != ErrNotConfigured {
+			t.Errorf("Test(%q) = %v", raw, err)
+		}
+	}
+}
+
+func TestNoPublicRedirectOrFallback(t *testing.T) {
+	svc := New(func() config.NotifySettings {
+		return config.NotifySettings{NtfyURL: "https://push.example.org/base/topic", NtfyToken: "saved"}
+	})
+	requests := 0
+	svc.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.String() != "https://push.example.org/base" {
+			t.Fatalf("unexpected destination %s", r.URL)
+		}
+		return &http.Response{
+			StatusCode: http.StatusTemporaryRedirect,
+			Header:     http.Header{"Location": {"https://ntfy.sh/"}},
+			Body:       http.NoBody,
+		}, nil
+	})
+	if _, err := svc.Send(t.Context(), Message{Title: "goal"}); err == nil {
+		t.Fatal("accepted redirect while sending")
+	}
+	if err := svc.Test(t.Context()); err == nil || requests != 2 {
+		t.Fatalf("test error %v, got %d requests", err, requests)
+	}
+}
+
 func TestInQuietHours(t *testing.T) {
 	at := func(h, m int) time.Time { return time.Date(2026, 1, 1, h, m, 0, 0, time.UTC) }
 	cases := []struct {
@@ -44,6 +96,7 @@ func TestSendNtfy(t *testing.T) {
 
 	cfg := config.NotifySettings{NtfyURL: srv.URL + "/my-topic", NtfyToken: "tk", IncludeDetails: true, QuietStart: "00:00", QuietEnd: "23:59"}
 	svc := New(func() config.NotifySettings { return cfg })
+	svc.now = func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local) }
 
 	// Non-urgent during quiet hours is suppressed.
 	sent, err := svc.Send(context.Background(), Message{Title: "t", Body: "b"})
@@ -63,12 +116,19 @@ func TestSendNtfy(t *testing.T) {
 		t.Fatalf("missing auth header, got %q", auth)
 	}
 
-	// Titles-only mode drops the body.
+	// Titles-only mode drops the body; AppURL + Path adds a deep-link click URL.
 	cfg.IncludeDetails = false
+	cfg.AppURL = "https://breeze.tailnet.ts.net/"
 	got = nil
-	_, _ = svc.Send(context.Background(), Message{Title: "Done", Body: "secret details", Urgent: true})
+	_, _ = svc.Send(context.Background(), Message{Title: "Done", Body: "secret details", Urgent: true, Path: "/?goal=g_abc"})
 	if got["message"] != "Done" || got["title"] != nil {
 		t.Fatalf("expected title-only payload, got %+v", got)
+	}
+	if got["click"] != "https://breeze.tailnet.ts.net/?goal=g_abc" {
+		t.Fatalf("expected click deep link, got %+v", got["click"])
+	}
+	if err := svc.Test(t.Context()); err != nil || got["click"] != "https://breeze.tailnet.ts.net/?view=today" {
+		t.Fatalf("test push deep link = %v, err = %v", got["click"], err)
 	}
 
 	// Disabled when no URL.

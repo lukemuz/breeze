@@ -22,7 +22,7 @@ type noteProposal struct {
 	Text    string `json:"text"`
 }
 
-func (e *Engine) noteProposalBinding() luft.ToolBinding {
+func (e *Engine) noteProposalBinding(sessionID string) luft.ToolBinding {
 	t, fn := luft.NewTypedTool("notebook_propose",
 		"Offer an editable note change for the user's approval. Create a decision note, append project progress or replace an exact passage. Use Markdown checkboxes for tasks, e.g. - [ ] Call movers @2027-04-02. Only report a save after confirmation.",
 		luft.Object(
@@ -31,7 +31,9 @@ func (e *Engine) noteProposalBinding() luft.ToolBinding {
 			luft.String("project", "Original project key for a new note. A new key creates a project."),
 			luft.String("before", "Exact unique text to replace in an existing note, including a task line to check off. Omit to append."),
 			luft.String("text", "Proposed Markdown to save.", luft.Required()),
-		), e.proposeNote)
+		), func(ctx context.Context, in noteProposal) (string, error) {
+			return e.proposeNote(ctx, sessionID, in)
+		})
 	return luft.ToolBinding{Tool: t, Func: fn, Meta: luft.ToolMetadata{Source: "notebook", Filesystem: true}}
 }
 
@@ -43,7 +45,7 @@ func (e *Engine) chatNote(id string) (notebook.Note, error) {
 	return n, nil
 }
 
-func (e *Engine) proposeNote(ctx context.Context, in noteProposal) (string, error) {
+func (e *Engine) proposeNote(ctx context.Context, sessionID string, in noteProposal) (string, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Project = strings.TrimSpace(in.Project)
 	op := "Create shared note"
@@ -78,7 +80,7 @@ func (e *Engine) proposeNote(ctx context.Context, in noteProposal) (string, erro
 	if err != nil {
 		return "", err
 	}
-	item, err := e.Approvals.Review(ctx, MainSession, "notebook_propose", op+" · "+n.Title, json.RawMessage(detail), "note", preview)
+	item, err := e.Approvals.Review(ctx, sessionID, "notebook_propose", op+" · "+n.Title, json.RawMessage(detail), "note", preview)
 	if err != nil {
 		return "", err
 	}
@@ -95,6 +97,9 @@ func (e *Engine) proposeNote(ctx context.Context, in noteProposal) (string, erro
 	switch {
 	case n.ID == "":
 		n.Body = approved.Text
+		if sess, err := e.Sessions.Get(ctx, sessionID); err == nil {
+			n.SourceChat = sourceRef(sess)
+		}
 	case in.Before != "":
 		n.Body = strings.Replace(n.Body, in.Before, approved.Text, 1)
 	default:
@@ -121,7 +126,7 @@ func hasNoteLink(input json.RawMessage) bool {
 }
 
 func (e *Engine) goalChatNote(sessionID, id string) (notebook.Note, error) {
-	if sessionID != MainSession && sessionID != "note-"+id {
+	if !isGeneralChat(sessionID) && sessionID != "note-"+id {
 		return notebook.Note{}, errLibrary
 	}
 	n, err := e.chatNote(id)

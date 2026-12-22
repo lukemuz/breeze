@@ -263,18 +263,18 @@ func TestChatRemembersAndSettingsRedact(t *testing.T) {
 	}
 	found := false
 	for _, d := range st.Memory {
-		if d.Key == "loops" && strings.Contains(d.Content, "check flights next Tuesday") {
+		if d.Key == "profile" && strings.Contains(d.Content, "check flights next Tuesday") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("loops.md not updated: %+v", st.Memory)
+		t.Fatalf("profile.md not updated: %+v", st.Memory)
 	}
 
 	resp = e.do(t, http.MethodPost, "/api/settings", map[string]any{
 		"openrouter_api_key": "sk-or-secret-test",
 		"local_api_key":      "private-local",
-		"notify":             map[string]any{"ntfy_url": "https://ntfy.sh/abc", "ntfy_token": "secret-ntfy"},
+		"notify":             map[string]any{"ntfy_url": "https://push.example.org/abc", "ntfy_token": "secret-ntfy"},
 		"workspace_root":     filepath.Join(e.workspace, "sub"),
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -597,6 +597,17 @@ func TestDemoModeCreatesGoalFromChat(t *testing.T) {
 
 func TestNotifyTestEndpoint(t *testing.T) {
 	e := newEnv(t)
+	for _, topic := range []string{"https://ntfy.sh/topic", " http://NTFY.SH.:80/topic ", "https://sub.ntfy.sh/topic"} {
+		resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{
+			"notify": map[string]any{"ntfy_url": topic, "ntfy_token": "secret", "quiet_start": "22:00"},
+		})
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("public topic %q: expected 400, got %d", topic, resp.StatusCode)
+		}
+		if n := e.eng.Settings.Get().Notify; n.NtfyURL != "" || n.NtfyToken != "" || n.QuietStart != "" {
+			t.Fatal("rejected patch changed notification settings")
+		}
+	}
 	if resp := e.do(t, http.MethodPost, "/api/notify/test", nil); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unconfigured notify test: expected 400, got %d", resp.StatusCode)
 	}

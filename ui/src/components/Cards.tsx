@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, ChevronDown, ChevronRight, ShieldAlert, Square, X } from 'lucide-react';
 import type { ApprovalItem, JobItem } from '../lib/api';
+import type { JobReport } from '../lib/chat';
 import { formatApprovalDetail, relativeTime } from '../lib/format';
 import { Markdown } from './Markdown';
 
@@ -100,29 +101,80 @@ const jobStatusStyles: Record<string, string> = {
   canceled: 'bg-zinc-700/40 text-zinc-400 border-zinc-700',
 };
 
-export function JobCard({ job, onCancel }: { job: JobItem; onCancel: (id: string) => void }) {
-  const [expanded, setExpanded] = useState(job.status === 'running');
+function JobStatus({ status }: { status: JobItem['status'] | JobReport['status'] }) {
+  const style = jobStatusStyles[status === 'finished' ? 'done' : status] ?? jobStatusStyles.canceled;
   return (
-    <div className="rounded-2xl border border-zinc-800/80 bg-[#14161b] p-4 transition hover:border-zinc-700/80">
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${style}`}>
+      {status === 'running' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />}
+      {status}
+    </span>
+  );
+}
+
+export function JobReportCard({ report, children }: { report: JobReport; children: React.ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="rounded-2xl border border-zinc-800/80 bg-[#14161b] break-words">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+        className="flex w-full flex-wrap items-center gap-2 rounded-2xl p-3 text-left text-xs hover:bg-zinc-800/50"
+      >
+        <span className="font-mono font-semibold text-zinc-200">{report.worker}</span>
+        <JobStatus status={report.status} />
+        <span className="ml-auto text-amber-300">{expanded ? 'Hide details' : 'View details'}</span>
+      </button>
+      {expanded && (
+        <div className="max-h-[45dvh] overflow-y-auto border-t border-zinc-800/80 p-3">
+          <div className="mb-2 font-mono text-[11px] text-zinc-400">{report.jobId}</div>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function JobCard({ job, onCancel, compact = false }: { job: JobItem; onCancel: (id: string) => void; compact?: boolean }) {
+  const [expanded, setExpanded] = useState(!compact && job.status === 'running');
+  const logs = compact ? job.logs?.slice().reverse() : job.logs;
+  const preview = job.status === 'running' ? job.last_log || job.logs?.at(-1) || job.prompt
+    : job.status === 'failed' ? job.error : job.status === 'done' ? job.summary : '';
+  const toggle = (
+    <button
+      type="button"
+      onClick={() => setExpanded((v) => !v)}
+      className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+      aria-label={`Toggle ${job.worker} job details for ${job.id}`}
+      aria-expanded={expanded}
+    >
+      {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+    </button>
+  );
+  return (
+    <div className={`rounded-2xl border border-zinc-800/80 bg-[#14161b] break-words transition hover:border-zinc-700/80 ${compact ? 'p-3' : 'p-4'}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs font-semibold text-zinc-200">{job.worker}</span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${jobStatusStyles[job.status] ?? jobStatusStyles.canceled}`}
-            >
-              {job.status === 'running' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />}
-              {job.status}
-            </span>
-            <span className="text-xs text-zinc-500">{relativeTime(job.started_at)}</span>
+            <JobStatus status={job.status} />
+            {compact && <span className="font-mono text-[11px] text-zinc-400">{job.id}</span>}
+            <span className="text-xs text-zinc-500">{relativeTime(job.finished_at || job.started_at)}</span>
           </div>
-          <p className="mt-2 text-sm text-zinc-200">{job.prompt}</p>
-          {job.last_log && <p className="mt-1.5 truncate font-mono text-xs text-zinc-400">{job.last_log}</p>}
+          {compact ? (
+            !expanded && preview && <p className="mt-1.5 truncate text-xs text-zinc-300">{preview}</p>
+          ) : (
+            <>
+              <p className="mt-2 text-sm text-zinc-200">{job.prompt}</p>
+              {job.last_log && <p className="mt-1.5 truncate font-mono text-xs text-zinc-400">{job.last_log}</p>}
+            </>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {job.status === 'running' && (
             <button
               type="button"
+              aria-label={`Cancel ${job.worker} job ${job.id}`}
               onClick={() => onCancel(job.id)}
               className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
             >
@@ -130,18 +182,12 @@ export function JobCard({ job, onCancel }: { job: JobItem; onCancel: (id: string
               Cancel
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-            aria-label="Toggle job details"
-          >
-            {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-          </button>
+          {toggle}
         </div>
       </div>
       {expanded && (
-        <div className="mt-3 space-y-3 border-t border-zinc-800/80 pt-3">
+        <div className={`mt-3 space-y-3 border-t border-zinc-800/80 pt-3 ${compact ? 'max-h-[45dvh] overflow-y-auto' : ''}`}>
+          {compact && job.prompt && <p className="text-sm whitespace-pre-wrap text-zinc-200">{job.prompt}</p>}
           {job.work_dir && <div className="font-mono text-[11px] text-zinc-500">{job.work_dir}</div>}
           {job.error && <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{job.error}</div>}
           {job.summary && (
@@ -149,10 +195,14 @@ export function JobCard({ job, onCancel }: { job: JobItem; onCancel: (id: string
               <Markdown content={job.summary} />
             </div>
           )}
-          {job.logs?.length > 0 && (
+          {compact && job.status === 'running' && job.last_log && job.last_log !== logs?.[0] && (
+            <p className="font-mono text-xs text-zinc-300">{job.last_log}</p>
+          )}
+          {compact && job.status === 'done' && !job.summary && <p className="text-sm text-zinc-400">Completed without output.</p>}
+          {!!logs?.length && (
             <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl bg-[#0b0c0f] p-2.5 font-mono text-[11px] text-zinc-400">
-              {job.logs.map((line, idx) => (
-                <div key={idx} className="truncate">
+              {logs.map((line, idx) => (
+                <div key={idx} className={compact ? 'whitespace-pre-wrap' : 'truncate'}>
                   {line}
                 </div>
               ))}

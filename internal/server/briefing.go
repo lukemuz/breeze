@@ -1,27 +1,36 @@
 package server
 
 import (
-	"github.com/lukemuz/breeze/internal/briefing"
 	"net/http"
 	"time"
+
+	"github.com/lukemuz/breeze/internal/briefing"
+	"github.com/lukemuz/breeze/internal/engine"
 )
 
 func (s *Server) briefing(now time.Time) briefing.Report {
-	e := s.engine
-	problems := e.Goals.Issues()
-	notes, err := e.Notebook.List()
-	if err != nil {
-		problems["notebook"] = "Cannot check deadlines. " + err.Error()
-	}
-	extra, err := s.engine.Agenda.Brief(now)
-	if err != nil {
-		problems["accounts"] = err.Error()
-	}
-	return e.Briefing.Build(now, notes, e.Goals.List(), e.Inbox.Active(), e.Approvals.ListPending(), problems, extra)
+	return s.engine.BriefingReport(now)
 }
 func (s *Server) handleBriefing(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, s.briefing(time.Now()))
+	rep := s.briefing(time.Now())
+	writeJSON(w, 200, struct {
+		briefing.Report
+		Summary engine.Summary `json:"summary"`
+	}{rep, s.engine.SummaryFor(rep)})
+}
+
+func (s *Server) handleBriefingSummary(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var req struct {
+		Refresh bool `json:"refresh"`
+	}
+	if decodeJSON(r, &req) != nil {
+		writeError(w, 400, "invalid summary request")
+		return
+	}
+	s.engine.GenerateSummary(r.Context(), req.Refresh)
+	writeOK(w, 200, nil)
 }
 func (s *Server) handleBriefingReview(w http.ResponseWriter, r *http.Request) {
 	var req struct {

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Doc describes one editable plain-text memory document.
+// Doc describes an editable plain-text memory document.
 type Doc struct {
 	Key       string `json:"key"`
 	Title     string `json:"title"`
@@ -18,7 +18,8 @@ type Doc struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// Store manages plain-text Markdown memory files under dataDir/memory/.
+// Store manages the user's pinned Profile & Preferences file under dataDir/memory/.
+// Decisions, project notes, open loops and tasks live in the Notebook.
 type Store struct {
 	mu  sync.RWMutex
 	dir string
@@ -28,26 +29,18 @@ const defaultProfile = `# Profile
 
 - Name: (tell Breeze what to call you)
 - Preferences: Concise, direct, action-oriented updates.
-- Active Projects:
-  - Add projects you want Breeze to keep in mind.
+- Standing context:
+  - Add enduring habits, roles, or preferences you want Breeze to keep in mind.
 `
 
-const defaultLoops = `# Open Loops
-
-- [ ] Example: Remind me to review active background watchers each morning.
-`
-
-// Open initializes the memory directory and seeds starter files if missing.
+// Open initializes the memory directory and seeds profile.md if missing.
 func Open(dataDir string) (*Store, error) {
 	dir := filepath.Join(dataDir, "memory")
-	if err := os.MkdirAll(filepath.Join(dir, "journal"), 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	s := &Store{dir: dir}
 	if err := s.seedIfMissing("profile.md", defaultProfile); err != nil {
-		return nil, err
-	}
-	if err := s.seedIfMissing("loops.md", defaultLoops); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -60,40 +53,28 @@ func (s *Store) seedIfMissing(rel, body string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.WriteFile(p, []byte(body), 0o644)
+	return os.WriteFile(p, []byte(body), 0o600)
 }
 
 func (s *Store) pathForKey(key string) (string, string, error) {
-	switch key {
-	case "profile":
+	if key == "profile" {
 		return filepath.Join(s.dir, "profile.md"), "Profile & Preferences", nil
-	case "loops":
-		return filepath.Join(s.dir, "loops.md"), "Open Loops & Follow-ups", nil
-	case "today":
-		today := time.Now().Format("2006-01-02")
-		return filepath.Join(s.dir, "journal", today+".md"), "Today's Journal (" + today + ")", nil
-	default:
-		return "", "", fmt.Errorf("unknown memory key %q", key)
 	}
+	return "", "", fmt.Errorf("unknown memory key %q", key)
 }
 
-// List returns the primary editable memory documents.
+// List returns the pinned memory documents (Profile & Preferences).
 func (s *Store) List() ([]Doc, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	keys := []string{"profile", "loops", "today"}
-	docs := make([]Doc, 0, len(keys))
-	for _, k := range keys {
-		d, err := s.getLocked(k)
-		if err != nil {
-			return nil, err
-		}
-		docs = append(docs, d)
+	d, err := s.getLocked("profile")
+	if err != nil {
+		return nil, err
 	}
-	return docs, nil
+	return []Doc{d}, nil
 }
 
-// Get reads a single memory document by key ("profile", "loops", "today").
+// Get reads the profile document ("profile").
 func (s *Store) Get(key string) (Doc, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -141,7 +122,7 @@ func (s *Store) Put(key, content string) (Doc, error) {
 		return Doc{}, err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
 		return Doc{}, err
 	}
 	if err := os.Rename(tmp, p); err != nil {
@@ -183,7 +164,7 @@ func (s *Store) AppendLine(key, note string) (Doc, error) {
 		return Doc{}, err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
 		return Doc{}, err
 	}
 	if err := os.Rename(tmp, p); err != nil {
@@ -197,7 +178,7 @@ func (s *Store) AppendLine(key, note string) (Doc, error) {
 	}, nil
 }
 
-// PromptContext formats compact memory snippets to inject into the system prompt.
+// PromptContext formats the user's profile for injection into the system prompt.
 func (s *Store) PromptContext() string {
 	docs, err := s.List()
 	if err != nil {

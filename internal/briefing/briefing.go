@@ -21,6 +21,9 @@ import (
 )
 
 type Item struct {
+	// Section is empty for history that doesn't belong in the daily briefing.
+	Section   string     `json:"section,omitempty"`
+	AllDay    bool       `json:"all_day,omitempty"`
 	Message   string     `json:"message,omitempty"`
 	Account   string     `json:"account,omitempty"`
 	ID        string     `json:"id"`
@@ -79,9 +82,12 @@ func (s *Store) Set(id, action string, now time.Time) error {
 	if s.problem != "" {
 		return errors.New(s.problem)
 	}
+	// Keep expired reminders through their due day so a snoozed report
+	// from yesterday stays visible after another item is reviewed.
+	today := now.Format(time.DateOnly)
 	next := map[string]Mark{}
 	for key, m := range s.marks {
-		if key != id && (m.Reviewed || m.Until != nil && m.Until.After(now)) {
+		if key != id && (m.Reviewed || m.Until != nil && m.Until.In(now.Location()).Format(time.DateOnly) >= today) {
 			next[key] = m
 		}
 	}
@@ -123,6 +129,24 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 	defer s.mu.Unlock()
 	r := Report{AsOf: now, Day: now.Format("2006-01-02"), Items: []Item{}}
 	add := func(it Item) {
+		switch it.Kind {
+		case "decision":
+			it.Section = "needs"
+		case "task":
+			it.Section = "agenda"
+		case "meeting":
+			it.Section = "later"
+			if it.At.In(now.Location()).Format(time.DateOnly) <= r.Day {
+				it.Section = "agenda"
+			}
+		case "follow", "possible":
+			it.Section = "later"
+			if it.Due != "" && it.Due <= r.Day {
+				it.Section = "agenda"
+			}
+		case "warning":
+			it.Section = "health"
+		}
 		if m, ok := s.marks[it.ID]; ok && it.Kind != "decision" && it.Kind != "warning" {
 			if m.Reviewed {
 				it.Review = "reviewed"
@@ -162,6 +186,14 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 		}
 	}
 	byID := map[string]goals.Goal{}
+	// Pick the newest report before applying review marks. Acknowledging it
+	// must never uncover an older report for the same goal.
+	latest := map[string]inbox.Item{}
+	for _, u := range updates {
+		if prev, ok := latest[u.GoalID]; u.GoalID != "" && !u.Dismissed && (!ok || u.CreatedAt.After(prev.CreatedAt)) {
+			latest[u.GoalID] = u
+		}
+	}
 	for _, g := range gs {
 		byID[g.ID] = g
 		base := Item{Title: g.Title, Goal: g.ID, At: g.UpdatedAt, Source: g.Source, Verified: g.LastVerified}
@@ -183,13 +215,6 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 			}
 			add(it)
 		}
-		if q := g.Inquiry; q != nil {
-			it := Item{ID: Key(g.ID, "inquiry", q.ID, q.Status, q.Reference, q.Problem), Goal: g.ID, Title: g.Title + " · fare inquiry " + q.Status, Kind: "update", At: q.At, Detail: q.Connector + " · " + q.ID + " " + q.Reference + " " + q.Problem}
-			if q.Status == "pending" || q.Status == "uncertain" {
-				it.Detail += " Open goal to review a status lookup."
-			}
-			add(it)
-		}
 		if gap := g.LastGap; gap != nil {
 			it := base
 			it.Kind = "gap"
@@ -204,8 +229,29 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 			}
 			add(it)
 		}
-		if g.Status == goals.StatusActive && g.DeferredFrom != nil {
+		if g.Status != goals.StatusActive && g.Status != goals.StatusFailed {
+			continue
+		}
+		// Render one current problem, even if repeated checks no longer
+		// produce notifications or the original report has left the inbox.
+		if g.LastRun != nil && g.LastRun.Outcome == goals.OutcomeBlocked {
 			it := base
+			it.Section, it.Kind, it.Detail = "needs", "blocked", g.LastRun.Summary
+			it.ID = Key("blocked", g.ID, g.LastSurfacedAt, it.Detail)
+			add(it)
+		} else if g.LastRun != nil && g.LastRun.Outcome == goals.OutcomeError {
+			it := base
+			it.Section = "health"
+			if g.Status == goals.StatusFailed {
+				it.Section = "needs"
+			}
+			it.Kind = "failure"
+			it.Detail = g.LastRun.Error
+			it.ID = Key(g.ID, "failed", it.Run)
+			add(it)
+		} else if g.DeferredFrom != nil {
+			it := base
+			it.Section = "health"
 			it.ID = Key(g.ID, "deferred", g.DeferredFrom)
 			it.Kind = "delay"
 			it.Detail = "Daily budget reached. Check deferred."
@@ -214,36 +260,13 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 			add(it)
 		} else if g.Status == goals.StatusActive && now.Sub(g.NextRunAt) > time.Minute {
 			it := base
+			it.Section = "health"
 			it.ID = Key(g.ID, "late", g.NextRunAt)
 			it.Kind = "delay"
 			it.Detail = "Overdue. Awaiting a new result."
 			it.Scheduled = &g.NextRunAt
 			it.Next = nil
 			it.At = g.NextRunAt
-			add(it)
-		}
-		if g.LastRun != nil && g.LastRun.Outcome != goals.OutcomeError && g.Comparison != nil {
-			for _, o := range g.LastRun.Offers {
-				if o.Error == "" {
-					continue
-				}
-				it := base
-				it.ID = Key(g.ID, "stale", o.URL, o.Checked, o.Error)
-				it.Kind = "failure"
-				it.Source = o.URL
-				it.Detail = "Offer unavailable. " + o.Error
-				it.Verified = nil
-				if !o.Checked.IsZero() {
-					it.Verified = &o.Checked
-				}
-				add(it)
-			}
-		}
-		if g.LastRun != nil && g.LastRun.Outcome == goals.OutcomeError && (g.Status == goals.StatusActive || g.Status == goals.StatusFailed) {
-			it := base
-			it.Kind = "failure"
-			it.Detail = g.LastRun.Error
-			it.ID = Key(g.ID, "failed", it.Run)
 			add(it)
 		}
 	}
@@ -256,6 +279,21 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 			continue
 		}
 		it := Item{ID: Key("inbox", u.ID), Title: u.Title, Detail: u.Body, At: u.CreatedAt, Goal: u.GoalID, Run: u.RunID, Kind: "update", Source: g.Source, Verified: u.Verified}
+		if u.Kind == "notice" {
+			it.Section = "health"
+		} else if g.ID != "" && latest[g.ID].ID == u.ID {
+			mark := s.marks[it.ID]
+			fresh := u.CreatedAt.In(now.Location()).Format(time.DateOnly) == r.Day ||
+				mark.Until != nil && mark.Until.In(now.Location()).Format(time.DateOnly) >= r.Day
+			switch {
+			case g.Status == goals.StatusPaused && g.Action != nil && u.RunID == g.Action.ID+"-result" && u.Outcome == string(goals.OutcomeBlocked):
+				it.Section = "needs"
+			case fresh && (g.Status == goals.StatusActive || g.Status == goals.StatusDone) &&
+				(u.Outcome == string(goals.OutcomeProgress) || u.Outcome == string(goals.OutcomeDone)) &&
+				(g.LastRun == nil || g.LastRun.Outcome != goals.OutcomeBlocked && g.LastRun.Outcome != goals.OutcomeError):
+				it.Section = "news"
+			}
+		}
 		if g.Status == goals.StatusActive {
 			it.Next = &g.NextRunAt
 		}

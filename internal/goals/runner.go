@@ -330,7 +330,6 @@ func (r *Runner) run(ctx context.Context, id, trigger string) {
 	fin := r.Now()
 	rec.FinishedAt = fin
 	rec.Evidence = out.Evidence
-	rec.Offers = out.Offers
 	rec.ContextRevision = out.ContextRevision
 	rec.Model = out.Model
 	rec.ToolCalls = out.ToolCalls
@@ -397,7 +396,7 @@ func (r *Runner) run(ctx context.Context, id, trigger string) {
 				}
 				// A requested daily report is fresh on each local day even
 				// when sources match. Routine nothing_new checks stay quiet.
-				if rep.Outcome == OutcomeProgress && cur.DailyAt != "" && cur.Profile != "watch" && cur.Profile != "compare" && cur.LastSurfacedAt.In(loc).Format("2006-01-02") != fin.In(loc).Format("2006-01-02") {
+				if rep.Outcome == OutcomeProgress && cur.DailyAt != "" && cur.Profile != "watch" && cur.LastSurfacedAt.In(loc).Format("2006-01-02") != fin.In(loc).Format("2006-01-02") {
 					surface = true
 				}
 			case OutcomeNeedsUser:
@@ -409,15 +408,7 @@ func (r *Runner) run(ctx context.Context, id, trigger string) {
 				surface = true
 			}
 			if digest != "" && rep.Outcome != OutcomeBlocked && rep.Outcome != OutcomeNeedsUser {
-				complete := true
-				for _, offer := range rec.Offers {
-					if offer.Error != "" {
-						complete = false
-					}
-				}
-				if complete {
-					cur.LastVerified = &fin
-				}
+				cur.LastVerified = &fin
 				cur.LastDigest = digest
 			}
 			repeat := out.Action != nil && cur.Action != nil && out.Action.Kind == cur.Action.Kind && out.Action.Target == cur.Action.Target && out.Action.Tool == cur.Action.Tool && (strings.TrimSpace(out.Action.Input) == strings.TrimSpace(cur.Action.Input) || strings.TrimSpace(out.Action.Input) == strings.TrimSpace(cur.Action.Original)) && (cur.Action.State == "done" || cur.Action.State == "denied")

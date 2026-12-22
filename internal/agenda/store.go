@@ -273,7 +273,7 @@ func (s *Store) Brief(now time.Time) ([]briefing.Item, error) {
 			} else if m.End != nil {
 				detail += " – " + m.End.Format("15:04 MST")
 			}
-			items = append(items, briefing.Item{ID: briefing.Key("meeting", a.Key, m), Kind: "meeting", Title: title, Detail: detail, At: m.Start, Account: a.Key})
+			items = append(items, briefing.Item{ID: briefing.Key("meeting", a.Key, m), Kind: "meeting", Title: title, Detail: detail, At: m.Start, Account: a.Key, AllDay: m.AllDay})
 		}
 		for _, f := range a.Follows {
 			if f.Reply != "" {

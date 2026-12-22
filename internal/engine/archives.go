@@ -15,7 +15,6 @@ type Archive struct {
 	ID        string    `json:"id"`
 	Preview   string    `json:"preview"`
 	CreatedAt time.Time `json:"created_at"`
-	Legacy    bool      `json:"legacy,omitempty"`
 }
 
 func validChatID(id string) bool {
@@ -45,8 +44,6 @@ func (e *Engine) sessionAllowed(id string) bool {
 
 const archiveTime = "20060102-150405"
 
-// Old archives had second-resolution timestamps and no source session.
-// Surface them separately in Main Chat so the user can review before resuming.
 func archiveInfo(s *luft.Session, session string) (Archive, bool) {
 	suffix, ok := strings.CutPrefix(s.ID, "archive-")
 	if !ok {
@@ -57,14 +54,10 @@ func archiveInfo(s *luft.Session, session string) (Archive, bool) {
 		return Archive{}, false
 	}
 	source, err := luft.GetState[string](s, "source")
-	legacy := len(suffix) == len(archiveTime) && s.State == nil
-	if legacy {
-		source = MainSession
-	}
-	if (!legacy && err != nil) || source != session {
+	if err != nil || source != session {
 		return Archive{}, false
 	}
-	return Archive{ID: s.ID, CreatedAt: at, Legacy: legacy}, true
+	return Archive{ID: s.ID, CreatedAt: at}, true
 }
 
 func (e *Engine) Archives(ctx context.Context, session, query string) ([]Archive, error) {
@@ -162,14 +155,15 @@ func (e *Engine) replaceSession(ctx context.Context, session, id string) error {
 		if err != nil {
 			return err
 		}
-		next.History = archived.History
+		copyConversation(next, archived)
 	}
 	cur, err := luft.Load(ctx, e.Sessions, session)
 	if err != nil {
 		return err
 	}
 	if len(cur.History) > 0 {
-		saved := &luft.Session{ID: "archive-" + time.Now().UTC().Format(archiveTime+".000000000"), History: cur.History}
+		saved := &luft.Session{ID: "archive-" + time.Now().UTC().Format(archiveTime+".000000000")}
+		copyConversation(saved, cur)
 		if err := luft.SetState(saved, "source", session); err != nil {
 			return err
 		}

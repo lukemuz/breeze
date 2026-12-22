@@ -41,7 +41,7 @@ func (e *Engine) chatGoalVisible(session string, g goals.Goal) bool {
 	if !g.PrivateContext() {
 		return true
 	}
-	if session != MainSession || g.CreatedBy != "assistant" || g.NoteID == "" || g.PassageHash != "" || g.HasRestrictedSources() {
+	if !isGeneralChat(session) || g.CreatedBy != "assistant" || g.NoteID == "" || g.PassageHash != "" || g.HasRestrictedSources() {
 		return false
 	}
 	n, err := e.chatNote(g.NoteID)
@@ -199,11 +199,11 @@ func storedExchange(request luft.Message, results []luft.ToolResult) (luft.Messa
 	saved := luft.NewToolResultMessage(results)
 	for index, call := range request.Content {
 		switch call.Name {
-		case "notebook_propose":
+		case "notebook_propose", "suggest_save":
 			// The model's draft may contain an old passage or differ from what
 			// the user saved. Keep the receipt and fetch the note afresh.
 			request.Content[index].Input = json.RawMessage("{}")
-		case "notebook_search", "notebook_read", "project_search", "project_read":
+		case "conversation_search", "notebook_search", "notebook_read", "project_search", "project_read", "briefing_read", "goal_read":
 			request.Content[index].Input = json.RawMessage("{}")
 			for i, b := range saved.Content {
 				if b.Type == luft.TypeToolResult && b.ToolUseID == call.ID {

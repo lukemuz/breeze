@@ -1,7 +1,57 @@
+export interface ChatAttachment {
+  name: string;
+  media_type: string;
+  data_url?: string;
+}
+
+export interface AttachmentInput {
+  name: string;
+  media_type: string;
+  data: string;
+}
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  preview?: string;
+  updated_at?: string;
+  busy?: boolean;
+}
+
+export interface SaveSuggestion {
+  id: string;
+  kind: 'memory' | 'note';
+  title?: string;
+  project?: string;
+  note_id?: string;
+  text: string;
+}
+
+export interface ConversationHit {
+  title: string;
+  link: string;
+  role: string;
+  snippet: string;
+  before?: string;
+  after?: string;
+  date?: string;
+  approximate?: boolean;
+  archived: boolean;
+}
+
+export interface ConversationView {
+  title: string;
+  thread?: string;
+  match: string;
+  messages: ChatMessage[];
+}
+
 export interface ChatMessage {
+  suggestion?: SaveSuggestion;
   id: string;
   role: 'user' | 'assistant' | 'activity' | string;
   body: string;
+  attachments?: ChatAttachment[];
   tool_name?: string;
   target?: string;
   tool_error?: boolean;
@@ -12,7 +62,6 @@ export interface ChatArchive {
   id: string;
   preview: string;
   created_at: string;
-  legacy?: boolean;
 }
 
 export interface ApprovalItem {
@@ -49,6 +98,7 @@ export interface Project {
 export type NoteAccess = 'private' | 'local' | 'selected' | 'general';
 export type Task = { line: number; text: string; due?: string; done: boolean };
 export type Note = {
+  source_chat?: string;
   archived?: boolean;
   id: string;
   title: string;
@@ -108,6 +158,8 @@ export interface Account {
   follows: { message: string; title: string; due: string; reply?: string; correspondent: string }[] | null;
 }
 export interface BriefItem {
+  section?: 'agenda' | 'news' | 'needs' | 'health' | 'later';
+  all_day?: boolean;
   message?: string;
   account?: string;
   id: string;
@@ -129,6 +181,11 @@ export interface BriefItem {
   until?: string;
 }
 export interface BriefingReport {
+  summary?: {
+    status: 'off' | 'empty' | 'pending' | 'generating' | 'ready' | 'unavailable' | 'error';
+    text?: string;
+    generated_at?: string;
+  };
   day: string;
   as_of: string;
   items: BriefItem[];
@@ -160,36 +217,7 @@ export interface MCPServer {
   description: string;
   tools: MCPTool[];
 }
-export interface Comparison {
-  variant: string;
-  currency: string;
-  ceiling: number;
-  urls: string[];
-  exclude?: string[];
-  until?: string;
-  once?: boolean;
-  earliest?: string;
-  latest?: string;
-  decision?: string;
-}
-export interface Offer {
-  url: string;
-  seller: string;
-  variant: string;
-  currency: string;
-  price: number;
-  extras: number;
-  stock: string;
-  checked: string;
-  error?: string;
-  assessment: string;
-  depart?: string;
-  arrive?: string;
-  baggage?: string;
-  cancel_by?: string;
-}
 export interface GoalRun {
-  offers?: Offer[];
   scheduled_for?: string;
   delay_reason?: string;
   evidence?: { url: string; digest?: string; preview?: string; error?: string }[];
@@ -212,19 +240,11 @@ export interface GoalRun {
   next_run_at?: string;
 }
 
-export interface FarePreview {
-  target: string;
-  input: string;
-  token: string;
-}
 export interface Goal {
   daily_at?: string;
   mcp?: string[];
-  inquiry?: { id: string; input: string; status: string; connector: string; at: string; reference?: string; problem?: string };
-  comparison?: Comparison;
   passage_hash?: string;
   app?: string;
-  connector?: string;
   project?: string;
   note_id?: string;
   source?: string;
@@ -232,6 +252,8 @@ export interface Goal {
   profile?: string;
   tokens_today: number;
   last_verified?: string;
+  deferred_from?: string;
+  last_gap?: { run_id: string; due: string; attempt: string; previous?: string; reason: string };
   action?: GoalAction;
   id: string;
   title: string;
@@ -324,6 +346,7 @@ export interface ArtifactFull extends ArtifactMeta {
 }
 
 export interface PublicSettings {
+  ai_briefing: boolean;
   provider: 'chatgpt' | 'openrouter' | 'local' | 'mock' | string;
   preferred_worker?: string;
   openrouter_model: string;
@@ -336,9 +359,16 @@ export interface PublicSettings {
   notify: {
     ntfy_url: string;
     has_ntfy_token: boolean;
+    app_url: string;
     include_details: boolean;
     quiet_start: string;
     quiet_end: string;
+  };
+  voice: {
+    stt_base_url: string;
+    stt_model: string;
+    has_stt_api_key: boolean;
+    auto_send: boolean;
   };
 }
 
@@ -346,10 +376,10 @@ export interface BreezeState {
   chatgpt?: ChatGPTState;
   connections?: ServiceConnection[];
   mcp?: MCPServer[];
-  connectors?: { id: string; tool: string; description: string }[];
   connector_error?: string;
   companion_name: string;
   session_id: string;
+  threads?: ChatThread[];
   messages: ChatMessage[];
   chat_busy: boolean;
   live_draft: string;
@@ -396,7 +426,6 @@ export interface GoalCreate {
   mcp?: string[];
   passage?: string;
   app?: string;
-  connector?: string;
   project?: string;
   note_id?: string;
   source?: string;
@@ -461,8 +490,19 @@ export class BreezeClient {
   }
 
   // Chat
-  sendChat(message: string, session = MAIN_SESSION, mcp: string[] = []): Promise<{ ok: boolean; error?: string }> {
-    return this.post('/api/chat', { session_id: session, message, mcp, sync: false });
+  sendChat(
+    message: string,
+    session = MAIN_SESSION,
+    mcp: string[] = [],
+    attachments: AttachmentInput[] = [],
+  ): Promise<{ ok: boolean; error?: string }> {
+    return this.post('/api/chat', {
+      session_id: session,
+      message,
+      mcp,
+      attachments: attachments.length ? attachments : undefined,
+      sync: false,
+    });
   }
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });
@@ -470,7 +510,34 @@ export class BreezeClient {
   clearChat(session = MAIN_SESSION): Promise<{ ok: boolean }> {
     return this.post('/api/chat/clear', { session_id: session });
   }
+  createThread(title = ''): Promise<{ ok: boolean; thread: ChatThread }> {
+    return this.post('/api/chat/threads', { title });
+  }
+  deleteThread(id: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+  async transcribeAudio(blob: Blob, filename = 'recording.webm'): Promise<{ text: string }> {
+    const form = new FormData();
+    form.append('file', blob, filename);
+    const headers: Record<string, string> = {};
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+    const res = await fetch(`${this.baseUrl}/api/voice/transcribe`, { method: 'POST', headers, body: form });
+    const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return { text: data.text || '' };
+  }
 
+  searchConversations(query: string, from: string, to: string, offset: number, signal: AbortSignal) {
+    return this.request<{hits: ConversationHit[]; next_offset?: number}>('/api/chat/search', {
+      method: 'POST', body: JSON.stringify({ query, from, to, offset }), signal,
+    });
+  }
+  conversation(ref: string, signal: AbortSignal) {
+    return this.request<ConversationView>('/api/chat/conversations/' + encodeURIComponent(ref), { signal });
+  }
+  resolveSuggestion(session: string, id: string, save: boolean, text: string) {
+    return this.post('/api/chat/suggestions/' + encodeURIComponent(id), { session, save, text });
+  }
   archives(session: string, query: string): Promise<ChatArchive[]> {
     return this.request(`/api/chat/archives?${new URLSearchParams({ session, q: query })}`);
   }
@@ -492,6 +559,9 @@ export class BreezeClient {
   briefing(): Promise<BriefingReport> {
     return this.request('/api/briefing');
   }
+  generateSummary(refresh: boolean) {
+    return this.post('/api/briefing/summary', { refresh });
+  }
   reviewItem(id: string, action: string) {
     return this.post('/api/briefing/' + encodeURIComponent(id), { action });
   }
@@ -509,9 +579,6 @@ export class BreezeClient {
   }
   account(key: string, action: string, data: Record<string, unknown> = {}) {
     return this.post('/api/accounts', { ...data, key, action });
-  }
-  inquiry(g: string, connector: string, approval = ''): Promise<FarePreview> {
-    return this.post('/api/goals/' + encodeURIComponent(g) + '/inquiry', { connector, approval });
   }
   chatGPT(
     action: 'signin' | 'signout' | 'configure' | 'refresh' | 'cancel',

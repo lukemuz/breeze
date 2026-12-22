@@ -220,6 +220,34 @@ messages:
 				}
 			}
 		}
+		if msg.Role == luft.RoleUser {
+			hasImage := false
+			for _, b := range msg.Content {
+				if b.Type == luft.TypeImage {
+					hasImage = true
+					break
+				}
+			}
+			if hasImage {
+				var parts []any
+				for _, b := range msg.Content {
+					switch b.Type {
+					case luft.TypeText:
+						if b.Text != "" {
+							parts = append(parts, map[string]any{"type": "input_text", "text": b.Text})
+						}
+					case luft.TypeImage:
+						parts = append(parts, map[string]any{"type": "input_image", "image_url": b.Source})
+					default:
+						return nil, errors.New("unsupported ChatGPT history item")
+					}
+				}
+				if len(parts) > 0 {
+					input = append(input, map[string]any{"role": "user", "content": parts})
+				}
+				continue
+			}
+		}
 		for _, b := range msg.Content {
 			switch b.Type {
 			case luft.TypeText:

@@ -1,5 +1,7 @@
 # Breeze
 
+> **Work in progress.** Breeze is under active development. Features and setup instructions may change.
+
 Breeze is a personal agent for thinking through decisions, researching options and following up. Start in **Chat**. Ask a question or give Breeze an ongoing responsibility. **Today** brings back the changes, deadlines and decisions that need you. **Library** keeps the original notes, projects, goals, tasks and optional dashboards together.
 
 The agent can use [tools you select](docs/connectors.md) in conversations and scheduled checks. Editable Markdown guides cover research, shopping, travel, decisions, meetings, inbox work and briefings. Breeze manages permissions, scheduling, approvals and receipts. The notebook, deadlines, local account views and public URL monitors also work without a model.
@@ -75,11 +77,11 @@ You can change the provider, model and keys later in Settings. Before saving cre
 
 ### Phone notifications
 
-Breeze pushes goal updates through [ntfy](https://ntfy.sh). Install the ntfy app, subscribe to a
-long, random topic, and paste the topic URL into **Settings → Phone notifications**. You can set quiet
-hours (only "needs you" and "stopped" get through) and choose whether pushes include details.
-Public ntfy topics can be read by anyone who knows the name, so use a random one or your own server
-with a token.
+Phone alerts are optional and require a self-hosted ntfy server. Subscribe to a topic on your
+server, enter its full URL in **Settings → Phone notifications**, and save. You can add an access
+token, set quiet hours and choose whether alerts include details. Clear the URL to turn off pushes.
+
+Breeze ignores previously saved public ntfy topics. Goal updates still appear in Breeze.
 
 ### Other devices (Tailscale)
 
@@ -102,7 +104,7 @@ Main Chat can find active notes marked **Chat and linked goals**. It can propose
 
 Ask in Chat for ongoing work. Manage the saved goal in **Library → Goals**. Choose its source, tool access, model profile and schedule. A model-free monitor stores a baseline and compares public text. An AI goal uses working notes and recent runs, then reports progress, nothing new, a question, completion or a blocker. AI checks with Web or read-only MCP access require a successful source read for progress, completion or no change.
 
-Each goal lives in `~/.breeze/goals/<id>/` with `goal.json`, `notes.md` and `runs.jsonl`. The check log keeps the latest 400 records, including deadlines, attempts, outcomes, sources, usage and errors. Today separates coverage gaps from later successful checks. Review and snooze state lives in `briefing.json`. A proposed action waits for a decision, even after a restart. Review the full request and any proposed replacement data before approving.
+Each goal lives in `~/.breeze/goals/<id>/` with `goal.json`, `notes.md` and `runs.jsonl`. The check log keeps the latest 400 records, including deadlines, attempts, outcomes, sources, usage and errors. Today highlights current blockers. Library → Goals keeps the last gap in coverage visible after later successful checks. Review and snooze state lives in `briefing.json`. A proposed action waits for a decision, even after a restart. Review the full request and any proposed replacement data before approving.
 
 Three consecutive errors stop a goal. Each goal has a daily run allowance and an optional token limit. Allowances are checked before starting another run. An in-flight run may exceed a token threshold. Limits reset by local calendar day.
 

@@ -34,13 +34,15 @@ const MainSession = "main"
 
 // ChatMessage is the UI-friendly flattened transcript row.
 type ChatMessage struct {
-	ID        string `json:"id"`
-	Role      string `json:"role"` // "user" | "assistant" | "activity"
-	Body      string `json:"body"`
-	ToolName  string `json:"tool_name,omitempty"`
-	Target    string `json:"target,omitempty"`
-	ToolError bool   `json:"tool_error,omitempty"`
-	CreatedAt string `json:"created_at"`
+	Suggestion  *Suggestion      `json:"suggestion,omitempty"`
+	ID          string           `json:"id"`
+	Role        string           `json:"role"` // "user" | "assistant" | "activity"
+	Body        string           `json:"body"`
+	Attachments []ChatAttachment `json:"attachments,omitempty"`
+	ToolName    string           `json:"tool_name,omitempty"`
+	Target      string           `json:"target,omitempty"`
+	ToolError   bool             `json:"tool_error,omitempty"`
+	CreatedAt   string           `json:"created_at"`
 }
 
 // WireEvent is pushed over WebSocket /api/events to connected clients.
@@ -80,6 +82,7 @@ type Engine struct {
 	Goals       *goals.Store
 	Runner      *goals.Runner
 	Briefing    *briefing.Store
+	summary     summaryCache
 	Inbox       *inbox.Store
 	Notify      *notify.Service
 	Sessions    sessionStore
@@ -88,7 +91,6 @@ type Engine struct {
 	// non-public addresses by default; tests may replace it.
 	WebTransport http.RoundTripper
 
-	inquiryMu      sync.Mutex
 	mu             sync.Mutex
 	turns          map[string]*chatTurn
 	customProvider luft.Provider
@@ -177,7 +179,7 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 			}
 		}
 	}
-	if err := e.migrateLegacy(dataDir); err != nil {
+	if err := e.seedWelcome(); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -186,6 +188,7 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 // Start launches background loops (the goal scheduler) until ctx is canceled.
 func (e *Engine) Start(ctx context.Context) {
 	e.Runner.Start(ctx)
+	go e.runSummaries(ctx)
 }
 
 // SetCustomProvider injects a Provider (used by tests or custom local providers).
@@ -253,29 +256,13 @@ func (e *Engine) onJobChange(job workers.Job) {
 	})
 }
 
-// migrateLegacy moves pre-goals scheduler state into goals + inbox, or seeds a
-// welcome card on a fresh install.
-func (e *Engine) migrateLegacy(dataDir string) error {
-	briefings, migrated, err := goals.MigrateLegacy(dataDir, e.Goals)
-	if err != nil {
-		return err
-	}
-	if migrated {
-		for _, br := range briefings {
-			created, _ := time.Parse(time.RFC3339, br.CreatedAt)
-			kind := br.Kind
-			if kind == "watcher" {
-				kind = "goal"
-			}
-			_, _ = e.Inbox.Add(inbox.Item{Kind: kind, Title: br.Title, Body: br.Body, CreatedAt: created})
-		}
-		return nil
-	}
+// seedWelcome adds a starter notice on a fresh install.
+func (e *Engine) seedWelcome() error {
 	if len(e.Goals.List()) == 0 && len(e.Inbox.Active()) == 0 {
 		_, _ = e.Inbox.Add(inbox.Item{
 			Kind:  "notice",
 			Title: "Breeze is ready",
-			Body:  "Give Breeze a **goal**, something to keep working on while you're away, like *\"watch the Tauri changelog and tell me when v3 ships\"*. Pick a model under Settings and, optionally, add an ntfy topic so Breeze can reach your phone.",
+			Body:  "Give Breeze a **goal**, something to keep working on while you're away, like *\"watch the Tauri changelog and tell me when v3 ships\"*. Pick a model under Settings. Check Today for updates.",
 		})
 	}
 	return nil

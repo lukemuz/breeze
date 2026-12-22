@@ -186,11 +186,6 @@ export function LocalTools({ state }: { state: BreezeState }) {
             {problem}
           </p>
         )}
-        {state.connectors?.map((c) => (
-          <p key={c.id}>
-            Legacy connector · {c.id} / {c.tool} · {c.description}
-          </p>
-        ))}
         <details>
           <summary className="cursor-pointer text-zinc-300">Add a local server</summary>
           <p className="my-2">

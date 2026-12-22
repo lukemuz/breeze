@@ -91,14 +91,16 @@ The same project carries the reasoning, evidence, permissions and outstanding wo
 
 ## How the app should fit together
 
-**Chat** is the front door. One prompt handles an idea, a question, a request and a follow-up. **Today** answers “What changed, what needs me, and what went unchecked?” **Library** keeps saved work and its controls together. Settings stays behind the gear.
+**Input is conversation-first (text or voice). Output is whatever communicates and lets you act fastest.** Tell or ask Breeze what you need in **Chat** without filling out forms or hunting through tabs. Breeze responds with the best fit for the moment: concise prose, a structured Markdown comparison, an interactive checklist, an editable approval card, or a live dashboard—right inside the conversation. Direct manipulation stays one tap away where clicking beats talking: checking off a task, tapping Approve/Edit/Decline, snoozing a reminder, or editing a note directly.
 
-Give each action one clear home. A link from a briefing should open the original record. A saved decision uses the same editor wherever it started. Avoid a row of modes before the person has even explained the problem.
+**Today** is a short personal briefing for “What needs me, what’s on my agenda, and what changed today?” **Library** is the filing cabinet for browsing, deep editing, and auditing saved work and its permissions. Settings stays behind the gear.
+
+Give each operation one authoritative implementation and one durable record, surfaced inline wherever the conversation is happening. A checklist rendered in Chat toggles the same Markdown checkbox as Library → Tasks; an approval card resolved in Chat updates the same proposal as Today. Avoid rows of modes or setup forms before the person has even explained the problem.
 
 The agent chooses a method and uses granted tools. Give it reusable instructions through Markdown skills and real capabilities through MCP. Breeze owns the things people need to rely on across tasks, including permissions, scheduling, evidence, approvals, recovery and memory. A new kind of request should usually work without changing navigation. Shopping and travel are useful tests of that principle.
 
 A **project** should bring related conversations, notes, documents, research, goals, tasks and views together. The user chooses what Breeze can read or change. Grouping items never grants blanket access.
 
-Keep the original note, calendar, mailbox or service authoritative for the information it owns. A dashboard can disappear without taking the underlying work with it. Build a new view when it helps someone make a decision or get something done.
+Keep the original note, calendar, mailbox or service authoritative for the information it owns. A dashboard can disappear without taking the underlying work with it. Build a new view when it helps someone scan, compare, or get something done faster than prose.
 
 We prioritize **trust, action, integrations, usefulness and intelligence**, in that order. Start by making the work inspectable. Expand what Breeze can do as it earns permission. Judge improvements by what people can confidently leave in its care.

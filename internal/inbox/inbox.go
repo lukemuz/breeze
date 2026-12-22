@@ -1,5 +1,5 @@
-// Package inbox stores the calm, dismissible updates shown under "Updates" in
-// Today: surfaced goal reports, finished worker jobs and system notices.
+// Package inbox stores goal reports, worker results and system notices.
+// The daily briefing selects current items from this history.
 package inbox
 
 import (

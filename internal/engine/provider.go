@@ -17,7 +17,7 @@ import (
 // ErrNoProvider explains how to configure a model when none is usable.
 var ErrNoProvider = errors.New("no model configured: sign in to ChatGPT, choose a local model or add an OpenRouter key in Settings")
 
-func (e *Engine) clientFor(s config.Settings, rec luft.Recorder, maxTokens int, background bool) (*luft.Client, string, error) {
+func (e *Engine) providerFor(s config.Settings, background bool) (luft.Provider, string, error) {
 	e.mu.Lock()
 	custom := e.customProvider
 	e.mu.Unlock()
@@ -75,6 +75,14 @@ func (e *Engine) clientFor(s config.Settings, rec luft.Recorder, maxTokens int, 
 		return nil, "", ErrNoProvider
 	}
 
+	return provider, model, nil
+}
+
+func (e *Engine) clientFor(s config.Settings, rec luft.Recorder, maxTokens int, background bool) (*luft.Client, string, error) {
+	provider, model, err := e.providerFor(s, background)
+	if err != nil {
+		return nil, "", err
+	}
 	if maxTokens <= 0 {
 		maxTokens = 8192
 	}
@@ -155,6 +163,11 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 				return toolUse("call_demo_worker", "delegate_"+w, map[string]string{"prompt": lastUser})
 			}
 		}
+		if strings.Contains(lower, "what needs me") || strings.Contains(lower, "today") || strings.Contains(lower, "briefing") {
+			if hasTool("briefing_read") {
+				return toolUse("call_demo_briefing", "briefing_read", map[string]any{})
+			}
+		}
 		if strings.Contains(lower, "goal") || strings.Contains(lower, "keep an eye") || strings.Contains(lower, "watch ") {
 			if hasTool("goal_create") {
 				return toolUse("call_demo_goal", "goal_create", map[string]any{
@@ -165,11 +178,11 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 			}
 		}
 		if strings.Contains(lower, "remember") {
-			return toolUse("call_demo_mem", "memory_append", map[string]string{"key": "loops", "note": lastUser})
+			return toolUse("call_demo_mem", "memory_append", map[string]string{"key": "profile", "note": lastUser})
 		}
 	}
 
-	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `remember check flights next Tuesday`, `watch the Tauri changelog for v3` (creates a goal), or `ask claude to summarize this repo` (approval card).", lastUser)
+	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `what needs me today?`, `remember I prefer direct trains`, `watch the Tauri changelog for v3` (creates a goal), or `ask claude to summarize this repo` (approval card).", lastUser)
 	if hasToolResult {
 		switch {
 		case strings.Contains(lastResult, "was not approved"):

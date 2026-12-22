@@ -406,16 +406,6 @@ func copyTime(t *time.Time) *time.Time {
 func cloneGoal(g *Goal) Goal {
 	cp := *g
 	cp.MCP = append([]string(nil), g.MCP...)
-	if g.Inquiry != nil {
-		i := *g.Inquiry
-		cp.Inquiry = &i
-	}
-	if g.Comparison != nil {
-		c := *g.Comparison
-		c.URLs = append([]string(nil), c.URLs...)
-		c.Exclude = append([]string(nil), c.Exclude...)
-		cp.Comparison = &c
-	}
 	cp.DeferredFrom = copyTime(g.DeferredFrom)
 	if g.LastGap != nil {
 		gap := *g.LastGap
@@ -433,7 +423,6 @@ func cloneGoal(g *Goal) Goal {
 	}
 	if g.LastRun != nil {
 		lr := *g.LastRun
-		lr.Offers = append([]Offer(nil), lr.Offers...)
 		lr.ScheduledFor = copyTime(lr.ScheduledFor)
 		lr.PreviousVerified = copyTime(lr.PreviousVerified)
 		lr.Evidence = append([]Evidence(nil), lr.Evidence...)
@@ -453,25 +442,4 @@ func truncateRunes(s string, n int) string {
 		return string(r)
 	}
 	return strings.TrimSpace(string(r[:n])) + "…"
-}
-
-// UpdateInquiryStatus serializes a receipt with the goal without changing the
-// scheduler revision. An in-flight check preserves the latest inquiry.
-func (s *Store) UpdateInquiryStatus(id string, v Inquiry) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cur := s.goals[id]
-	if cur == nil {
-		return ErrNotFound
-	}
-	if cur.Inquiry == nil || cur.Inquiry.ID != v.ID {
-		return errors.New("request changed")
-	}
-	cp := cloneGoal(cur)
-	cp.Inquiry = &v
-	if err := s.saveLocked(&cp); err != nil {
-		return err
-	}
-	s.goals[id] = &cp
-	return nil
 }

@@ -337,7 +337,7 @@ func TestChatWriteRequiresReview(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		done := make(chan string, 1)
-		go func() { s, _ := b.Func(ctx, []byte(`{"key":"loops","note":"do not save"}`)); done <- s }()
+		go func() { s, _ := b.Func(ctx, []byte(`{"key":"profile","note":"do not save"}`)); done <- s }()
 		for len(e.Approvals.ListPending()) == 0 && ctx.Err() == nil {
 			time.Sleep(time.Millisecond)
 		}

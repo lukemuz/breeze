@@ -179,7 +179,7 @@ func TestSnapshotInvalidation(t *testing.T) {
 	if err := m.write(db); err != nil {
 		t.Fatal(err)
 	}
-	first, servers, _, problem := m.Snapshot()
+	first, servers, problem := m.Snapshot()
 	if problem != "" || len(servers) != 1 || len(first) == 0 {
 		t.Fatal(problem)
 	}
@@ -187,21 +187,21 @@ func TestSnapshotInvalidation(t *testing.T) {
 	servers[0].Tools[0].Name = "edited"
 	first[0].Revision = "edited"
 	m.pending["calendar"] = &login{until: time.Now().Add(time.Minute)}
-	next, servers, _, _ := m.Snapshot()
+	next, servers, _ := m.Snapshot()
 	if cached != m.snapshot || next[0].Revision != "first" || servers[0].Tools[0].Name != "get_thread" || !next[1].Pending {
 		t.Fatal("stale or aliased snapshot")
 	}
 	if err := m.disconnect("gmail", "first"); err != nil {
 		t.Fatal(err)
 	}
-	_, servers, _, _ = m.Snapshot()
+	_, servers, _ = m.Snapshot()
 	if len(servers) != 0 {
 		t.Fatal("disconnect left old grant in snapshot")
 	}
 	if err := os.WriteFile(filepath.Join(m.dir, "connectors.json"), []byte("malformed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, problem = m.Snapshot(); problem == "" {
+	if _, _, problem = m.Snapshot(); problem == "" {
 		t.Fatal("missed external configuration edit")
 	}
 }

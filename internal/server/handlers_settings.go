@@ -12,6 +12,7 @@ import (
 )
 
 type settingsPatch struct {
+	AIBriefing            *bool                `json:"ai_briefing"`
 	LocalAPIKey           *string              `json:"local_api_key"`
 	ClearLocalAPIKey      bool                 `json:"clear_local_api_key"`
 	Provider              *config.ProviderKind `json:"provider"`
@@ -35,10 +36,18 @@ type settingsPatch struct {
 		NtfyURL        *string `json:"ntfy_url"`
 		NtfyToken      *string `json:"ntfy_token"`
 		ClearNtfyToken bool    `json:"clear_ntfy_token"`
+		AppURL         *string `json:"app_url"`
 		IncludeDetails *bool   `json:"include_details"`
 		QuietStart     *string `json:"quiet_start"`
 		QuietEnd       *string `json:"quiet_end"`
 	} `json:"notify"`
+	Voice *struct {
+		STTBaseURL  *string `json:"stt_base_url"`
+		STTModel    *string `json:"stt_model"`
+		STTAPIKey   *string `json:"stt_api_key"`
+		ClearSTTKey bool    `json:"clear_stt_api_key"`
+		AutoSend    *bool   `json:"auto_send"`
+	} `json:"voice"`
 }
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, _ *http.Request) {
@@ -123,12 +132,25 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "quiet hours must be HH:MM (24h)")
 			return
 		}
-		if n.NtfyURL != nil && strings.TrimSpace(*n.NtfyURL) != "" {
-			u := strings.TrimSpace(*n.NtfyURL)
-			if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-				writeError(w, http.StatusBadRequest, "ntfy_url must start with https:// (or http:// for a local server)")
+		if n.NtfyURL != nil {
+			if _, err := config.ParseNtfyTopic(*n.NtfyURL); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+		}
+		if n.AppURL != nil && strings.TrimSpace(*n.AppURL) != "" {
+			u := strings.TrimSpace(*n.AppURL)
+			if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+				writeError(w, http.StatusBadRequest, "app_url must start with https:// or http://")
+				return
+			}
+		}
+	}
+	if v := req.Voice; v != nil && v.STTBaseURL != nil && strings.TrimSpace(*v.STTBaseURL) != "" {
+		u := strings.TrimSpace(*v.STTBaseURL)
+		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+			writeError(w, http.StatusBadRequest, "stt_base_url must start with https:// or http://")
+			return
 		}
 	}
 
@@ -140,6 +162,12 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	updated, err := s.engine.Settings.Update(func(cfg *config.Settings) {
 		if req.Provider != nil {
 			cfg.Provider = *req.Provider
+		}
+		if req.AIBriefing != nil {
+			cfg.BriefingProvider = ""
+			if *req.AIBriefing {
+				cfg.BriefingProvider = cfg.Provider
+			}
 		}
 		if req.PreferredWorker != nil {
 			cfg.PreferredWorker = *req.PreferredWorker
@@ -201,6 +229,9 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			if n.ClearNtfyToken {
 				cfg.Notify.NtfyToken = ""
 			}
+			if n.AppURL != nil {
+				cfg.Notify.AppURL = strings.TrimRight(strings.TrimSpace(*n.AppURL), "/")
+			}
 			if n.IncludeDetails != nil {
 				cfg.Notify.IncludeDetails = *n.IncludeDetails
 			}
@@ -209,6 +240,25 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			if n.QuietEnd != nil {
 				cfg.Notify.QuietEnd = strings.TrimSpace(*n.QuietEnd)
+			}
+		}
+		if v := req.Voice; v != nil {
+			if v.STTBaseURL != nil {
+				nextURL := strings.TrimRight(strings.TrimSpace(*v.STTBaseURL), "/")
+				if cfg.Voice.STTBaseURL != nextURL {
+					cfg.Voice.STTAPIKey = ""
+				}
+				cfg.Voice.STTBaseURL = nextURL
+			}
+			if v.STTModel != nil {
+				cfg.Voice.STTModel = strings.TrimSpace(*v.STTModel)
+			}
+			set(&cfg.Voice.STTAPIKey, v.STTAPIKey)
+			if v.ClearSTTKey {
+				cfg.Voice.STTAPIKey = ""
+			}
+			if v.AutoSend != nil {
+				cfg.Voice.AutoSend = *v.AutoSend
 			}
 		}
 	})

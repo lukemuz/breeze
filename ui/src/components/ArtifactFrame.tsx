@@ -63,23 +63,8 @@ const BRIDGE = `(function(){
     Object.defineProperty(window, 'localStorage', { value: store, configurable: true });
     Object.defineProperty(window, 'sessionStorage', { value: store, configurable: true });
   } catch (e) {}
-  var legacyData = /\\/api\\/artifacts\\/[^\\/?#]+\\/data\\/?(\\?.*)?$/;
-  var legacyMem = /\\/api\\/memory\\/([a-z0-9_-]+)\\/?(\\?.*)?$/i;
-  function json(v) {
-    return new Response(JSON.stringify(v === undefined ? {} : v), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-  window.fetch = function(input, init) {
-    var url = typeof input === 'string' ? input : (input && input.url) || '';
-    var method = ((init && init.method) || 'GET').toUpperCase();
-    if (legacyData.test(url)) {
-      if (method === 'GET') return call('getData').then(json);
-      var parsed = {};
-      try { parsed = JSON.parse((init && init.body) || '{}'); } catch (e) {}
-      return call('setData', parsed).then(function() { return json({ ok: true }); });
-    }
-    var m = legacyMem.exec(url);
-    if (m && method === 'GET') return call('readMemory', m[1]).then(json);
-    return Promise.reject(new TypeError('Artifacts cannot use the network. Use breeze.getData/setData/readMemory.'));
+  window.fetch = function() {
+    return Promise.reject(new TypeError('Artifacts cannot use the network. Use breeze.getData/setData/getTasks/setTaskDone/readMemory.'));
   };
 })();`;
 

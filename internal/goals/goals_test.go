@@ -281,44 +281,6 @@ func TestParseNextCheck(t *testing.T) {
 	}
 }
 
-func TestMigrateLegacy(t *testing.T) {
-	dir := t.TempDir()
-	legacy := `{"watchers":[{"id":"w1","title":"News","prompt":"Check HN","interval_minutes":120,"enabled":true,"last_run_at":"2026-12-16T10:00:00Z"},
-	{"id":"w2","title":"Off","prompt":"Paused one","interval_minutes":30,"enabled":false}],
-	"briefing":[{"id":"br_welcome","title":"hi"},{"id":"b2","kind":"job","title":"Job done","body":"report"},{"id":"b3","title":"old","dismissed":true}]}`
-	if err := os.WriteFile(filepath.Join(dir, "scheduler.json"), []byte(legacy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	st, _ := OpenStore(dir)
-	briefs, migrated, err := MigrateLegacy(dir, st)
-	if err != nil || !migrated {
-		t.Fatalf("migrate: %v %v", migrated, err)
-	}
-	gs := st.List()
-	if len(gs) != 2 {
-		t.Fatalf("expected 2 goals, got %d", len(gs))
-	}
-	var news Goal
-	for _, g := range gs {
-		if g.Title == "News" {
-			news = g
-		}
-	}
-	if news.MinInterval.D() != 2*time.Hour || news.MaxInterval.D() != 2*time.Hour || !news.HasTool(ToolWeb) ||
-		!news.NextRunAt.Equal(time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)) {
-		t.Fatalf("watcher cadence not preserved: %+v", news)
-	}
-	if len(briefs) != 1 || briefs[0].Title != "Job done" {
-		t.Fatalf("expected only the live non-welcome briefing, got %+v", briefs)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "scheduler.json.migrated")); err != nil {
-		t.Fatalf("legacy file should be renamed: %v", err)
-	}
-	if _, migrated, _ := MigrateLegacy(dir, st); migrated {
-		t.Fatalf("second migration should be a no-op")
-	}
-}
-
 func TestDurationHuman(t *testing.T) {
 	cases := map[time.Duration]string{
 		30 * time.Minute:   "30m",

@@ -367,7 +367,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
             <>
               <h2 className="text-xl font-semibold">{shared.title}</h2>
               <p className="text-sm text-zinc-400">
-                Shared memory · Included in every chat and in goals with Memory access.
+                Pinned profile · Included in every chat and in goals with Profile access.
                 {shared.key === 'today' && ' A new journal starts each day.'}
               </p>
               {draft ? (
@@ -505,6 +505,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                   )}{' '}
                   · {policies[note.access]}
                   {note.origin === 'assistant' ? ' · From Breeze' : ''}
+                  {note.source_chat && <a className="ml-2 text-amber-300 hover:underline" href={'#conversation=' + note.source_chat}>Source conversation</a>}
                 </span>
                 <button
                   className={secondaryButton}

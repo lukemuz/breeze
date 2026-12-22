@@ -30,11 +30,12 @@ const marker = "<!-- breeze "
 const maxSize = 1024 * 1024
 
 type Metadata struct {
-	Title    string `json:"title"`
-	Project  string `json:"project"`
-	Access   string `json:"access"` // private, local, selected, general
-	Origin   string `json:"origin,omitempty"`
-	Archived bool   `json:"archived,omitempty"`
+	SourceChat string `json:"source_chat,omitempty"`
+	Title      string `json:"title"`
+	Project    string `json:"project"`
+	Access     string `json:"access"` // private, local, selected, general
+	Origin     string `json:"origin,omitempty"`
+	Archived   bool   `json:"archived,omitempty"`
 }
 type Note struct {
 	Metadata
@@ -206,6 +207,7 @@ func (s *Store) save(n Note) (Note, error) {
 			return Note{}, ErrConflict
 		}
 		n.Origin = old.Origin
+		n.SourceChat = old.SourceChat
 		if n.Metadata == old.Metadata && n.Body == old.Body {
 			return old, nil
 		}

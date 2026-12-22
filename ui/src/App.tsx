@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Library, Bell, Eraser, MessageSquare, Settings, Wind } from 'lucide-react';
+import { Library, Sunrise, Eraser, MessageSquare, Plus, Search, Settings, Trash2 } from 'lucide-react';
+import { BackgroundWork } from './components/BackgroundWork';
 import { coalesceRefresh } from './lib/refresh';
+import { QuickNote } from './components/QuickNote';
+import { ConversationSearch } from './components/ConversationSearch';
 import { ChatArchives } from './components/ChatArchives';
 import { Agenda } from './components/Agenda';
-import { BreezeClient, MAIN_SESSION, type BreezeState, type GoalCreate, type WireEvent } from './lib/api';
+import { BreezeClient, MAIN_SESSION, type AttachmentInput, type BreezeState, type GoalCreate, type WireEvent } from './lib/api';
 import { type Connection, resolveConnection, saveConnection } from './lib/connection';
 import { errorMessage } from './lib/format';
 import { ChatView } from './views/ChatView';
@@ -41,8 +44,9 @@ export default function App() {
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [composers, setComposers] = useState<Record<string, string>>({});
   const [chatRevision, setChatRevision] = useState(0);
+  const [chatThread, setChatThread] = useState(MAIN_SESSION);
   const [chatNote, setChatNote] = useState('');
-  const session = chatNote ? 'note-' + chatNote : MAIN_SESSION;
+  const session = chatNote ? 'note-' + chatNote : chatThread;
   const activeSession = useRef(session);
   const dirty = useRef(false);
   const snapshot = useRef(0);
@@ -118,10 +122,10 @@ export default function App() {
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
 
-    const endTurn = () => {
+    const endTurn = (keepDraft = false) => {
       setBusy(false);
       setBusySince(null);
-      setDraft('');
+      if (!keepDraft) setDraft('');
       setActivity('');
     };
 
@@ -161,9 +165,12 @@ export default function App() {
           break;
         case 'tool_end':
           setActivity('');
+          if (msg.tool_name?.startsWith('delegate_')) refreshState();
           break;
         case 'turn_done':
-          endTurn();
+          // Keep the draft in place until the saved reply replaces it. Removing
+          // a long stream first can clamp a reader's scroll position.
+          endTurn(true);
           refreshState();
           break;
         case 'turn_error':
@@ -266,14 +273,41 @@ export default function App() {
     [refreshState, showToast],
   );
 
+  // Support deep links from ntfy pushes (/?view=today or /?goal=<id>) and Tauri tray events.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const goal = params.get('goal');
+    const view = params.get('view');
+    if (goal) {
+      setSelectedGoalId(goal);
+      setTab('goals');
+    } else if (view === 'today') {
+      setTab('today');
+    }
+    if (goal || view) {
+      history.replaceState(null, '', window.location.pathname);
+    }
+    const tauri = (window as unknown as { __TAURI__?: { event?: { listen?: (ev: string, fn: (e: { payload: unknown }) => void) => Promise<() => void> } } }).__TAURI__;
+    let unlisten: (() => void) | undefined;
+    void tauri?.event?.listen?.('breeze:navigate', (e) => {
+      if (e.payload === 'today') setTab('today');
+      else if (e.payload === 'chat') setTab('chat');
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   const sendChat = useCallback(
-    async (text: string, target = session, tools: string[] = []) => {
+    async (text: string, target = session, tools: string[] = [], attachments: AttachmentInput[] = []) => {
       setBusy(true);
       setBusySince(Date.now());
       setDraft('');
       setActivity('Thinking…');
       try {
-        await client.sendChat(text, target, tools);
+        await client.sendChat(text, target, tools, attachments);
         refreshState();
         return true;
       } catch (err) {
@@ -289,6 +323,30 @@ export default function App() {
     },
     [client, refreshState, showToast, session],
   );
+
+  const newThread = async () => {
+    try {
+      const res = await client.createThread();
+      setChatNote('');
+      setChatThread(res.thread.id);
+      setTab('chat');
+      refreshState();
+    } catch (err) {
+      showToast(errorMessage(err, 'Could not start a new chat'));
+    }
+  };
+
+  const deleteThread = async (id: string) => {
+    if (!window.confirm('Archive this thread to History and remove it from the switcher?')) return;
+    if (await attempt(() => client.deleteThread(id), 'Thread archived')) {
+      setComposers((all) => {
+        const next = { ...all };
+        delete next[id];
+        return next;
+      });
+      if (chatThread === id) setChatThread(MAIN_SESSION);
+    }
+  };
 
   const resolveApproval = async (id: string, approved: boolean, edit?: string) => {
     setApprovalBusy(true);
@@ -334,6 +392,7 @@ export default function App() {
       'Asked Breeze to refresh it',
       () => {
         setChatNote('');
+        setChatThread(MAIN_SESSION);
         setTab('chat');
       },
     );
@@ -346,6 +405,7 @@ export default function App() {
     setState(null);
     setComposers({});
     setChatNote('');
+    setChatThread(MAIN_SESSION);
     setSelection({ id: '' });
     setDecision(null);
     setShelf('notes');
@@ -367,7 +427,7 @@ export default function App() {
 
   const navItems = [
     { id: 'chat', label: 'Chat', icon: MessageSquare },
-    { id: 'today', label: 'Today', icon: Bell },
+    { id: 'today', label: 'Today', icon: Sunrise },
     { id: 'library', label: 'Library', icon: Library },
   ] as const;
   const providerLabel =
@@ -410,7 +470,7 @@ export default function App() {
         <div className="flex min-w-0 flex-1 flex-col pt-safe">
           <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 border-b border-white/[.065] bg-[#101216] px-3 py-3 sm:px-6">
             <div className="flex items-center gap-2.5 overflow-hidden">
-              <Wind className="size-6 shrink-0 text-amber-400" />
+              <BackgroundWork state={state} cancelJob={todayActions.cancelJob} />
               <span className="hidden truncate font-semibold sm:inline">{state?.companion_name || 'Breeze'}</span>
             </div>
             <nav className="flex gap-1" aria-label="Main">
@@ -422,21 +482,24 @@ export default function App() {
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setTab(id === 'library' ? shelf : id)}
                     className={
-                      'inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition sm:px-4 ' +
+                      'inline-flex items-center gap-2 rounded-xl px-2 py-2 text-sm font-medium transition sm:px-4 ' +
                       (active ? 'bg-white/[.075] text-zinc-50' : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-100')
                     }
                   >
                     <Icon className={'hidden size-4 sm:block ' + (active ? 'text-amber-300' : '')} />
                     {label}
                     {id === 'today' && attention > 0 && (
-                      <span className="rounded-full bg-amber-400 px-1.5 text-xs font-semibold text-zinc-950">{attention}</span>
+                      <span className="size-1.5 rounded-full bg-amber-400" title={`${attention} pending decisions`}>
+                        <span className="sr-only">{attention} pending decisions</span>
+                      </span>
                     )}
                   </button>
                 );
               })}
             </nav>
-            <div className="flex min-w-0 items-center justify-end gap-3">
+            <div className="flex min-w-0 items-center justify-end sm:gap-2">
               <span className="hidden truncate text-xs text-zinc-500 md:inline">{wsConnected ? providerLabel : 'Reconnecting…'}</span>
+              <QuickNote key={connectionRevision} />
               <button
                 aria-label="Settings"
                 title="Settings"
@@ -448,6 +511,7 @@ export default function App() {
               </button>
             </div>
           </header>
+          <ConversationSearch key={connectionRevision} openThread={(id) => { setChatNote(''); setChatThread(id); setTab('chat'); }} />
           {inLibrary && (
             <nav
               aria-label="Library"
@@ -495,19 +559,58 @@ export default function App() {
             <NotesView key={connectionRevision} selection={selection} dirty={dirty} />
           </div>
           {tab === 'chat' && (
-            <div className="mx-auto flex w-full max-w-3xl items-center gap-3 px-4 pt-3 text-xs text-zinc-400">
+            <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 pt-3 text-xs text-zinc-400">
               {chatNote ? (
                 <>
-                  <button className="text-amber-300" onClick={() => setChatNote('')}>
-                    ← Main chat
+                  <button type="button" className="text-amber-300" onClick={() => setChatNote('')}>
+                    ← Back to chat
                   </button>
-                  <button className="truncate" onClick={() => openNote(chatNote)}>
+                  <button type="button" className="truncate" onClick={() => openNote(chatNote)}>
                     Discussing {book.notes.find((n) => n.id === chatNote)?.title}
                   </button>
                 </>
               ) : (
-                <span>Conversation</span>
+                <>
+                  <select
+                    aria-label="Active chat thread"
+                    value={chatThread}
+                    onChange={(e) => setChatThread(e.target.value)}
+                    className="max-w-[220px] truncate rounded-lg border border-zinc-800 bg-[#14161b] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-amber-500/50 focus:outline-none"
+                  >
+                    {(state?.threads?.length ? state.threads : [{ id: MAIN_SESSION, title: 'Main chat' }]).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.busy ? '● ' : ''}
+                        {t.title}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void newThread()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#14161b] px-2.5 py-1.5 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                    title="Start a new chat thread"
+                  >
+                    <Plus size={13} />
+                    New chat
+                  </button>
+                  {chatThread !== MAIN_SESSION && (
+                    <button
+                      type="button"
+                      disabled={busy || state?.session_id !== session}
+                      onClick={() => void deleteThread(chatThread)}
+                      aria-label="Delete chat thread"
+                      title="Archive and remove this thread"
+                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-rose-300 disabled:opacity-40"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </>
               )}
+              <a href="#search" aria-label="Search conversations" title="Search conversations (Ctrl or ⌘ + K)"
+                className="ml-auto flex items-center gap-1 hover:text-amber-300">
+                <Search size={14} /> Search
+              </a>
               <ChatArchives
                 key={[connectionRevision, session].join('/')}
                 session={session}
@@ -521,6 +624,7 @@ export default function App() {
                 }
               />
               <button
+                type="button"
                 className="rounded-lg p-2 hover:bg-white/5"
                 aria-label="Clear chat"
                 title="Clear chat"
@@ -543,7 +647,7 @@ export default function App() {
           )}
           {tab === 'chat' && (
             <ChatView
-              mainChat={session === MAIN_SESSION}
+              mainChat={!chatNote}
               key={[connectionRevision, session, chatRevision, state?.settings.provider].join('/')}
               composer={composers[session] ?? ''}
               setComposer={(text) => setComposers((all) => ({ ...all, [session]: text }))}
@@ -554,16 +658,20 @@ export default function App() {
               elapsedSec={elapsedSec}
               approvals={pendingApprovals.filter((a) => !a.session_id || a.session_id === session)}
               approvalBusy={approvalBusy}
-              onSend={(text, tools) => sendChat(text, session, tools)}
+              artifactRev={artifactRev}
+              onSend={(text, tools, attachments) => sendChat(text, session, tools, attachments)}
               onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
+              onCancelJob={todayActions.cancelJob}
               onResolveApproval={resolveApproval}
+              onAnswerGoal={todayActions.answerGoal}
+              onOpenToday={() => setTab('today')}
             />
           )}
 
           <div className={tab === 'projects' ? 'flex min-h-0 flex-1' : 'hidden'}>
             <ProjectsView key={connectionRevision} active={tab === 'projects'} decision={decision} clear={() => setDecision(null)} />
           </div>
-          {tab === 'today' && <TodayView state={state} actions={todayActions} approvalBusy={approvalBusy} />}
+          {tab === 'today' && <TodayView offline={!!connError} state={state} actions={todayActions} approvalBusy={approvalBusy} />}
 
           {tab === 'goals' && (
             <GoalsView

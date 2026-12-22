@@ -70,7 +70,7 @@ export function Markdown({ content, tasks, onToggle }: { content: string; tasks?
           a: ({ href, children }) => (
             <a
               href={href}
-              target="_blank"
+              target={href?.startsWith('#conversation=') ? '_self' : '_blank'}
               rel="noreferrer"
               className="text-amber-400 underline decoration-amber-400/40 underline-offset-2 hover:text-amber-300"
             >

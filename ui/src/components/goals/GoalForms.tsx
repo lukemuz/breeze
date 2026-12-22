@@ -9,7 +9,7 @@ import { cardClass, inputClass, primaryButton, secondaryButton } from '../Cards'
 const INTERVALS = ['30m', '1h', '3h', '6h', '12h', '1d', '1w'];
 const TOOLS: { id: string; label: string; hint: string }[] = [
   { id: 'web', label: 'Web', hint: 'fetch public URLs and record evidence' },
-  { id: 'memory', label: 'Memory', hint: 'read your profile, loops and today notes' },
+  { id: 'memory', label: 'Profile', hint: 'read your pinned profile and preferences' },
 ];
 
 function BuiltInTools({ value, onChange, local }: { local?: boolean; value: string[]; onChange: (v: string[]) => void }) {
@@ -392,7 +392,7 @@ export function GoalEditor({ goal, onSave, onCancel }: { goal: Goal; onSave: (p:
           </>
         )}
         <BuiltInTools value={tools} local={goal.profile === 'local'} onChange={setTools} />
-        {!['watch', 'compare', 'local'].includes(goal.profile || '') && <ExternalTools value={mcp} change={setMCP} goal />}
+        {!['watch', 'local'].includes(goal.profile || '') && <ExternalTools value={mcp} change={setMCP} goal />}
       </div>
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onCancel} className={secondaryButton}>

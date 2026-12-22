@@ -198,8 +198,6 @@ type CoverageGap struct {
 type Goal struct {
 	MCP           []string     `json:"mcp,omitempty"`
 	HasMCPHistory bool         `json:"has_mcp_history,omitempty"`
-	Inquiry       *Inquiry     `json:"inquiry,omitempty"`
-	Comparison    *Comparison  `json:"comparison,omitempty"`
 	PassageHash   string       `json:"passage_hash,omitempty"`
 	PassageStart  int          `json:"passage_start,omitempty"`
 	PassageSize   int          `json:"passage_size,omitempty"`
@@ -223,7 +221,6 @@ type Goal struct {
 	Profile      string     `json:"profile,omitempty"`
 	Source       string     `json:"source,omitempty"`
 	Worker       string     `json:"worker,omitempty"`
-	Connector    string     `json:"connector,omitempty"`
 	TokensToday  int        `json:"tokens_today"`
 	Action       *Action    `json:"action,omitempty"`
 	LastVerified *time.Time `json:"last_verified,omitempty"`
@@ -255,7 +252,7 @@ func (g Goal) PrivateContext() bool {
 // HasRestrictedSources identifies grants that remain private even if the
 // goal's linked notebook document is separately available to Main Chat.
 func (g Goal) HasRestrictedSources() bool {
-	return g.HasMCPHistory || len(g.MCP) > 0 || g.App != "" || g.Connector != "" || g.Profile == "compare" || g.Profile == "local"
+	return g.HasMCPHistory || len(g.MCP) > 0 || g.App != "" || g.Profile == "local"
 }
 
 // HasTool reports whether the goal has been granted tool.
@@ -349,7 +346,6 @@ func (r Report) Validate() error {
 
 // RunRecord is one line of runs.jsonl.
 type RunRecord struct {
-	Offers           []Offer    `json:"offers,omitempty"`
 	ScheduledFor     *time.Time `json:"scheduled_for,omitempty"`
 	DelayReason      string     `json:"delay_reason,omitempty"`
 	PreviousVerified *time.Time `json:"previous_verified,omitempty"`
@@ -384,7 +380,6 @@ type RunInput struct {
 
 // RunOutput is what an Executor returns on success.
 type RunOutput struct {
-	Offers          []Offer
 	Evidence        []Evidence
 	Action          *Action
 	ContextRevision string

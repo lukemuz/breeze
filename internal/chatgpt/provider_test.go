@@ -55,4 +55,17 @@ func TestReplayMixedAssistantOutputOnce(t *testing.T) {
 			t.Fatal(text, string(data))
 		}
 	}
+	imgData, err := p.payload(luft.ProviderRequest{
+		Model: "gpt-5",
+		Messages: []luft.Message{{
+			Role: luft.RoleUser,
+			Content: []luft.ContentBlock{
+				{Type: luft.TypeText, Text: "Read this screenshot"},
+				{Type: luft.TypeImage, Source: "data:image/png;base64,AAAA", MediaType: "image/png"},
+			},
+		}},
+	})
+	if err != nil || !strings.Contains(string(imgData), `"type":"input_image"`) || !strings.Contains(string(imgData), `"type":"input_text"`) {
+		t.Fatalf("unexpected image payload: %s %v", imgData, err)
+	}
 }

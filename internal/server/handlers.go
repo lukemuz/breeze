@@ -32,10 +32,10 @@ type StateResponse struct {
 	ChatGPT        chatgpt.State           `json:"chatgpt"`
 	Connections    []connectors.Connection `json:"connections"`
 	MCP            []connectors.Server     `json:"mcp"`
-	Connectors     []connectors.Info       `json:"connectors"`
 	ConnectorError string                  `json:"connector_error,omitempty"`
 	CompanionName  string                  `json:"companion_name"`
 	SessionID      string                  `json:"session_id"`
+	Threads        []engine.Thread         `json:"threads"`
 	Messages       []engine.ChatMessage    `json:"messages"`
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
@@ -71,12 +71,13 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	msgs, busy, draft, activity := s.engine.Messages(r.Context(), sessionID)
 	docs, _ := s.engine.Memory.List()
 	arts, _ := s.engine.Artifacts.List()
-	services, servers, available, problem := s.engine.Connections.Snapshot()
+	services, servers, problem := s.engine.Connections.Snapshot()
 	writeJSON(w, http.StatusOK, StateResponse{
 		ChatGPT:     s.engine.ChatGPT.State(),
-		Connections: services, MCP: servers, Connectors: available, ConnectorError: problem,
+		Connections: services, MCP: servers, ConnectorError: problem,
 		CompanionName: settings.CompanionName,
 		SessionID:     sessionID,
+		Threads:       s.engine.Threads(r.Context()),
 		Messages:      msgs,
 		ChatBusy:      busy,
 		LiveDraft:     draft,
@@ -159,25 +160,32 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		MCP       []string `json:"mcp"`
-		SessionID string   `json:"session_id"`
-		Message   string   `json:"message"`
-		Sync      bool     `json:"sync"`
+		MCP         []string            `json:"mcp"`
+		SessionID   string              `json:"session_id"`
+		Message     string              `json:"message"`
+		Attachments []engine.Attachment `json:"attachments"`
+		Sync        bool                `json:"sync"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(req.Message) == "" {
-		writeError(w, http.StatusBadRequest, "message is required")
+	if strings.TrimSpace(req.Message) == "" && len(req.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "message or attachment is required")
 		return
 	}
 	if s.engine.SessionBusy(req.SessionID) {
 		writeError(w, http.StatusConflict, engine.ErrBusy.Error())
 		return
 	}
+	chatReq := engine.ChatRequest{
+		SessionID:   req.SessionID,
+		Text:        req.Message,
+		Tools:       req.MCP,
+		Attachments: req.Attachments,
+	}
 	if !req.Sync {
-		if err := s.engine.StartChat(context.Background(), req.SessionID, req.Message, req.MCP...); err != nil {
+		if err := s.engine.StartChatRequest(context.Background(), chatReq); err != nil {
 			code := http.StatusBadRequest
 			if errors.Is(err, engine.ErrBusy) {
 				code = http.StatusConflict
@@ -188,7 +196,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, http.StatusAccepted, nil)
 		return
 	}
-	reply, err := s.engine.SendMessage(r.Context(), req.SessionID, req.Message, req.MCP...)
+	reply, err := s.engine.SendChatRequest(r.Context(), chatReq)
 	if errors.Is(err, engine.ErrBusy) {
 		writeError(w, 409, err.Error())
 		return
@@ -198,6 +206,39 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, http.StatusOK, map[string]any{"reply": reply})
+}
+
+func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, s.engine.Threads(r.Context()))
+	case http.MethodPost:
+		var req struct {
+			Title string `json:"title"`
+		}
+		if r.ContentLength != 0 {
+			_ = decodeJSON(r, &req)
+		}
+		t, err := s.engine.CreateThread(r.Context(), req.Title)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeOK(w, http.StatusCreated, map[string]any{"thread": t})
+	case http.MethodDelete:
+		err := s.engine.DeleteThread(r.Context(), r.PathValue("id"))
+		if err != nil {
+			code := http.StatusBadRequest
+			if errors.Is(err, engine.ErrBusy) {
+				code = http.StatusConflict
+			} else if errors.Is(err, engine.ErrSession) {
+				code = http.StatusNotFound
+			}
+			writeError(w, code, err.Error())
+			return
+		}
+		writeOK(w, http.StatusOK, nil)
+	}
 }
 
 func (s *Server) handleChatCancel(w http.ResponseWriter, r *http.Request) {

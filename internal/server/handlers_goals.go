@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/goals"
 )
 
@@ -34,19 +33,6 @@ func (s *Server) handleGoalsList(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.goalViews())
 }
 
-func (s *Server) handleInquiry(w http.ResponseWriter, r *http.Request) {
-	var cmd engine.InquiryCommand
-	if decodeJSON(r, &cmd) != nil {
-		writeError(w, 400, "invalid inquiry")
-		return
-	}
-	preview, err := s.engine.Inquire(r.Context(), r.PathValue("id"), cmd)
-	if err != nil {
-		writeError(w, 409, err.Error())
-		return
-	}
-	writeJSON(w, 200, preview)
-}
 func (s *Server) handleRevise(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Input string `json:"input"`
@@ -93,7 +79,7 @@ func (s *Server) handleGoalMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, err.Error())
 		return
 	}
-	if g.Locked() || s.engine.Runner.IsRunning(id) || g.Status != goals.StatusActive || g.Profile == "watch" || g.Profile == "compare" {
+	if g.Locked() || s.engine.Runner.IsRunning(id) || g.Status != goals.StatusActive || g.Profile == "watch" {
 		writeError(w, 409, "wait for an active, idle goal")
 		return
 	}
@@ -119,7 +105,6 @@ func (s *Server) handleGoalCreate(w http.ResponseWriter, r *http.Request) {
 		Profile     string       `json:"profile"`
 		Source      string       `json:"source"`
 		Worker      string       `json:"worker"`
-		Connector   string       `json:"connector"`
 		Budget      goals.Budget `json:"budget"`
 		Title       string       `json:"title"`
 		Objective   string       `json:"objective"`
@@ -154,7 +139,6 @@ func (s *Server) handleGoalCreate(w http.ResponseWriter, r *http.Request) {
 		Profile:     req.Profile,
 		Source:      strings.TrimSpace(req.Source),
 		Worker:      req.Worker,
-		Connector:   req.Connector,
 		App:         req.App,
 		Budget:      req.Budget,
 		Title:       req.Title,

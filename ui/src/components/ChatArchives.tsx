@@ -47,7 +47,7 @@ export function ChatArchives({ session, busy, resume }: { session: string; busy:
   return (
     <>
       <button
-        className="ml-auto flex items-center gap-1 hover:text-amber-300"
+        className="flex items-center gap-1 hover:text-amber-300"
         onClick={() => {
           setSelected(undefined);
           setQuery('');
@@ -94,10 +94,7 @@ export function ChatArchives({ session, busy, resume }: { session: string; busy:
           ) : archives.length ? (
             archives.map((a) => (
               <button key={a.id} className="block w-full rounded-xl p-3 text-left hover:bg-zinc-800" onClick={() => setSelected(a)}>
-                <span className="block text-xs text-zinc-400">
-                  {new Date(a.created_at).toLocaleString()}
-                  {a.legacy && ' · Older archive'}
-                </span>
+                <span className="block text-xs text-zinc-400">{new Date(a.created_at).toLocaleString()}</span>
                 {a.preview || 'Conversation'}
               </button>
             ))
@@ -108,7 +105,6 @@ export function ChatArchives({ session, busy, resume }: { session: string; busy:
         {selected && (
           <>
             <p className="mb-3 text-xs text-zinc-400">
-              {selected.legacy && 'This archive has no recorded source. Check it before resuming in Main Chat. '}
               Resuming archives the current conversation. Your next message can share this history with the current model.
             </p>
             <div className="flex justify-between gap-2">

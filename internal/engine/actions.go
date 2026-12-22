@@ -73,30 +73,20 @@ func (e *Engine) ResolveAction(id, actionID string, approve bool, reason string)
 		e.publish(WireEvent{Type: "artifact_updated", Detail: a.Target})
 		return finish("done", "Updated "+a.Target, "")
 	}
-	if a.Kind == "connector" || a.Kind == "mcp" {
-		var call func(context.Context, string) (string, error)
-		if a.Kind == "mcp" {
-			t, err := e.approvedTool(g)
-			if err != nil {
-				return fail(err)
-			}
-			call = func(ctx context.Context, args string) (string, error) { return t.Call(ctx, e.DataDir, args) }
-		} else {
-			c, err := connectors.Get(e.DataDir, g.Connector)
-			if err != nil || c.Revision() != a.ConnectorRevision || a.Target != c.ID || a.Tool != c.Tool {
-				return fail(errors.New("connector changed. Request a new proposal"))
-			}
-			call = c.Call
+	if a.Kind == "mcp" {
+		t, err := e.approvedTool(g)
+		if err != nil {
+			return fail(err)
 		}
 		go func() {
-			result, err := call(context.Background(), a.Input)
+			result, err := t.Call(context.Background(), e.DataDir, a.Input)
 			status := "done"
 			if err != nil {
 				status = "failed"
 				result = err.Error() + ". Check for external effects before retrying."
 			}
 			if err = finish(status, result, ""); err != nil {
-				_, _ = e.Inbox.Add(inbox.Item{Kind: "notice", Title: "Could not save connector outcome", Body: err.Error()})
+				_, _ = e.Inbox.Add(inbox.Item{Kind: "notice", Title: "Could not save MCP outcome", Body: err.Error()})
 			}
 		}()
 		return nil
@@ -132,7 +122,7 @@ func (e *Engine) finishAction(id, actionID, status, result, jobID string) error 
 				a.Verification = "confirmed"
 			}
 		case "failed":
-			if a.Kind != "connector" && a.Kind != "mcp" && jobID == "" {
+			if a.Kind != "mcp" && jobID == "" {
 				a.Verification = "failed"
 			}
 		case "denied":
@@ -202,7 +192,7 @@ func (e *Engine) ReviseAction(id, actionID, input string) error {
 		if a.Kind == "add_task" && (strings.ContainsAny(input, "\n\r") || len(input) > 1000) {
 			return errors.New("use one short task line")
 		}
-	case "update_app", "connector", "mcp":
+	case "update_app", "mcp":
 		input, err = connectors.Arguments(input)
 		if err != nil {
 			return err
@@ -215,14 +205,9 @@ func (e *Engine) ReviseAction(id, actionID, input string) error {
 			if len(input) > 12000 {
 				return errors.New("app data exceeds 12 KB")
 			}
-		} else if a.Kind == "mcp" {
+		} else {
 			if _, err := e.approvedTool(g); err != nil {
 				return err
-			}
-		} else {
-			c, err := connectors.Get(e.DataDir, g.Connector)
-			if err != nil || a.Target != c.ID || a.Tool != c.Tool || c.Revision() != a.ConnectorRevision {
-				return errors.New("connector changed")
 			}
 		}
 	default:

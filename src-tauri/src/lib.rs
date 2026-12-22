@@ -183,7 +183,72 @@ pub fn run() {
             }
         }
 
-        window.build()?;
+        let main_window = window.build()?;
+
+        #[cfg(not(mobile))]
+        {
+            use tauri::menu::{Menu, MenuItem};
+            use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+            use tauri::Emitter;
+
+            let show_item = MenuItem::with_id(app, "show", "Show Breeze", true, None::<&str>)?;
+            let today_item = MenuItem::with_id(app, "today", "Open Today", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Breeze", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &today_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("breeze-tray")
+                .menu(&menu)
+                .tooltip("Breeze")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "today" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                            let _ = w.emit("breeze:navigate", "today");
+                        }
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            // Only hide-to-tray on close when the tray icon is actually available.
+            if tray_builder.build(app).is_ok() {
+                let win_handle = main_window.clone();
+                main_window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win_handle.hide();
+                    }
+                });
+            }
+        }
         Ok(())
     });
 

@@ -1,4 +1,57 @@
-import type { ChatMessage } from './api';
+import type { ChatMessage, JobItem } from './api';
+
+export function nearLatest(view: Pick<HTMLElement, 'scrollHeight' | 'clientHeight' | 'scrollTop'>) {
+  return view.scrollHeight - view.clientHeight - view.scrollTop <= 80;
+}
+
+export interface JobReport {
+  worker: string;
+  status: 'finished' | 'failed' | 'canceled';
+  jobId: string;
+  body: string;
+}
+
+// The saved message outlives both the dispatch receipt and the job history.
+function parseJobReport(message: ChatMessage): JobReport | undefined {
+  if (message.role !== 'assistant') return;
+  const header = /^\[Background job report: ([^\]\r\n]+) (finished|failed|canceled), (job_[0-9a-f]+)\]\r?\n\r?\n/.exec(message.body);
+  if (!header) return;
+  const [prefix, worker, status, jobId] = header;
+  return { worker, status: status as JobReport['status'], jobId, body: message.body.slice(prefix.length) };
+}
+
+function cardShowsReport(job: JobItem, report: JobReport) {
+  const status = job.status === 'done' ? 'finished' : job.status;
+  if (status !== report.status) return false;
+  const output = job.status === 'done' ? job.summary.trim() || '(completed with empty output)'
+    : job.status === 'canceled' ? 'Job was canceled.' : job.error.trim();
+  return report.body.trim() === output;
+}
+
+// The state snapshot includes jobs from every thread, goal and manual run.
+// A successful receipt in the visible transcript is the only join key.
+export function conversationJobs(messages: ChatMessage[], jobs: JobItem[]) {
+  const available = new Map(jobs.map((job) => [job.id, job]));
+  const cards = new Map<string, JobItem>();
+  const linked = new Map<string, JobItem>();
+  for (const m of messages) {
+    if (m.role !== 'activity' || m.tool_error || !m.target || linked.has(m.target)) continue;
+    const job = available.get(m.target);
+    if (!job || m.tool_name !== 'delegate_' + job.worker) continue;
+    cards.set(m.id, job);
+    linked.set(job.id, job);
+  }
+  const reports = new Map<string, JobReport>();
+  const visible = messages.filter((m) => {
+    const report = parseJobReport(m);
+    if (!report) return true;
+    const job = linked.get(report.jobId);
+    if (job && cardShowsReport(job, report)) return false;
+    reports.set(m.id, report);
+    return true;
+  });
+  return { cards, reports, visible };
+}
 
 // A run of tool calls belongs to one step in the conversation. Never merge
 // across a message, and keep each receipt even when several update one item.
@@ -13,13 +66,69 @@ export function conversationRows(messages: ChatMessage[]) {
   return rows;
 }
 
+const GOAL_TOOLS = new Set(['goal_create', 'goal_update', 'goal_read', 'goal_answer', 'goal_run']);
+const NOTE_TOOLS = new Set(['notebook_propose', 'notebook_read']);
+const DASHBOARD_TOOLS = new Set(['artifact_write', 'artifact_data_write', 'artifact_read']);
+
 export function activityTargets(calls: ChatMessage[]) {
-  const goals = new Set<string>(),
+  const notes = new Set<string>(),
+    goals = new Set<string>(),
     dashboards = new Set<string>();
+  let briefing = false;
   for (const call of calls) {
-    if (call.tool_error || !call.target) continue;
-    if (call.tool_name === 'goal_create' || call.tool_name === 'goal_update') goals.add(call.target);
-    if (call.tool_name === 'artifact_write' || call.tool_name === 'artifact_data_write') dashboards.add(call.target);
+    if (call.tool_error) continue;
+    if (call.tool_name === 'briefing_read') briefing = true;
+    if (!call.target) continue;
+    if (NOTE_TOOLS.has(call.tool_name || '')) notes.add(call.target);
+    if (GOAL_TOOLS.has(call.tool_name || '')) goals.add(call.target);
+    if (DASHBOARD_TOOLS.has(call.tool_name || '')) dashboards.add(call.target);
   }
-  return { goals, dashboards };
+  return { notes, goals, dashboards, briefing };
+}
+
+export interface TurnSurfaces {
+  notes: string[];
+  goals: string[];
+  dashboards: string[];
+  briefing: boolean;
+}
+
+// Attach each interactive surface only to its latest turn in the conversation
+// so long threads stay clean instead of stacking duplicate live widgets.
+export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<number, TurnSurfaces> {
+  const lastNote = new Map<string, number>();
+  const lastGoal = new Map<string, number>();
+  const lastDash = new Map<string, number>();
+  let lastBriefing = -1;
+
+  const anchorFor = (i: number) => {
+    const next = rows[i + 1];
+    return next && !Array.isArray(next) && next.role === 'assistant' ? i + 1 : i;
+  };
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row)) continue;
+    const anchor = anchorFor(i);
+    const t = activityTargets(row);
+    for (const id of t.notes) lastNote.set(id, anchor);
+    for (const id of t.goals) lastGoal.set(id, anchor);
+    for (const slug of t.dashboards) lastDash.set(slug, anchor);
+    if (t.briefing) lastBriefing = anchor;
+  }
+
+  const out = new Map<number, TurnSurfaces>();
+  const slot = (idx: number) => {
+    let s = out.get(idx);
+    if (!s) {
+      s = { notes: [], goals: [], dashboards: [], briefing: false };
+      out.set(idx, s);
+    }
+    return s;
+  };
+  for (const [id, idx] of lastNote) slot(idx).notes.push(id);
+  for (const [id, idx] of lastGoal) slot(idx).goals.push(id);
+  for (const [slug, idx] of lastDash) slot(idx).dashboards.push(slug);
+  if (lastBriefing >= 0) slot(lastBriefing).briefing = true;
+  return out;
 }
