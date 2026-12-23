@@ -1,3 +1,4 @@
+import { inChat } from '../lib/notes';
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { BreezeClient } from '../lib/api';
@@ -86,7 +87,7 @@ export function ArtifactFrame(props: FrameProps) {
 function ScopedFrame({ client, slug, title, rev }: FrameProps) {
   const { notes, reload, problem } = useWorkspace();
   const [grant, setGrant] = useState({ id: '', revision: '' });
-  const eligible = notes.filter((n) => n.access === 'general' && n.tasks.length > 0);
+  const eligible = notes.filter((n) => inChat(n) && n.tasks.length > 0);
   const shared = problem ? undefined : eligible.find((n) => n.id === grant.id && n.revision === grant.revision);
   const [channel] = useState(() => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'));
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -198,7 +199,7 @@ function ScopedFrame({ client, slug, title, rev }: FrameProps) {
             </option>
           ))}
         </select>
-        <span>{shared ? 'Each edit needs your approval.' : 'Choose “Chat and linked goals” in Notes to share a checklist.'}</span>
+        <span>{shared ? 'Each edit needs your approval.' : 'To share a checklist, set its note to “When it’s relevant” in Notes.'}</span>
       </label>
       <iframe
         ref={frameRef}

@@ -39,7 +39,7 @@ export function ToolPicker({
       <fieldset disabled={disabled} className="max-h-[32vh] space-y-2 overflow-auto py-2">
         <p>
           Selected reads can run {goal ? 'on every check' : 'in this conversation'}. Other calls need approval each time. The model receives
-          the results. {!goal && 'Leaving Chat restores your default connections. Note conversations start without tools.'}
+          the results. {!goal && 'Leaving Chat restores your default connections.'}
         </p>
         {missing.length > 0 && (
           <button type="button" className={secondaryButton} onClick={() => change(value.filter((id) => !missing.includes(id)))}>

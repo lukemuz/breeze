@@ -560,6 +560,77 @@ function VoiceSettings({ state, save }: { state: BreezeState; save: Save }) {
   );
 }
 
+const searchModes = [
+  { id: '', label: 'Automatic (recommended)' },
+  { id: 'exa', label: 'Exa' },
+  { id: 'brave', label: 'Brave' },
+  { id: 'off', label: 'Off' },
+];
+
+function SearchSettings({ state, save }: { state: BreezeState; save: Save }) {
+  const { mode, has_brave_key: saved } = state.settings.search;
+  const [key, setKey] = useState('');
+  return (
+    <section className={`${cardClass} space-y-4 p-5`}>
+      <div className="flex items-center gap-2">
+        <Globe className="h-4 w-4 text-amber-400" />
+        <h2 className="text-base font-semibold text-zinc-100">Web search</h2>
+      </div>
+      <label className="block text-xs text-zinc-400">
+        Search with
+        <select
+          className={`${inputClass} mt-1`}
+          value={mode}
+          onChange={(e) => void save({ search: { mode: e.target.value } }, 'Web search updated')}
+        >
+          {searchModes.map((m) => (
+            <option key={m.id} value={m.id} disabled={m.id === 'brave' && !saved}>
+              {m.label}
+              {m.id === 'brave' && !saved ? ' (add a key below)' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="text-xs leading-relaxed text-zinc-400">
+        {mode === ''
+          ? 'ChatGPT and OpenRouter models use their own search. OpenRouter charges your account for each search. Local models use ' +
+            (saved ? 'Brave.' : 'Exa’s free service, which has a usage limit.')
+          : mode === 'off'
+            ? 'Breeze answers without searching. It can still open links.'
+            : 'Every model searches with ' + (mode === 'exa' ? 'Exa’s free service, which has a usage limit.' : 'your Brave account.')}
+        {mode !== 'off' && ' The search service receives the search terms.'}
+      </p>
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (key.trim() && (await save({ search: { brave_api_key: key.trim() } }, 'Brave key saved'))) setKey('');
+        }}
+      >
+        <label className="block min-w-52 flex-1 text-xs text-zinc-400">
+          Brave Search API key {saved ? '(saved)' : '(optional)'}
+          <input
+            type="password"
+            autoComplete="off"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder={saved ? '••••••••' : 'From api-dashboard.search.brave.com'}
+            className={`${inputClass} mt-1 text-xs`}
+          />
+        </label>
+        {saved && (
+          <button type="button" className={secondaryButton} onClick={() => save({ search: { clear_brave_api_key: true } }, 'Brave key removed')}>
+            Remove key
+          </button>
+        )}
+        <button className={primaryButton} disabled={!key.trim()}>
+          Save key
+        </button>
+      </form>
+    </section>
+  );
+}
+
 export function SettingsView({
   state,
   connection,
@@ -579,6 +650,7 @@ export function SettingsView({
         {state ? (
           <>
             <ModelSettings key={`model-${state.settings.provider}`} state={state} save={save} />
+            <SearchSettings state={state} save={save} />
             <Connections state={state} />
             <details>
               <summary className="cursor-pointer px-1 text-sm text-zinc-300">Local calendar and mail</summary>

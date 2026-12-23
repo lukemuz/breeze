@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { NotebookPen, X } from 'lucide-react';
 import { useWorkspace } from '../lib/workspace';
 import { errorMessage } from '../lib/format';
+import type { Sharing } from '../lib/notes';
 import { inputClass, primaryButton } from './Cards';
+import { SharingSelect } from './notes/Sharing';
 
 export function QuickNote() {
   const w = useWorkspace();
@@ -11,7 +13,7 @@ export function QuickNote() {
   const [body, setBody] = useState('');
   const [title, setTitle] = useState('');
   const [project, setProject] = useState('');
-  const [shared, setShared] = useState(false);
+  const [access, setAccess] = useState<Sharing>('private');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const open = () => {
@@ -29,7 +31,7 @@ export function QuickNote() {
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
   const clear = () => {
-    setBody(''); setTitle(''); setProject(''); setShared(false); setProblem('');
+    setBody(''); setTitle(''); setProject(''); setAccess('private'); setProblem('');
     dialog.current?.close();
   };
   const save = async () => {
@@ -40,11 +42,11 @@ export function QuickNote() {
     try {
       await w.client.saveNote({
         title: title.trim() || Array.from(firstLine).slice(0, 60).join('') || 'Quick note',
-        body, project: project.trim(), access: shared ? 'general' : 'private',
+        body, project: project.trim(), access,
       });
       clear();
       void w.reload();
-      w.notify(shared ? 'Note saved for Chat' : 'Private note saved');
+      w.notify('Note saved');
     } catch (err) {
       setProblem(errorMessage(err, 'Could not save note'));
     } finally {
@@ -81,12 +83,9 @@ export function QuickNote() {
             </datalist>
             {problem && <p role="alert" className="text-rose-300">{problem}</p>}
             <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-4">
-              <label className="mr-auto flex w-full items-center gap-2 text-xs text-zinc-300 sm:w-auto">
-                <input type="checkbox" className="accent-amber-400" checked={shared} onChange={(e) => setShared(e.target.checked)} />
-                Share with Chat and linked goals
-              </label>
+              <div className="mr-auto w-full sm:w-auto"><SharingSelect value={access} onChange={setAccess} hint={false} /></div>
               <button type="button" className="ml-auto text-xs text-zinc-400" onClick={clear}>Discard</button>
-              <button className={primaryButton} disabled={!body.trim()} title="Ctrl or ⌘ + Enter">{shared ? 'Save for Chat' : 'Save private note'}</button>
+              <button className={primaryButton} disabled={!body.trim()} title="Ctrl or ⌘ + Enter">Save note</button>
             </div>
           </fieldset>
         </form>

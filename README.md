@@ -24,7 +24,7 @@ make dev        # runs breezed serving the UI
 `breezed` prints a link like `http://127.0.0.1:8787/#token=…`. Open it once; the UI saves the token.
 Then pick a model under **Settings → Model**, or start in demo mode with `-provider mock`.
 
-With a real model, open **Settings → Connections**. Try Web search first, or [set up Gmail, Google Calendar and GitHub](docs/connectors.md). Connected services are available in main Chat. Scheduled checks require their own approval. For example, after connecting Gmail and Calendar, ask in Chat for a [daily briefing](docs/guide.md#reading-the-morning-briefing).
+With a real model, chats can already [search the web](docs/guide.md#web-search). Open **Settings → Connections** to [set up Gmail, Google Calendar and GitHub](docs/connectors.md). Connected services are available in your chats. Scheduled checks require their own approval. For example, after connecting Gmail and Calendar, ask in Chat for a [daily briefing](docs/guide.md#reading-the-morning-briefing).
 
 > Every day at 8 AM, check Google Calendar and Gmail. Tell me what to prepare for, which messages need a reply and what you couldn’t check.
 
@@ -98,7 +98,7 @@ serve the UI from somewhere else or your proxy rewrites the Host header, pass th
 
 Try “Save our decision to live near family in the Colorado project. Add a task to compare commute times.” Review the Markdown, edit it if needed and approve. Next week, ask “Why did we choose that neighborhood?” or “Update the commute limit to 30 minutes and review it daily at 8 am.” A recurring check has its own approval and schedule. Use a model that supports tools.
 
-Main Chat can find active notes marked **Chat and linked goals**. It can propose a new shared note or changes to an existing one. The user approves each save. The shared profile, open loops and daily journal appear in **Library → Notes → Always in Chat**. Open **Chat → History** to search and resume archived conversations.
+Breeze keeps a short [About me](docs/guide.md#about-me) list that every model receives, and shows each change with an Undo. You choose for each note whether chats read it always, when it’s relevant or only when you attach it. You approve every note Breeze writes or edits. Archived chats can be searched and restored.
 
 ## How goals work
 
@@ -112,10 +112,10 @@ Three consecutive errors stop a goal. Each goal has a daily run allowance and an
 
 - Treat the API token as access to the entire notebook, configured accounts and approvals. Routes under `/api/` except health require the bearer token. It is generated in `~/.breeze/token` on first use. Keep the printed browser link private.
 - The desktop, Vite and same-origin clients are allowed by default. Configure additional origins with `-allow-origin`. Use a trusted encrypted connection for remote access.
-- Private, local-only, linked-only and archived notes stay out of Main Chat lookup. Project membership preserves each item’s permissions. Notes, conversation archives and worker summaries are local plaintext. Anyone with data directory access or the API token can read them.
+- Chats cannot look up notes set to **Only when I attach it**, local-only notes or archived notes. Project membership preserves each item’s permissions. Notes, conversation archives and worker summaries are local plaintext. Anyone with data directory access or the API token can read them.
 - The built-in web fetcher rejects private and loopback network destinations. Local MCP programs run with the daemon’s account permissions. Only a numeric loopback model URL is accepted for local-only goals. Choose a model server you trust.
 - HTML dashboards run in a sandboxed iframe with a restricted content policy. They can access their own JSON. Reading shared memory or a task list requires explicit user consent. An app could retain a copy or navigate its own frame to an external URL. Share only with apps you trust.
-- Real-model chat asks for approval before changing shared memory, creating or editing goals, or reading or writing app content. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. Goal workers and external actions need a decision. Connected service reads and custom MCP tools explicitly listed in `read_only` can run unattended within their grants. Demo chat simulates delegation. Manually starting a CLI job in Goals runs the installed worker.
+- Real-model chat updates **About me** without asking, with a receipt and Undo. It asks first if the reply used a web page, search result, connected service or attachment that Breeze read. Real-model chat asks for approval before saving notes, creating or editing goals, or reading or writing app content. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. Goal workers and external actions need a decision. Connected service reads and custom MCP tools explicitly listed in `read_only` can run unattended within their grants. Demo chat simulates delegation. Manually starting a CLI job in Goals runs the installed worker.
 
 ## Development
 

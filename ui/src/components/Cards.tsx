@@ -32,7 +32,7 @@ export function ApprovalCard({
       <p className="mt-1.5 text-sm font-medium text-zinc-100">{item.title}</p>
       {note && (
         <div className="mt-2 text-xs leading-relaxed text-zinc-300">
-          <p>{note.project || 'Unfiled'} · Chat and linked goals</p>
+          <p>{note.project ? note.project + ' · ' : ''}Chats can look this note up</p>
           {note.before && (
             <>
               <p className="mt-2 text-zinc-400">Current text</p>

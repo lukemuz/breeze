@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Library, Sunrise, Eraser, MessageSquare, Plus, Search, Settings, Trash2 } from 'lucide-react';
+import { Library, Sunrise, MessageSquare, PanelLeft, Settings, SquarePen } from 'lucide-react';
 import { BackgroundWork } from './components/BackgroundWork';
 import { coalesceRefresh } from './lib/refresh';
 import { QuickNote } from './components/QuickNote';
 import { ConversationSearch } from './components/ConversationSearch';
-import { ChatArchives } from './components/ChatArchives';
+import { ChatDrawer, ChatList } from './components/ChatList';
 import { Agenda } from './components/Agenda';
 import {
   BreezeClient,
@@ -17,6 +17,7 @@ import {
 } from './lib/api';
 import { type Connection, resolveConnection, saveConnection } from './lib/connection';
 import { errorMessage } from './lib/format';
+import { chatTitle } from './lib/notes';
 import { ChatView } from './views/ChatView';
 import { TodayView, type TodayActions } from './views/TodayView';
 import { GoalsView } from './views/GoalsView';
@@ -29,20 +30,15 @@ import { WorkspaceContext, useNotebook } from './lib/workspace';
 import { ProjectsView } from './views/ProjectsView';
 type Tab = 'tasks' | 'projects' | 'notes' | 'chat' | 'today' | 'goals' | 'artifacts' | 'settings';
 
+const LAST_CHAT = 'breeze.chat';
+
 export default function App() {
   const [connection, setConnection] = useState<Connection>(resolveConnection);
   const client = useMemo(() => new BreezeClient(connection.url, connection.token), [connection]);
 
   const [tab, setTab] = useState<Tab>('chat');
   const [shelf, setShelf] = useState<Tab>('notes');
-  const libraryTabs = [
-    { id: 'notes', label: 'Notes' },
-    { id: 'projects', label: 'Projects' },
-    { id: 'goals', label: 'Goals' },
-    { id: 'tasks', label: 'Tasks' },
-    { id: 'artifacts', label: 'Dashboards' },
-  ] as const;
-  const inLibrary = libraryTabs.some((t) => t.id === tab);
+  const inLibrary = tab !== 'chat' && tab !== 'today' && tab !== 'settings';
   useEffect(() => {
     if (inLibrary) setShelf(tab);
   }, [tab, inLibrary]);
@@ -51,10 +47,8 @@ export default function App() {
   const [selection, setSelection] = useState({ id: '' });
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [composers, setComposers] = useState<Record<string, string>>({});
-  const [chatRevision, setChatRevision] = useState(0);
-  const [chatThread, setChatThread] = useState(MAIN_SESSION);
-  const [chatNote, setChatNote] = useState('');
-  const session = chatNote ? 'note-' + chatNote : chatThread;
+  const [session, setSession] = useState(() => localStorage.getItem(LAST_CHAT) || MAIN_SESSION);
+  const [drawer, setDrawer] = useState(false);
   const activeSession = useRef(session);
   const dirty = useRef(false);
   const snapshot = useRef(0);
@@ -86,9 +80,15 @@ export default function App() {
     setSelection({ id });
     setTab('notes');
   };
+  const openChat = useCallback((id: string) => {
+    setSession(id);
+    setTab('chat');
+  }, []);
+  useEffect(() => localStorage.setItem(LAST_CHAT, session), [session]);
+  // The remembered chat may be gone, or archived from another device.
   useEffect(() => {
-    if (chatNote && !book.problem && !book.notes.some((n) => n.id === chatNote && n.access === 'general')) setChatNote('');
-  }, [book.notes, chatNote, book.problem]);
+    if (state?.session_id === session && state.threads && !state.threads.some((t) => t.id === session)) setSession(MAIN_SESSION);
+  }, [state, session]);
   const schedule = useRef<() => void>(() => {});
   const refreshState = useCallback(() => schedule.current(), []);
   const loadState = useCallback(async () => {
@@ -163,13 +163,7 @@ export default function App() {
         case 'tool_start':
           setBusy(true);
           setBusySince((p) => p ?? Date.now());
-          setActivity(
-            msg.tool_name?.startsWith('mcp_')
-              ? 'Using an external tool…'
-              : msg.tool_name === 'skill_read'
-                ? 'Thinking…'
-                : `Using ${msg.tool_name ?? 'a tool'}…`,
-          );
+          setActivity(msg.text || 'Working…');
           break;
         case 'tool_end':
           setActivity('');
@@ -332,39 +326,46 @@ export default function App() {
     [client, refreshState, showToast, session],
   );
 
-  const retryChat = async (tools: string[], model?: ModelChoice) => {
+  // Retrying and editing both answer again from a message already in the chat.
+  const redo = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setBusySince(Date.now());
     setDraft('');
     setActivity('Thinking…');
-    if (!(await attempt(() => client.retryChat(session, tools, model))) && activeSession.current === session) {
+    const ok = await attempt(action);
+    if (!ok && activeSession.current === session) {
       setBusy(false);
       setBusySince(null);
       setActivity('');
     }
+    return ok;
   };
 
-  const newThread = async () => {
+  const threads = state?.threads ?? [];
+  const newChat = async () => {
+    const unused = threads.find((t) => t.empty && !composers[t.id]);
+    if (unused) return openChat(unused.id);
     try {
-      const res = await client.createThread();
-      setChatNote('');
-      setChatThread(res.thread.id);
-      setTab('chat');
-      refreshState();
+      const { thread } = await client.createThread();
+      openChat(thread.id);
     } catch (err) {
       showToast(errorMessage(err, 'Could not start a new chat'));
     }
   };
 
-  const deleteThread = async (id: string) => {
-    if (!window.confirm('Archive this thread to History and remove it from the switcher?')) return;
-    if (await attempt(() => client.deleteThread(id), 'Thread archived')) {
-      setComposers((all) => {
-        const next = { ...all };
-        delete next[id];
-        return next;
-      });
-      if (chatThread === id) setChatThread(MAIN_SESSION);
+  const archiveChat = async (id: string) => {
+    const action = () => (id === MAIN_SESSION ? client.clearChat(id) : client.deleteThread(id));
+    if (!(await attempt(action, 'Chat archived'))) return;
+    setComposers(({ [id]: _, ...rest }) => rest);
+    if (id === session && id !== MAIN_SESSION) await newChat();
+  };
+
+  const discuss = async (n: { id: string; title: string }) => {
+    try {
+      const { thread } = await client.createThread(n.title, [n.id]);
+      openChat(thread.id);
+    } catch (err) {
+      showToast(errorMessage(err, 'Could not start a chat about this note'));
     }
   };
 
@@ -411,9 +412,7 @@ export default function App() {
       () => client.refreshArtifact(slug),
       'Asked Breeze to refresh it',
       () => {
-        setChatNote('');
-        setChatThread(MAIN_SESSION);
-        setTab('chat');
+        openChat(MAIN_SESSION);
       },
     );
 
@@ -424,8 +423,7 @@ export default function App() {
     snapshot.current++;
     setState(null);
     setComposers({});
-    setChatNote('');
-    setChatThread(MAIN_SESSION);
+    setSession(MAIN_SESSION);
     setSelection({ id: '' });
     setDecision(null);
     setShelf('notes');
@@ -445,6 +443,22 @@ export default function App() {
   const artifacts = state?.artifacts ?? [];
   const attention = pendingApprovals.length + needsUser.length + (state?.goals.filter((g) => g.status === 'waiting_approval').length || 0);
 
+  const libraryTabs: { id: Tab; label: string }[] = [
+    { id: 'notes', label: 'Notes' },
+    { id: 'tasks', label: 'Tasks' },
+    { id: 'goals', label: 'Goals' },
+    { id: 'projects', label: 'Projects' },
+  ];
+  if (artifacts.length || tab === 'artifacts') libraryTabs.push({ id: 'artifacts', label: 'Dashboards' });
+  const chats = {
+    threads,
+    active: session,
+    onOpen: openChat,
+    onNew: () => void newChat(),
+    onRename: (id: string, title: string) => attempt(() => client.renameThread(id, title)),
+    onArchive: (id: string) => void archiveChat(id),
+  };
+
   const navItems = [
     { id: 'chat', label: 'Chat', icon: MessageSquare },
     { id: 'today', label: 'Today', icon: Sunrise },
@@ -459,16 +473,13 @@ export default function App() {
         openNote,
         openArtifact,
         decision: (text) => {
-          setDecision({ text, project: book.notes.find((n) => n.id === chatNote)?.project });
+          setDecision({ text });
           setTab('projects');
         },
         openGoal,
         refresh: refreshState,
         settings: () => setTab('settings'),
-        discuss: (n) => {
-          setChatNote(n.id);
-          setTab('chat');
-        },
+        discuss: (n) => void discuss(n),
         newGoal: (g) => {
           setSeed(g);
           setSelectedGoalId(null);
@@ -523,7 +534,7 @@ export default function App() {
               </button>
             </div>
           </header>
-          <ConversationSearch key={connectionRevision} openThread={(id) => { setChatNote(''); setChatThread(id); setTab('chat'); }} />
+          <ConversationSearch key={connectionRevision} openThread={openChat} />
           {inLibrary && (
             <nav
               aria-label="Library"
@@ -571,115 +582,58 @@ export default function App() {
             <NotesView key={connectionRevision} selection={selection} dirty={dirty} />
           </div>
           {tab === 'chat' && (
-            <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 pt-3 text-xs text-zinc-400">
-              {chatNote ? (
-                <>
-                  <button type="button" className="text-amber-300" onClick={() => setChatNote('')}>
-                    ← Back to chat
-                  </button>
-                  <button type="button" className="truncate" onClick={() => openNote(chatNote)}>
-                    Discussing {book.notes.find((n) => n.id === chatNote)?.title}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <select
-                    aria-label="Active chat thread"
-                    value={chatThread}
-                    onChange={(e) => setChatThread(e.target.value)}
-                    className="max-w-[220px] truncate rounded-lg border border-zinc-800 bg-[#14161b] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-amber-500/50 focus:outline-none"
-                  >
-                    {(state?.threads?.length ? state.threads : [{ id: MAIN_SESSION, title: 'Main chat' }]).map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.busy ? '● ' : ''}
-                        {t.title}
-                      </option>
-                    ))}
-                  </select>
+            <div className="flex min-h-0 flex-1">
+              <aside className="hidden w-64 shrink-0 flex-col border-r border-white/[.065] bg-[#101216] lg:flex">
+                <ChatList key={connectionRevision} {...chats} />
+              </aside>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex items-center gap-1 px-2 pt-2 text-sm text-zinc-300 lg:hidden">
                   <button
                     type="button"
-                    onClick={() => void newThread()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#14161b] px-2.5 py-1.5 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                    title="Start a new chat thread"
+                    aria-label="Show chats"
+                    className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2 hover:bg-white/5"
+                    onClick={() => setDrawer(true)}
                   >
-                    <Plus size={13} />
-                    New chat
+                    <PanelLeft size={18} className="shrink-0 text-zinc-400" />
+                    <span className="truncate">{chatTitle(threads.find((t) => t.id === session))}</span>
                   </button>
-                  {chatThread !== MAIN_SESSION && (
-                    <button
-                      type="button"
-                      disabled={busy || state?.session_id !== session}
-                      onClick={() => void deleteThread(chatThread)}
-                      aria-label="Delete chat thread"
-                      title="Archive and remove this thread"
-                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-rose-300 disabled:opacity-40"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
-                </>
-              )}
-              <a href="#search" aria-label="Search conversations" title="Search conversations (Ctrl or ⌘ + K)"
-                className="ml-auto flex items-center gap-1 hover:text-amber-300">
-                <Search size={14} /> Search
-              </a>
-              <ChatArchives
-                key={[connectionRevision, session].join('/')}
-                session={session}
-                busy={busy || state?.session_id !== session}
-                resume={(id) =>
-                  attempt(
-                    () => client.resumeArchive(session, id),
-                    'Conversation resumed',
-                    () => setChatRevision((n) => n + 1),
-                  )
-                }
-              />
-              <button
-                type="button"
-                className="rounded-lg p-2 hover:bg-white/5"
-                aria-label="Clear chat"
-                title="Clear chat"
-                disabled={busy || state?.session_id !== session || !state?.messages.length}
-                onClick={() => {
-                  if (window.confirm('Archive this conversation and clear the chat?'))
-                    void attempt(
-                      () => client.clearChat(session),
-                      'Chat cleared',
-                      () => {
-                        setComposers((all) => ({ ...all, [session]: '' }));
-                        setChatRevision((n) => n + 1);
-                      },
-                    );
-                }}
-              >
-                <Eraser size={14} />
-              </button>
+                  <button
+                    type="button"
+                    aria-label="New chat"
+                    title="New chat"
+                    className="ml-auto rounded-lg p-2.5 text-zinc-400 hover:bg-white/5 hover:text-amber-300"
+                    onClick={() => void newChat()}
+                  >
+                    <SquarePen size={18} />
+                  </button>
+                </div>
+                <ChatDrawer key={connectionRevision} open={drawer} onClose={() => setDrawer(false)} {...chats} />
+                <ChatView
+                  key={[connectionRevision, session, state?.settings.provider].join('/')}
+                  composer={composers[session] ?? ''}
+                  setComposer={(text) => setComposers((all) => ({ ...all, [session]: text }))}
+                  messages={state?.session_id === session ? state.messages : []}
+                  busy={busy}
+                  draft={state?.session_id === session ? draft : ''}
+                  activity={state?.session_id === session ? activity : ''}
+                  elapsedSec={elapsedSec}
+                  approvals={pendingApprovals.filter((a) => !a.session_id || a.session_id === session)}
+                  approvalBusy={approvalBusy}
+                  artifactRev={artifactRev}
+                  notes={state?.session_id === session ? (state.chat_notes ?? []) : []}
+                  onNotes={(ids) => void attempt(() => client.setChatNotes(session, ids))}
+                  onSend={(text, tools, attachments) => sendChat(text, session, tools, attachments)}
+                  onRetry={(tools, model) => void redo(() => client.retryChat(session, tools, model))}
+                  onEdit={(id, text, tools) => redo(() => client.editChat(session, id, text, tools))}
+                  onModel={(model) => void attempt(() => client.setChatModel(session, model))}
+                  onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
+                  onCancelJob={todayActions.cancelJob}
+                  onResolveApproval={resolveApproval}
+                  onAnswerGoal={todayActions.answerGoal}
+                  onOpenToday={() => setTab('today')}
+                />
+              </div>
             </div>
-          )}
-          {tab === 'chat' && (
-            <ChatView
-              mainChat={!chatNote}
-              key={[connectionRevision, session, chatRevision, state?.settings.provider].join('/')}
-              composer={composers[session] ?? ''}
-              setComposer={(text) => setComposers((all) => ({ ...all, [session]: text }))}
-              messages={state?.session_id === session ? state.messages : []}
-              busy={busy}
-              draft={state?.session_id === session ? draft : ''}
-              activity={state?.session_id === session ? activity : ''}
-              elapsedSec={elapsedSec}
-              approvals={pendingApprovals.filter((a) => !a.session_id || a.session_id === session)}
-              approvalBusy={approvalBusy}
-              artifactRev={artifactRev}
-              onSend={(text, tools, attachments) => sendChat(text, session, tools, attachments)}
-              onRetry={(tools, model) => void retryChat(tools, model)}
-              onModel={(model) => void attempt(() => client.setChatModel(session, model))}
-              onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
-              onCancelJob={todayActions.cancelJob}
-              onResolveApproval={resolveApproval}
-              onAnswerGoal={todayActions.answerGoal}
-              onOpenToday={() => setTab('today')}
-            />
           )}
 
           <div className={tab === 'projects' ? 'flex min-h-0 flex-1' : 'hidden'}>

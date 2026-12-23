@@ -147,7 +147,7 @@ func TestWebSearchRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs, _, _, _ := e.Messages(ctx, MainSession)
-	if p.refused != 1 || len(msgs) != 3 || msgs[1].Body != "Returned · Search the web" || msgs[2].Body != "Go 1.27" {
+	if p.refused != 1 || len(msgs) != 3 || msgs[1].Body != "Done · Search the web" || msgs[2].Body != "Go 1.27" {
 		t.Fatalf("%d %+v", p.refused, msgs)
 	}
 }
@@ -373,5 +373,31 @@ func TestNoteChatsJoinTheChatList(t *testing.T) {
 	}
 	if _, err := e.Sessions.Get(ctx, "note-"+private.ID); err != nil {
 		t.Fatal("moved a chat about a note that is no longer shared")
+	}
+}
+
+func TestEditedFirstMessageRenamesChat(t *testing.T) {
+	ctx := t.Context()
+	e := newTestEngine(t)
+	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{say("one"), say("two"), say("three")}})
+	title := func() string { return e.Threads(ctx)[0].Title }
+	send := func(r ChatRequest) {
+		t.Helper()
+		r.SessionID = MainSession
+		if _, err := e.SendChatRequest(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(ChatRequest{Text: "go news"})
+	send(ChatRequest{Edit: "msg-1", Text: "rust news"})
+	if title() != "rust news" {
+		t.Fatal(title())
+	}
+	if err := e.RenameThread(ctx, MainSession, "Mine"); err != nil {
+		t.Fatal(err)
+	}
+	send(ChatRequest{Edit: "msg-1", Text: "zig news"})
+	if title() != "Mine" {
+		t.Fatal(title())
 	}
 }

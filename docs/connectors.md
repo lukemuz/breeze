@@ -1,12 +1,12 @@
 # External tools in Breeze
 
-Open **Settings → Connections** on the computer running Breeze. Nothing is connected by default. Choose a service to review access, sign in or disconnect. Use a real model for Chat and scheduled checks. Demo mode cannot run these tools.
+Open **Settings → Connections** on the computer running Breeze. Nothing is connected by default. Chats [search the web](guide.md#web-search) without a connection here. Choose a service to review access, sign in or disconnect. Use a real model for Chat and scheduled checks. Demo mode cannot run these tools.
 
 ## Connect a service
 
 | Service | Setup | What Breeze can do |
 | --- | --- | --- |
-| Web search | Choose **Connect Web search**. The [Exa search server](https://exa.ai/docs/get-started/exa-mcp) receives search queries. No account key is required for this setup. | Search public sources. Keep private details out of the query. |
+| Web search | Only needed to let a goal search. Choose **Connect Web search**. The [Exa search server](https://exa.ai/docs/get-started/exa-mcp) receives search queries. No account key is required for this setup. | Search public sources. Keep private details out of the query. |
 | Gmail | Use the Google steps below. Leave draft creation off to start with read access. | Search threads and read messages, threads and drafts. If enabled and available, [create a draft](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/create_draft) after approval. Breeze has no send tool for Gmail. |
 | Google Calendar | Sign in separately using the Google steps. | List calendars and events, and read event details. |
 | GitHub | Enter a fine-grained token in Settings with read access to only the repositories you need, or use configured OAuth for public repositories. | Look up repositories, issues, pull requests and releases through the [read-only GitHub server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md). |
@@ -33,7 +33,7 @@ Breeze encrypts saved access tokens, refresh tokens and the associated OAuth cli
 
 ## Use a connection
 
-A connected service is available in main Chat. Use the control below the message box to narrow access or **Clear selection** before sending. Leaving Chat restores the default selection. A note conversation starts with no external tools. Removing a tool does not clear prior messages. The model receives the tool descriptions, inputs it generates and results. External services receive the arguments of calls made to them.
+A connected service is available in your chats. Use the control below the message box to narrow access or **Clear selection** before sending. Leaving Chat restores the default selection. Removing a tool does not clear prior messages. The model receives the tool descriptions, inputs it generates and results. External services receive the arguments of calls made to them.
 
 A goal needs its own grant. In Chat, ask for a [morning briefing](guide.md#reading-the-morning-briefing). Check the account, daily time, instructions and operations before approving. Or edit access in **Library → Goals**. Selecting a service's reads leaves write access unchanged. Daily checks require a successful read from each connected service granted for reading before they can report a verified result. This verifies access, not the completeness of a search.
 

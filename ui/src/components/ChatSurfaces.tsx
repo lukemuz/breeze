@@ -1,3 +1,4 @@
+import { inChat } from '../lib/notes';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink, Loader2, Play } from 'lucide-react';
 import type { ArtifactMeta, Goal, Note, Task } from '../lib/api';
@@ -13,7 +14,7 @@ import { NeedsUserCard, Proposal } from './Proposal';
 function InlineChecklistCard({ note }: { note: Note }) {
   const w = useWorkspace();
   const [busyLine, setBusyLine] = useState<number | null>(null);
-  if (note.access !== 'general' || !note.tasks.length) return null;
+  if (!inChat(note) || !note.tasks.length) return null;
   const today = dayKey();
   const doneCount = note.tasks.filter((t) => t.done).length;
   const toggle = async (t: Task) => {
@@ -227,7 +228,7 @@ export function ChatSurfaces({
 }) {
   const w = useWorkspace();
   const notes = surfaces.notes
-    .map((id) => w.notes.find((n) => n.id === id && n.access === 'general' && n.tasks.length > 0))
+    .map((id) => w.notes.find((n) => n.id === id && inChat(n) && n.tasks.length > 0))
     .filter((n): n is Note => Boolean(n));
   const goals = surfaces.goals
     .map((id) => w.state?.goals.find((g) => g.id === id))

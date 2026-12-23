@@ -19,6 +19,8 @@ type Thread struct {
 	Preview   string `json:"preview,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 	Busy      bool   `json:"busy,omitempty"`
+	// Empty chats have no messages or notes, so New chat can reuse them.
+	Empty bool `json:"empty,omitempty"`
 }
 
 // isGeneralChat reports whether sessionID is a full-capability chat thread
@@ -41,6 +43,7 @@ func threadTitleFromMessage(msg luft.Message) string {
 func (e *Engine) summarizeThread(s *luft.Session) Thread {
 	title, _ := luft.GetState[string](s, "title")
 	updated, _ := luft.GetState[string](s, "updated_at")
+	notes, _ := luft.GetState[[]string](s, "notes")
 	var preview string
 	for _, msg := range s.History {
 		if title == "" && msg.Role == luft.RoleUser {
@@ -67,6 +70,7 @@ func (e *Engine) summarizeThread(s *luft.Session) Thread {
 		Preview:   preview,
 		UpdatedAt: updated,
 		Busy:      e.SessionBusy(s.ID),
+		Empty:     len(s.History) == 0 && len(notes) == 0,
 	}
 }
 
@@ -79,7 +83,7 @@ func (e *Engine) Threads(ctx context.Context) []Thread {
 	if mainSess, err := luft.Load(ctx, e.Sessions, MainSession); err == nil {
 		out = append(out, e.summarizeThread(mainSess))
 	} else {
-		out = append(out, Thread{ID: MainSession, Title: "Main chat", Busy: e.SessionBusy(MainSession)})
+		out = append(out, Thread{ID: MainSession, Title: "Main chat", Busy: e.SessionBusy(MainSession), Empty: true})
 	}
 	for _, id := range ids {
 		if seen[id] || !strings.HasPrefix(id, "chat-") {

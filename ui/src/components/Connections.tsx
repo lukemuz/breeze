@@ -109,8 +109,8 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
         <>
           <p>
             {item.oauth
-              ? 'Breeze will use reads from this account in main Chat.'
-              : 'Exa receives search queries. Keep private details out of searches.'}{' '}
+              ? 'Your chats will be able to read from this account.'
+              : 'Chats already search the web with the setting above. Connect Exa here if you want to give it to a goal.'}{' '}
             Your selected model sees tool results. Scheduled goals need a separate grant.
           </p>
           {item.id === 'gmail' && (

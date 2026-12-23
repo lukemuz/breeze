@@ -69,3 +69,25 @@ func TestQueryLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchRetriesOnce(t *testing.T) {
+	good := `{"result":{"content":[{"type":"text","text":"found"}]}}`
+	for _, c := range []struct {
+		status, calls int
+		ok            bool
+	}{{502, 2, true}, {429, 1, false}} {
+		calls := 0
+		first := answer(c.status, "", nil)
+		then := answer(200, good, nil)
+		got, err := (Client{Transport: trip(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				return first.RoundTrip(r)
+			}
+			return then.RoundTrip(r)
+		})}).Search(t.Context(), "go")
+		if calls != c.calls || (err == nil) != c.ok || c.ok && got != "found" {
+			t.Fatal(c.status, calls, got, err)
+		}
+	}
+}

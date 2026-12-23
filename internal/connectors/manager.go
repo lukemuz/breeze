@@ -30,7 +30,7 @@ var directory = []provider{
 	{"gmail", "Gmail", "Find messages and read threads", "https://gmailmcp.googleapis.com/mcp/v1self", "google", []string{"search_threads", "get_thread", "get_message", "get_draft"}},
 	{"calendar", "Google Calendar", "Check meetings and changes to your schedule", "https://calendarmcp.googleapis.com/mcp/v1self", "google", []string{"list_calendars", "list_events", "get_event"}},
 	{"github", "GitHub", "Read issues, pull requests and releases", "https://api.githubcopilot.com/mcp/", "github", []string{"get_me", "list_issues", "issue_read", "search_issues", "list_pull_requests", "pull_request_read", "search_pull_requests", "get_latest_release", "list_releases", "search_repositories"}},
-	{"exa", "Web search", "Search public sources with Exa", "https://mcp.exa.ai/mcp?tools=web_search_exa", "", []string{"web_search_exa"}},
+	{"exa", "Web search", "Lets goals search with Exa. Chats already search.", "https://mcp.exa.ai/mcp?tools=web_search_exa", "", []string{"web_search_exa"}},
 }
 
 func lookup(id string) (provider, bool) {

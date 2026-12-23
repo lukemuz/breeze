@@ -50,7 +50,7 @@ export function useNotebook(client: BreezeClient, notify: (text: string) => void
   const toggle = (note: Note, t: Task) => update(client.toggleTask(note, t.line, !t.done));
   const notes = allNotes.filter((n) => !n.archived);
   const archived = allNotes.filter((n) => n.archived);
-  const daily = notes.find((n) => n.title === dayKey() && n.project === 'Daily' && n.access === 'private');
+  const daily = notes.find((n) => n.title === dayKey() && n.project === 'Daily');
   return { notes, archived, problem, reload, save, toggle, daily, client, notify };
 }
 

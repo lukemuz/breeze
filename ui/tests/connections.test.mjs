@@ -13,9 +13,8 @@ const gmail = {
 const custom = { tools: [{ id: 'custom', read_only: true }] };
 
 test('default access is limited to connected services in main chat', () => {
-  assert.deepEqual(chatDefaults([custom, gmail], false), []);
-  assert.deepEqual(chatDefaults([custom, gmail], true), ['threads', 'read', 'draft']);
-  assert.deepEqual(chatDefaults([custom], true), []);
+  assert.deepEqual(chatDefaults([custom, gmail]), ['threads', 'read', 'draft']);
+  assert.deepEqual(chatDefaults([custom]), []);
 });
 
 test('a service read checkbox never adds writes or changes another service', () => {

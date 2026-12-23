@@ -48,6 +48,27 @@ func quietTool(name string) bool {
 	return name == "skill_read" || name == "suggest_save" || name == "remember"
 }
 
+// activityFor says what a tool is doing in words a person would use.
+func activityFor(tool string) string {
+	switch {
+	case quietTool(tool):
+		return "Thinking…"
+	case tool == "web_search":
+		return "Searching the web…"
+	case tool == "web_fetch":
+		return "Reading a web page…"
+	case tool == "conversation_search":
+		return "Searching past chats…"
+	case strings.HasPrefix(tool, "notebook_") || strings.HasPrefix(tool, "project_"):
+		return "Looking through your notes…"
+	case strings.HasPrefix(tool, "goal_"):
+		return "Checking your goals…"
+	case strings.HasPrefix(tool, "mcp_"):
+		return "Using a connected service…"
+	}
+	return "Working…"
+}
+
 // chatRecorder streams tool activity for chat turns.
 type chatRecorder struct {
 	engine    *Engine
@@ -63,20 +84,10 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 	case luft.EventToolCallStart:
 		r.engine.mu.Lock()
 		r.turn.outside = r.turn.outside || readsOutside(ev.ToolName)
-		switch {
-		case strings.HasPrefix(ev.ToolName, "mcp_"):
-			r.turn.activity = "Using an external tool…"
-		case ev.ToolName == "web_search":
-			r.turn.activity = "Searching the web…"
-		case ev.ToolName == "web_fetch":
-			r.turn.activity = "Reading a web page…"
-		case quietTool(ev.ToolName):
-			r.turn.activity = "Thinking…"
-		default:
-			r.turn.activity = fmt.Sprintf("Running %s...", ev.ToolName)
-		}
+		text := activityFor(ev.ToolName)
+		r.turn.activity = text
 		r.engine.mu.Unlock()
-		r.engine.publish(WireEvent{Type: "tool_start", SessionID: r.sessionID, ToolName: ev.ToolName, Detail: string(ev.ToolInput)})
+		r.engine.publish(WireEvent{Type: "tool_start", SessionID: r.sessionID, ToolName: ev.ToolName, Text: text, Detail: string(ev.ToolInput)})
 	case luft.EventToolCallEnd:
 		r.engine.mu.Lock()
 		r.turn.activity = ""
@@ -174,7 +185,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		return ChatMessage{}, ErrSession
 	}
 	turnCtx, cancel := context.WithCancel(ctx)
-	turn := &chatTurn{cancel: cancel, activity: "Thinking...", outside: len(req.Attachments) > 0}
+	turn := &chatTurn{cancel: cancel, activity: "Thinking…", outside: len(req.Attachments) > 0}
 	e.mu.Lock()
 	if e.turns[sessionID] != nil {
 		e.mu.Unlock()
@@ -553,7 +564,7 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 		for bIdx, blk := range msg.Content {
 			if blk.Type == luft.TypeToolResult {
 				if i, ok := pending[blk.ToolUseID]; ok {
-					status := "Returned · "
+					status := "Done · "
 					if blk.IsError {
 						status = "Declined or failed · "
 						out[i].ToolError = true

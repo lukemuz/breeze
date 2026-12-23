@@ -1,7 +1,22 @@
 import { useWorkspace } from '../lib/workspace';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Bot, ChevronDown, FileText, Loader2, Paperclip, Sparkles, Square, X } from 'lucide-react';
-import type { ApprovalItem, AttachmentInput, ChatMessage, ModelChoice } from '../lib/api';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bookmark,
+  Bot,
+  ChevronDown,
+  FileText,
+  Loader2,
+  NotebookText,
+  Paperclip,
+  Plus,
+  Scale,
+  Sparkles,
+  Square,
+  X,
+} from 'lucide-react';
+import type { ApprovalItem, AttachmentInput, ChatMessage, ModelChoice, NoteRef } from '../lib/api';
 import { ApprovalCard, JobCard, JobReportCard } from '../components/Cards';
 import { Markdown } from '../components/Markdown';
 
@@ -12,7 +27,12 @@ import { ChatSurfaces } from '../components/ChatSurfaces';
 import { ToolPicker } from '../components/ToolPicker';
 import { ModelPicker } from '../components/ModelPicker';
 import { ReplyActions, RetryButtons } from '../components/ReplyActions';
+import { AttachedNotes, NotePicker } from '../components/ChatNotes';
+import { Menu } from '../components/Menu';
+import { Remembered } from '../components/Remembered';
+import { UserMessage } from '../components/UserMessage';
 import { modelName } from '../lib/models';
+import { inChat } from '../lib/notes';
 import { VoiceButton } from '../components/VoiceButton';
 import { conversationJobs, conversationRows, activityTargets, inlineSurfaces, nearLatest } from '../lib/chat';
 
@@ -85,7 +105,7 @@ function Activity({ calls }: { calls: ChatMessage[] }) {
         </details>
       )}
       {w.notes
-        .filter((n) => n.access === 'general' && notes.has(n.id))
+        .filter((n) => inChat(n) && notes.has(n.id))
         .map((n) => (
           <button type="button" key={n.id} className="text-left text-amber-300" onClick={() => w.openNote(n.id)}>
             {n.title} →
@@ -179,7 +199,6 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
 }
 
 export function ChatView({
-  mainChat,
   messages,
   composer,
   setComposer,
@@ -192,6 +211,9 @@ export function ChatView({
   artifactRev,
   onSend,
   onRetry,
+  onEdit,
+  notes,
+  onNotes,
   onModel,
   onStop,
   onCancelJob,
@@ -199,7 +221,6 @@ export function ChatView({
   onAnswerGoal,
   onOpenToday,
 }: {
-  mainChat: boolean;
   messages: ChatMessage[];
   composer: string;
   setComposer: (s: string) => void;
@@ -212,6 +233,9 @@ export function ChatView({
   artifactRev: number;
   onSend: (text: string, tools: string[], attachments: AttachmentInput[]) => Promise<boolean>;
   onRetry: (tools: string[], model?: ModelChoice) => void;
+  onEdit: (id: string, text: string, tools: string[]) => Promise<boolean>;
+  notes: NoteRef[];
+  onNotes: (ids: string[]) => void;
   onModel: (model?: ModelChoice) => void;
   onStop: () => void;
   onCancelJob: (id: string) => void;
@@ -228,11 +252,12 @@ export function ChatView({
     (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) || (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const notePicker = useRef<HTMLDialogElement | null>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
 
   const [chosen, setTools] = useState<string[]>();
-  const tools = chosen ?? chatDefaults(w.state?.mcp, mainChat);
+  const tools = chosen ?? chatDefaults(w.state?.mcp);
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (!list.length) return;
@@ -273,6 +298,16 @@ export function ChatView({
     setSent((n) => n + 1);
     onRetry(provider === 'mock' ? [] : tools, m);
   };
+  const edit = async (id: string, text: string) => {
+    setSent((n) => n + 1);
+    return onEdit(id, text, provider === 'mock' ? [] : tools);
+  };
+  const saveNote = async (body: string) => {
+    const title = body.trim().split('\n')[0].replace(/^#+\s*/, '').replace(/[*_`]/g, '').slice(0, 60);
+    const n = await w.save({ body, title: title || 'Chat note', origin: 'assistant', access: 'private' });
+    if (n) w.openNote(n.id);
+  };
+  const lastQuestion = messages.filter((m) => m.role === 'user').at(-1)?.id;
   const last = rows.at(-1);
   const unanswered = !busy && !!last && !Array.isArray(last) && last.role === 'user';
   return (
@@ -341,37 +376,8 @@ export function ChatView({
                   </div>
                 );
               }
-              if (m.role === 'user') {
-                return (
-                  <div key={m.id} className="flex justify-end">
-                    <div className="max-w-[82%] space-y-2 rounded-2xl rounded-br-md bg-zinc-800/90 px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-zinc-100">
-                      {!!m.attachments?.length && (
-                        <div className="flex flex-wrap gap-2">
-                          {m.attachments.map((att, aIdx) =>
-                            att.data_url ? (
-                              <img
-                                key={aIdx}
-                                src={att.data_url}
-                                alt={att.name}
-                                className="max-h-56 max-w-full rounded-xl border border-white/10 object-contain"
-                              />
-                            ) : (
-                              <span
-                                key={aIdx}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1 text-xs text-zinc-200"
-                              >
-                                <FileText className="h-3.5 w-3.5 text-amber-300" />
-                                {att.name}
-                              </span>
-                            ),
-                          )}
-                        </div>
-                      )}
-                      {m.body && <div>{m.body}</div>}
-                    </div>
-                  </div>
-                );
-              }
+              if (m.role === 'user')
+                return <UserMessage key={m.id} message={m} latest={m.id === lastQuestion} busy={busy || unconfigured} onEdit={(text) => edit(m.id, text)} />;
               const report = reports.get(m.id);
               const reply = (
                 <div className="min-w-0 flex-1">
@@ -382,34 +388,18 @@ export function ChatView({
                     busy={busy || unconfigured}
                     onRetry={retry}
                   >
-                    <details>
-                      <summary className="inline-flex min-h-8 cursor-pointer items-center hover:text-amber-300">Save…</summary>
-                      <div className="flex items-baseline gap-1">
-                        <button
-                          type="button"
-                          className="text-xs text-zinc-400 hover:text-amber-300"
-                          onClick={async () => {
-                            const n = await w.save({
-                              body: m.body,
-                              title:
-                                m.body
-                                  .split('\n')[0]
-                                  .replace(/^#+\s*/, '')
-                                  .slice(0, 60) || 'Chat note',
-                              origin: 'assistant',
-                              access: 'private',
-                            });
-                            if (n) w.openNote(n.id);
-                          }}
-                        >
-                          Private note
-                        </button>
-                        <button className="ml-4 text-xs text-amber-300" onClick={() => w.decision(m.body)}>
-                          Decision note
-                        </button>
-                      </div>
-                    </details>
+                    <Menu
+                      label="Save this reply"
+                      className="inline-flex min-h-8 items-center gap-1 rounded-lg hover:text-amber-300"
+                      items={[
+                        { label: 'Save as a note', icon: NotebookText, onSelect: () => void saveNote(m.body) },
+                        { label: 'Save as a decision', icon: Scale, onSelect: () => w.decision(m.body) },
+                      ]}
+                    >
+                      <Bookmark size={13} /> Save
+                    </Menu>
                   </ReplyActions>
+                  {m.remembered && <Remembered changes={m.remembered} />}
                   {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
                 </div>
               );
@@ -476,6 +466,8 @@ export function ChatView({
             {approvals.map((a) => (
               <ApprovalCard key={a.id} item={a} busy={approvalBusy} onResolve={onResolveApproval} />
             ))}
+            <AttachedNotes notes={notes} onChange={onNotes} />
+            <NotePicker dialog={notePicker} attached={notes.map((n) => n.id)} onChange={onNotes} />
             {!!attachments.length && (
               <div className="flex flex-wrap gap-2">
                 {attachments.map((att, i) => (
@@ -513,16 +505,22 @@ export function ChatView({
               }}
             />
             <div className="flex items-end gap-1.5 rounded-2xl border border-zinc-800 bg-[#14161b] p-2 pl-2.5 transition focus-within:border-amber-500/50">
-              <button
-                type="button"
-                disabled={busy || attachments.length >= MAX_ATTACHMENTS}
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Attach image, PDF, or text file"
-                title="Attach image, PDF, or text file (or paste/drop)"
+              <Menu
+                label="Add files or notes"
+                disabled={busy}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40"
+                items={[
+                  {
+                    label: 'Photo or file',
+                    icon: Paperclip,
+                    disabled: attachments.length >= MAX_ATTACHMENTS,
+                    onSelect: () => fileInputRef.current?.click(),
+                  },
+                  { label: 'Notes', icon: NotebookText, onSelect: () => notePicker.current?.showModal() },
+                ]}
               >
-                <Paperclip className="h-4 w-4" />
-              </button>
+                <Plus className="h-5 w-5" />
+              </Menu>
               <textarea
                 ref={composerRef}
                 rows={Math.min(6, Math.max(1, composer.split('\n').length))}

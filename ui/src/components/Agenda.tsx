@@ -24,7 +24,7 @@ function Capture() {
     if (result) {
       setValue('');
       setDue('');
-      w.notify('Saved to your daily note');
+      w.notify('Task added');
     }
     setBusy(false);
   };
@@ -58,10 +58,10 @@ function Capture() {
         </button>
       </div>
       <div className="flex items-center justify-between text-xs text-zinc-400">
-        <span>Daily note · {w.daily?.access || 'private'}</span>
+        <span>Tasks you add here go in today’s note.</span>
         {w.daily && (
           <button type="button" className="inline-flex items-center gap-1 text-amber-300" onClick={() => w.openNote(w.daily!.id)}>
-            Open note <ArrowRight size={13} />
+            Open today’s note <ArrowRight size={13} />
           </button>
         )}
       </div>
@@ -101,9 +101,9 @@ function CalendarFiles({ week }: { week: { due: string; text: string }[] }) {
   };
   return (
     <details className="space-y-3 text-xs text-zinc-400">
-      <summary className="cursor-pointer text-amber-300">Calendar files · import or export</summary>
+      <summary className="cursor-pointer text-amber-300">Import or export a calendar file</summary>
       <p>
-        Import one-off events as private tasks on their start dates, as written in the file. Times and recurrence are omitted. Export
+        Import one-off events as tasks on their start dates, as written in the file. Times and recurrence are omitted. Export
         includes visible dated tasks as all-day events. These files are snapshots.
       </p>
       <div className="flex flex-wrap gap-2">
@@ -158,11 +158,11 @@ function CalendarFiles({ week }: { week: { due: string; text: string }[] }) {
                 setSaving(false);
                 if (n) {
                   setPreview(null);
-                  w.notify('Saved to a private Calendar note');
+                  w.notify('Saved to a Calendar note');
                 }
               }}
             >
-              Save private note
+              Save as a note
             </button>
           </div>
         </div>

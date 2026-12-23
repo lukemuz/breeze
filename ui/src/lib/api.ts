@@ -16,6 +16,20 @@ export interface ChatThread {
   preview?: string;
   updated_at?: string;
   busy?: boolean;
+  empty?: boolean;
+}
+
+export interface MemoryChange {
+  id: string;
+  at: string;
+  added?: string;
+  removed?: string;
+  undone?: boolean;
+}
+
+export interface NoteRef {
+  id: string;
+  title: string;
 }
 
 export interface SaveSuggestion {
@@ -62,7 +76,8 @@ export interface ModelOption extends ModelChoice {
 
 export interface ChatMessage {
   model?: ModelChoice;
-  past?: { body: string; model?: ModelChoice }[];
+  past?: { prompt?: string; body: string; model?: ModelChoice }[];
+  remembered?: MemoryChange[];
   suggestion?: SaveSuggestion;
   id: string;
   role: 'user' | 'assistant' | 'activity' | string;
@@ -76,6 +91,7 @@ export interface ChatMessage {
 
 export interface ChatArchive {
   id: string;
+  title?: string;
   preview: string;
   created_at: string;
 }
@@ -111,7 +127,7 @@ export interface Project {
   version: number;
   apps: string[] | null;
 }
-export type NoteAccess = 'private' | 'local' | 'selected' | 'general';
+export type NoteAccess = 'private' | 'local' | 'selected' | 'general' | 'always';
 export type Task = { line: number; text: string; due?: string; done: boolean };
 export type Note = {
   source_chat?: string;
@@ -346,6 +362,7 @@ export interface MemoryDoc {
   title: string;
   content: string;
   updated_at: string;
+  revision: string;
 }
 
 export interface ArtifactMeta {
@@ -387,6 +404,7 @@ export interface PublicSettings {
     has_stt_api_key: boolean;
     auto_send: boolean;
   };
+  search: { mode: '' | 'exa' | 'brave' | 'off'; has_brave_key: boolean };
 }
 
 export interface BreezeState {
@@ -398,6 +416,7 @@ export interface BreezeState {
   session_id: string;
   threads?: ChatThread[];
   chat_model?: ModelChoice & { default: boolean };
+  chat_notes?: NoteRef[];
   messages: ChatMessage[];
   chat_busy: boolean;
   live_draft: string;
@@ -537,8 +556,17 @@ export class BreezeClient {
   clearChat(session = MAIN_SESSION): Promise<{ ok: boolean }> {
     return this.post('/api/chat/clear', { session_id: session });
   }
-  createThread(title = ''): Promise<{ ok: boolean; thread: ChatThread }> {
-    return this.post('/api/chat/threads', { title });
+  createThread(title = '', note_ids: string[] = []): Promise<{ ok: boolean; thread: ChatThread }> {
+    return this.post('/api/chat/threads', { title, note_ids });
+  }
+  renameThread(id: string, title: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+  }
+  editChat(session: string, message: string, text: string, mcp: string[]): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/edit', { session_id: session, message_id: message, text, mcp });
+  }
+  setChatNotes(session: string, note_ids: string[]): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/notes', { session_id: session, note_ids });
   }
   deleteThread(id: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -565,14 +593,14 @@ export class BreezeClient {
   resolveSuggestion(session: string, id: string, save: boolean, text: string) {
     return this.post('/api/chat/suggestions/' + encodeURIComponent(id), { session, save, text });
   }
-  archives(session: string, query: string): Promise<ChatArchive[]> {
-    return this.request(`/api/chat/archives?${new URLSearchParams({ session, q: query })}`);
+  archives(query: string): Promise<ChatArchive[]> {
+    return this.request(`/api/chat/archives?${new URLSearchParams({ q: query })}`);
   }
-  archiveMessages(session: string, id: string): Promise<ChatMessage[]> {
-    return this.request(`/api/chat/archives/${encodeURIComponent(id)}?session=${encodeURIComponent(session)}`);
+  archiveMessages(id: string): Promise<ChatMessage[]> {
+    return this.request(`/api/chat/archives/${encodeURIComponent(id)}`);
   }
-  resumeArchive(session: string, id: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/chat/archives/${encodeURIComponent(id)}/resume?session=${encodeURIComponent(session)}`);
+  restoreArchive(id: string): Promise<{ thread: ChatThread }> {
+    return this.post(`/api/chat/archives/${encodeURIComponent(id)}/restore`);
   }
 
   // Today
@@ -681,8 +709,14 @@ export class BreezeClient {
   getMemory(key: string): Promise<MemoryDoc> {
     return this.request(`/api/memory/${encodeURIComponent(key)}`);
   }
-  saveMemory(key: string, content: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/memory/${encodeURIComponent(key)}`, { content });
+  saveMemory(key: string, content: string, revision: string): Promise<{ ok: boolean }> {
+    return this.post(`/api/memory/${encodeURIComponent(key)}`, { content, revision });
+  }
+  memoryChanges(key: string): Promise<MemoryChange[]> {
+    return this.request(`/api/memory/${encodeURIComponent(key)}/changes`);
+  }
+  undoMemory(key: string, id: string): Promise<{ ok: boolean }> {
+    return this.post(`/api/memory/${encodeURIComponent(key)}/changes/${encodeURIComponent(id)}/undo`);
   }
 
   // Artifacts

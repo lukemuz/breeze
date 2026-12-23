@@ -60,12 +60,13 @@ export function ReplyActions({
       {past.length > 0 && (
         <details className="mt-1 text-xs text-zinc-400">
           <summary className="w-fit cursor-pointer py-1 hover:text-amber-300">
-            {past.length === 1 ? 'Earlier answer' : `${past.length} earlier answers`}
+            {past.length === 1 ? (past[0].prompt ? 'Before your edit' : 'Earlier answer') : `${past.length} earlier answers`}
             {past.some((p) => p.model) && ' · ' + [...new Set(past.map((p) => modelName(p.model)).filter(Boolean))].join(', ')}
           </summary>
           <div className="mt-2 space-y-4 border-l border-white/10 pl-4">
             {past.map((p, i) => (
               <div key={i}>
+                {p.prompt && <p className="mb-2 whitespace-pre-wrap text-zinc-300">You: {p.prompt}</p>}
                 {p.model && <p className="mb-1 text-zinc-500">{modelName(p.model)}</p>}
                 <Markdown content={p.body} />
               </div>

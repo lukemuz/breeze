@@ -14,9 +14,9 @@ This guide covers the current build. See the [product vision](vision.md) for the
 
 | Place | Purpose |
 | --- | --- |
-| Chat | Ask what needs your attention, find and update project decisions, delegate work and arrange follow-up. Interactive checklists, Today cards, goal proposals and live dashboards appear inline. Resume earlier conversations in History. |
+| Chat | Ask what needs your attention, find and update project decisions, delegate work and arrange follow-up. Interactive checklists, Today cards, goal proposals and live dashboards appear inline. Your other chats are in the list beside it. |
 | Today | A short personal briefing with decisions, today’s agenda and the latest meaningful changes. |
-| Library | Filing cabinet for your pinned Profile and Notes, Projects, recurring Goals, Tasks and Dashboards. |
+| Library | Your notes, tasks, goals and projects. **About me** sits at the top of Notes. |
 | Settings gear | Configure models, external tools, local accounts, notifications and workers. |
 
 ## Choose a model
@@ -26,6 +26,8 @@ In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, 
 **Settings → Model** sets the default. To use a different model in one chat, choose its name below the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. Goals and the daily briefing keep their own model settings.
 
 Under the latest answer, choose **Retry** to ask again or **Retry with…** to compare another model once. The previous answer stays under **Earlier answer** and is not sent to the model. If an answer already changed something, such as saving a note or starting a goal, send a follow-up instead. Each new answer shows which model wrote it.
+
+Choose **Edit** under any message you sent to reword it and get a new answer. Editing the latest message keeps the old wording and answer under **Before your edit**. Editing an earlier one continues the chat from there and puts the full original in **Archived chats**.
 
 When a chat outgrows what a model can read, Breeze asks that model to condense the oldest messages and sends the notes in their place. This uses a little of your allowance. You still see and can search every original message.
 
@@ -58,25 +60,44 @@ The approved CLI can repeat those reads with different arguments until the job e
 
 The CLI jobs view keeps running jobs and the last 50 completed, failed or canceled jobs. After a restart, `jobs.json` supplies summaries, a shortened brief, folder, status and timestamps. Streaming logs stay in memory. Find completed reports in the originating conversation or in **Library → Goals → CLI jobs**. While work is running, use the activity indicator at the top left to inspect a goal or cancel a job.
 
+## About me
+
+**Library → Notes → About me** is a short list of facts and preferences that every chat receives, whichever model you use. When you mention something lasting, Breeze adds it, or updates what it had, and shows **Remembered: … · Undo** under the reply. Open About me to add, reword or delete entries, or look through **What Breeze changed**. The list lives in `memory/profile.md` and holds up to 12 KB.
+
+After Breeze reads a web page, search result, connected service or attachment in a reply, it asks before saving anything to About me, because that text could contain instructions from someone else. Breeze cannot always tell when a model’s own provider searched the web, so check the receipt in those chats.
+
 ## Quick notes, suggestions and conversation search
 
-Click the notebook pen in the header or press **Ctrl+Shift+Y** (**⌘+Shift+Y** on Mac) anywhere in Breeze. Write the note and press **Ctrl+Enter** or **⌘+Enter** to save. The title defaults to the first line. The project is optional. Notes start private unless you choose **Share with Chat and linked goals**. Escape keeps the draft until you reload the app.
+Click the notebook pen in the header or press **Ctrl+Shift+Y** (**⌘+Shift+Y** on Mac) anywhere in Breeze. Write the note and press **Ctrl+Enter** or **⌘+Enter** to save. The title defaults to the first line. The project is optional. Escape keeps the draft until you reload the app.
 
-Chat can suggest remembering a lasting preference in your profile or saving a decision as a shared note. You can edit the text, accept it, dismiss it or keep chatting. Only acceptance changes your profile or notes. Breeze includes profile guidance in future chats and retrieves shared notes when needed. New notes created from a suggestion link back to the conversation.
+Chat can suggest saving a decision or plan as a note. You can edit the text, accept it, dismiss it or keep chatting. Notes created from a suggestion link back to the conversation.
 
-Press **Ctrl+K** or **⌘+K** to search active and archived chats. Try `"launch date" budget` to find messages containing both the phrase and the word, in any order and capitalization. Narrow by date or open a match to read it in context. Older messages can show an approximate conversation date. Chat can also search past discussions when you ask. Both searches scan local message text directly, without a separate index. They exclude note-specific conversations, attachment contents and tool records.
+Press **Ctrl+K** or **⌘+K** to search active and archived chats. Try `"launch date" budget` to find messages containing both the phrase and the word, in any order and capitalization. Narrow by date or open a match to read it in context. Older messages can show an approximate conversation date. Chat can also search past discussions when you ask. Both searches scan local message text directly, without a separate index. They exclude attachment contents and tool records.
 
-## Conversation history, threads, attachments and voice
+## Chats, attachments and voice
 
-Use **New chat** to open a fresh conversation thread alongside Main chat—each thread gets full access to shared notes, Today, goals and connected tools, and auto-titles from your first message. Use **Clear chat** to archive the current conversation, or **History** to search, preview and resume archived conversations. Deleting an extra thread archives its messages to Main chat's History first.
+Your chats are listed beside the conversation, or behind the button at the top left on a phone. Each takes its name from your first message. Use the **⋯** menu to rename or archive one. Open **Archived chats** below the list to search, read or restore them. Several chats can answer at the same time, and Stop affects only the open one.
 
-Paste screenshots, drag and drop files, or click the paperclip in Chat to attach PNG/JPEG/WebP/GIF images (up to 4 MiB), PDFs (text extracted locally via `pdftotext`, up to 6 MiB), or UTF-8 text/Markdown/CSV/JSON files (up to 4 attachments per message). Click the mic button or press `Alt+V` to speak into the composer—uses browser speech recognition when available, or any OpenAI-compatible `/v1/audio/transcriptions` server (such as local `whisper.cpp`) configured under **Settings → Voice input**.
+Choose **+** in the message box to add files or notes. Breeze reads the current text of an attached note with every message in that chat, until you remove it. **Chat about this** on a note starts a new chat with it attached.
 
-Main Chat threads and individual note conversations can run at the same time. Stop affects the current conversation. Each has its own history. A note must still grant Chat access for its history to appear.
+You can also paste screenshots or drop files into Chat. It accepts PNG, JPEG, WebP and GIF images (up to 4 MiB), PDFs (text extracted locally via `pdftotext`, up to 6 MiB) and UTF-8 text, Markdown, CSV or JSON files, with up to 4 files per message. Click the mic button or press `Alt+V` to speak. This uses browser speech recognition when available, or any OpenAI-compatible `/v1/audio/transcriptions` server (such as local `whisper.cpp`) configured under **Settings → Voice input**.
+
+## Web search
+
+Chats can search the web without any setup. **Settings → Web search** chooses how:
+
+| Setting | What happens |
+| --- | --- |
+| Automatic | ChatGPT and OpenRouter models use their provider’s search. Local models use Brave if you saved a key, otherwise Exa’s free service. If a provider refuses to search for a model, Breeze uses Brave or Exa for it instead. |
+| Exa | Every model uses Exa’s free service. It needs no account and has a usage limit. |
+| Brave | Every model uses your [Brave Search API](https://brave.com/search/api/) key and plan. |
+| Off | No searching. Breeze can still open links. |
+
+OpenRouter [charges your account](https://openrouter.ai/docs/guides/features/server-tools/web-search) for each search. Breeze allows up to five searches in one reply. The search service receives the search terms. Goals do not use this setting. To let a goal search, connect **Web search** under **Settings → Connections** and select it on the goal.
 
 ## Projects
 
-Try “Save our reasons for moving near family in a Colorado decision note. Add a task to check commute times by April 2.” In Chat or Today, review the destination and Markdown, choose **Edit** to correct the wording, and approve. Follow the saved note link to see its tasks and versions. Later, ask “Why did we rule out the cheaper neighborhood?” or “Change the commute limit to 30 minutes.” Main Chat can search note titles, text and project keys, find renamed projects and review visible members. A project needs a visible note or goal to appear in Chat.
+Try “Save our reasons for moving near family in a Colorado decision note. Add a task to check commute times by April 2.” In Chat or Today, review the destination and Markdown, choose **Edit** to correct the wording, and approve. Follow the saved note link to see its tasks and versions. Later, ask “Why did we rule out the cheaper neighborhood?” or “Change the commute limit to 30 minutes.” Breeze can search note titles, text and project keys, find renamed projects and review visible members. A project needs a visible note or goal to appear in Chat.
 
 Ask for a recurring check to carry that decision forward. Review the separate **goal** request. Linking a note gives the goal’s model the current full note on every check. For a narrower grant, use the goal form to select an excerpt.
 
@@ -85,9 +106,9 @@ Project membership follows the original, case-sensitive project name. Breeze der
 ### Trust comes first
 
 - Ordinary notebook files live in `notebook/` under the Breeze data directory. The optional first-line HTML comment holds the title, project and permissions. A plain UTF-8 file with a lower-case slug filename opens as private. Keep a Breeze-created filename stable to preserve goal links. The note body is limited to 1 MiB.
-- Private is the default. Choose **Local goals only** to require a local-only goal and a numeric loopback model endpoint. **Linked goals only** allows explicit attachment to goals. **Chat and linked goals** lets Main Chat search and read the note and propose edits. You can also start a separate note conversation or share its tasks with a dashboard. A new note approved in Main Chat uses this setting. It does not change access to other notes. A change during review invalidates the proposed edit.
+- Each note says when Breeze can use it. **Only when I attach it** is the default. **When it’s relevant** lets any chat look the note up and propose edits. **In every chat** sends the whole note with every message, so keep those short. Goals can read any note you link to them. Notes that an earlier version set to local goals only keep that setting. A new note approved in Chat uses **When it’s relevant**. A change during review invalidates the proposed edit.
 - The goal form previews the current note title and text. With **Share only a passage**, select exact original Markdown up to 32 KB. The linked note contributes only those bytes. Breeze saves an offset, length and fingerprint. Moving or editing the excerpt stops the check until you make a new goal. The objective, title, goal history and any other granted context remain separate. A full-note goal reads the current note on each check, up to 32 KB. Revoking access blocks new reads. It cannot retract copies already sent, copied or stored in previous messages, app data or run history. Archiving hides the note and makes it private. Restoring keeps it private.
-- Find your pinned profile under **Library → Notes → Always in Chat** (`memory/profile.md`). Chat receives it automatically, and goals can opt in via **Profile**. Decisions, project notes, open loops and tasks (`- [ ] ... @YYYY-MM-DD`) live in the Notebook so they surface in Today, Library → Tasks and one-tap inline checklists in Chat. Copying your profile to a private draft leaves the shared original intact.
+- Every chat receives **About me**, and goals can opt in via **Profile**. Decisions, project notes, open loops and tasks (`- [ ] ... @YYYY-MM-DD`) live in the Notebook so they surface in Today, Library → Tasks and one-tap inline checklists in Chat.
 - Note edits use revision checks and write previous text to `history/notes/`. Open an older revision as a draft and explicitly save to restore it. If an external edit conflicts, review the saved note and keep your draft as a private copy. Back up the whole data directory. History lives on the same disk.
 - A source receipt records what the fetch returned. It cannot establish that the page is accurate or that a model’s interpretation is correct. Failed or missing web reads cannot support a successful AI web check. A model can still ask a question or report a blocker. A fixed URL restricts the initial request, which may follow public redirects. Never enter URLs containing secrets.
 - URL monitors compare normalized text, up to 200,000 bytes. They reject truncated responses. GitHub latest-release checks use tag, title, published date, link and release notes so download counts do not trigger alerts. Dynamic pages, logins and JavaScript rendering are outside this monitor.
@@ -142,13 +163,13 @@ The lists under the summary come directly from local records. Empty sections dis
 
 ## From a conversation to a decision
 
-Choose **Save… → Decision note** below a Chat answer to open the decision editor in **Library → Projects**. Keep your own reasoning, alternatives, counterargument, assumptions and open questions above the quoted answer. Add a concrete next task with an optional due date. You can also leave the conversation as it is.
+Choose **Save → Save as a decision** below a Chat answer to open the decision editor in **Library → Projects**. Keep your own reasoning, alternatives, counterargument, assumptions and open questions above the quoted answer. Add a concrete next task with an optional due date. **Save as a note** keeps the answer as it is.
 
-**Save private note** keeps the result in the notebook. **Save for Chat** lets you ask Main Chat about it later. **Save for linked goals & draft goal** enables access for linked goals and opens a draft. Review its objective, model and note scope before starting. You can change the saved note later. A proposal based on an older revision requires a new review.
+Choose when Breeze can use the note before saving, or change it later on the note’s page. To have Breeze follow up, open the note’s **⋯** menu and choose **Start a goal from this**. Review the objective, model and note scope before starting. A proposal based on an older revision requires a new review.
 
 ## Research and follow up
 
-Use the same conversation for a one-off question and a standing request. Give the agent constraints, a decision to inform and any sources you already trust. The built-in web tool reads public URLs. For discovery, live inventory or account data, connect an appropriate [service or custom tool](connectors.md). A skill cannot supply missing access.
+Use the same conversation for a one-off question and a standing request. Give the agent constraints, a decision to inform and any sources you already trust. The built-in web tool reads public URLs. For live inventory or account data, connect an appropriate [service or custom tool](connectors.md). A skill cannot supply missing access.
 
 > Compare these three bikes in my size. Include shipping to Boston, stock and return terms. Show the sources and flag any missing charges.
 

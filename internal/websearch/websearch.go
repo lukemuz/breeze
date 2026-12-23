@@ -26,9 +26,10 @@ const (
 )
 
 var (
-	ErrLimit = errors.New("the free search limit was reached. Try again later, or add a Brave key in Settings → Web search")
-	ErrKey   = errors.New("Brave rejected the search key. Check it in Settings → Web search")
-	errQuery = errors.New("search for something under 400 characters")
+	ErrLimit  = errors.New("the free search limit was reached. Try again later, or add a Brave key in Settings → Web search")
+	ErrKey    = errors.New("Brave rejected the search key. Check it in Settings → Web search")
+	errFailed = errors.New("web search failed")
+	errQuery  = errors.New("search for something under 400 characters")
 )
 
 type Client struct {
@@ -44,10 +45,16 @@ func (c Client) Search(ctx context.Context, query string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	search := c.exa
 	if c.BraveKey != "" {
-		return c.brave(ctx, query)
+		search = c.brave
 	}
-	return c.exa(ctx, query)
+	out, err := search(ctx, query)
+	// Both services drop the odd request. Limits and bad keys do not recover.
+	if errors.Is(err, errFailed) && ctx.Err() == nil {
+		out, err = search(ctx, query)
+	}
+	return out, err
 }
 
 func (c Client) do(req *http.Request) (*http.Response, error) {
@@ -57,14 +64,14 @@ func (c Client) do(req *http.Request) (*http.Response, error) {
 		if ctxErr := req.Context().Err(); errors.Is(ctxErr, context.Canceled) {
 			return nil, ctxErr
 		}
-		return nil, errors.New("web search is unreachable right now")
+		return nil, fmt.Errorf("%w: the service is unreachable", errFailed)
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
 		if res.StatusCode == http.StatusTooManyRequests {
 			return nil, ErrLimit
 		}
-		return nil, fmt.Errorf("web search failed (HTTP %d)", res.StatusCode)
+		return nil, fmt.Errorf("%w (HTTP %d)", errFailed, res.StatusCode)
 	}
 	return res, nil
 }
@@ -112,7 +119,7 @@ func (c Client) exa(ctx context.Context, query string) (string, error) {
 		if strings.Contains(strings.ToLower(text), "rate limit") {
 			return "", ErrLimit
 		}
-		return "", errors.New("web search returned no usable result")
+		return "", fmt.Errorf("%w: no usable result", errFailed)
 	}
 	return text, nil
 }
@@ -145,7 +152,7 @@ func (c Client) brave(ctx context.Context, query string) (string, error) {
 		}
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxBody)).Decode(&reply); err != nil {
-		return "", errors.New("web search returned no usable result")
+		return "", fmt.Errorf("%w: no usable result", errFailed)
 	}
 	if len(reply.Web.Results) == 0 {
 		return "No results. Try different words.", nil

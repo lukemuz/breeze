@@ -156,6 +156,12 @@ func (e *Engine) editTurn(ctx context.Context, s *luft.Session, id, text string,
 	if short, _ := luft.GetState[condensed](s, "condensed"); short.Through > at {
 		_ = luft.SetState(s, "condensed", condensed{})
 	}
+	// An automatic title follows the first message. A chosen one stays.
+	if first := slices.IndexFunc(s.History, func(m luft.Message) bool { return isUserTurn(m) }); first == at {
+		if title, _ := luft.GetState[string](s, "title"); title == threadTitleFromMessage(s.History[at]) {
+			_ = luft.SetState(s, "title", "")
+		}
+	}
 	s.History[at] = edited
 	return at, nil
 }
