@@ -12,7 +12,6 @@ import {
   MAIN_SESSION,
   type AttachmentInput,
   type BreezeState,
-  type GoalCreate,
   type ModelChoice,
   type WireEvent,
 } from './lib/api';
@@ -22,7 +21,7 @@ import { openedPath, renewPush } from './lib/push';
 import { chatTitle } from './lib/notes';
 import { ChatView } from './views/ChatView';
 import { TodayView, type TodayActions } from './views/TodayView';
-import { GoalsView } from './views/GoalsView';
+import { OngoingView } from './views/OngoingView';
 import { ArtifactsView } from './views/ArtifactsView';
 import { SettingsView } from './views/SettingsView';
 
@@ -30,9 +29,10 @@ import { NotesView } from './views/NotesView';
 import { WorkspaceContext, useNotebook } from './lib/workspace';
 
 import { ProjectsView } from './views/ProjectsView';
-type Tab = 'tasks' | 'projects' | 'notes' | 'chat' | 'today' | 'goals' | 'artifacts' | 'settings';
+type Tab = 'tasks' | 'projects' | 'notes' | 'chat' | 'today' | 'ongoing' | 'artifacts' | 'settings';
 
 const LAST_CHAT = 'breeze.chat';
+const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove', 'focus'] as const;
 
 export default function App({ connection, setConnection }: { connection: Connection; setConnection: (c: Connection) => void }) {
   const client = useMemo(() => new BreezeClient(connection.url, connection.token), [connection]);
@@ -43,7 +43,6 @@ export default function App({ connection, setConnection }: { connection: Connect
   useEffect(() => {
     if (inLibrary) setShelf(tab);
   }, [tab, inLibrary]);
-  const [seed, setSeed] = useState<GoalCreate | null>(null);
   const [decision, setDecision] = useState<{ text: string; project?: string } | null>(null);
   const [selection, setSelection] = useState({ id: '' });
   const [connectionRevision, setConnectionRevision] = useState(0);
@@ -57,6 +56,9 @@ export default function App({ connection, setConnection }: { connection: Connect
   const [wsConnected, setWsConnected] = useState(false);
   const [connError, setConnError] = useState<{ message: string; unauthorized: boolean } | null>(null);
   const [toast, setToast] = useState('');
+  // When someone last did something here, to the nearest few seconds.
+  const [here, setHereAt] = useState(() => Date.now());
+  const setHere = useCallback((at: number) => setHereAt((old) => (at - old > 5000 ? at : old)), []);
 
   const [draft, setDraft] = useState('');
   const [activity, setActivity] = useState('');
@@ -67,8 +69,6 @@ export default function App({ connection, setConnection }: { connection: Connect
 
   const [selectedSlug, setSelectedSlug] = useState('');
   const [artifactRev, setArtifactRev] = useState(1);
-  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
-  const [goalsVersion, setGoalsVersion] = useState(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -144,11 +144,10 @@ export default function App({ connection, setConnection }: { connection: Connect
       if (msg.seq && lastSeq && msg.seq !== lastSeq + 1) {
         refreshState();
         void book.reload();
-        setGoalsVersion((n) => n + 1);
       }
       if (msg.seq) lastSeq = msg.seq;
-      // Streaming events belong to a chat session. Goal runs never emit them,
-      // and events for other sessions are not ours to render.
+      // Streaming events belong to a chat session. Events for
+      // other sessions are not ours to render.
       const isChatEvent = ['token', 'tool_start', 'tool_end', 'turn_done', 'turn_error'].includes(msg.type);
       if (isChatEvent && msg.session_id !== session) return;
       switch (msg.type) {
@@ -187,12 +186,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           if (msg.text) showToast(`Updated ${msg.text}`);
           refreshState();
           break;
-        case 'goal_run':
-          setGoalsVersion((n) => n + 1);
-          refreshState();
-          break;
         case 'state_changed':
-          if (msg.goal_id) setGoalsVersion((n) => n + 1);
           refreshState();
           break;
         case 'approval':
@@ -219,7 +213,6 @@ export default function App({ connection, setConnection }: { connection: Connect
         setWsConnected(true);
         refreshState();
         void book.reload();
-        setGoalsVersion((n) => n + 1);
       };
       ws.onmessage = (ev) => {
         try {
@@ -235,7 +228,17 @@ export default function App({ connection, setConnection }: { connection: Connect
       };
       ws.onerror = () => socket.close();
     };
+    // Tells Breeze someone is here, so it does not also send a notification.
+    let told = 0;
+    const onActivity = () => {
+      setHere(Date.now());
+      if (Date.now() - told < 30000 || ws?.readyState !== WebSocket.OPEN) return;
+      told = Date.now();
+      ws.send('here');
+    };
+    for (const type of ACTIVITY) window.addEventListener(type, onActivity, { passive: true });
     const onVisibility = () => {
+      if (!document.hidden) setHere(Date.now());
       if (retry) clearTimeout(retry);
       const old = ws;
       ws = null;
@@ -250,7 +253,6 @@ export default function App({ connection, setConnection }: { connection: Connect
       if (!document.hidden && ws?.readyState !== WebSocket.OPEN) {
         refreshState();
         void book.reload();
-        setGoalsVersion((n) => n + 1);
       }
     }, 5000);
     return () => {
@@ -259,6 +261,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       snapshot.current++;
       clearInterval(poll);
       if (retry) clearTimeout(retry);
+      for (const type of ACTIVITY) window.removeEventListener(type, onActivity);
       document.removeEventListener('visibilitychange', onVisibility);
       ws?.close();
     };
@@ -289,17 +292,13 @@ export default function App({ connection, setConnection }: { connection: Connect
     [refreshState, showToast],
   );
 
-  // Notifications lead to /?chat=<id>, /?goal=<id> or /?view=today.
+  // Notifications lead to /?chat=<id> or /?view=today.
   const openPath = useCallback(
     (path: string) => {
       const params = new URL(path, window.location.origin).searchParams;
       const chat = params.get('chat');
-      const goal = params.get('goal');
       if (chat) openChat(chat);
-      else if (goal) {
-        setSelectedGoalId(goal);
-        setTab('goals');
-      } else if (params.get('view') === 'today') setTab('today');
+      else if (params.get('view') === 'today') setTab('today');
     },
     [openChat],
   );
@@ -365,6 +364,16 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
 
   const threads = state?.threads ?? [];
+  const unread = threads.filter((t) => t.unread).length;
+  // A chat counts as read once it is on screen and someone is there.
+  const reading = tab === 'chat' && state?.session_id === session && !!threads.find((t) => t.id === session)?.unread;
+  useEffect(() => {
+    if (!reading || document.hidden || Date.now() - here > 120000) return;
+    client.follow(session, 'read').then(refreshState, () => {});
+  }, [reading, here, client, session, refreshState]);
+  useEffect(() => {
+    if (state) void navigator.setAppBadge?.(unread).catch(() => {});
+  }, [unread, !state]);
   const newChat = async () => {
     const unused = threads.find((t) => t.empty && !composers[t.id]);
     if (unused) return openChat(unused.id);
@@ -397,11 +406,6 @@ export default function App({ connection, setConnection }: { connection: Connect
     setApprovalBusy(false);
   };
 
-  const openGoal = (id: string) => {
-    setSeed(null);
-    setSelectedGoalId(id);
-    setTab('goals');
-  };
   const openArtifact = (slug?: string) => {
     if (slug) {
       setSelectedSlug(slug);
@@ -412,21 +416,7 @@ export default function App({ connection, setConnection }: { connection: Connect
 
   const todayActions: TodayActions = {
     resolveApproval,
-    answerGoal: (id, answer) => attempt(() => client.answerGoal(id, answer), 'Thanks, picking it back up'),
     cancelJob: (id) => void attempt(() => client.cancelJob(id), 'Job canceled'),
-    openGoal,
-  };
-
-  const createGoal = async (g: GoalCreate): Promise<string | null> => {
-    try {
-      const res = await client.createGoal(g);
-      showToast(g.daily_at ? 'Scheduled daily at ' + g.daily_at : 'Goal started. First check is running.');
-      refreshState();
-      return res.goal.id;
-    } catch (err) {
-      showToast(errorMessage(err, 'Could not create goal'));
-      return null;
-    }
   };
 
   const refreshArtifact = (slug: string) =>
@@ -450,8 +440,6 @@ export default function App({ connection, setConnection }: { connection: Connect
     setDecision(null);
     setShelf('notes');
     setConnectionRevision((n) => n + 1);
-    setSelectedGoalId(null);
-    setSeed(null);
     setDraft('');
     setActivity('');
     setSelectedSlug('');
@@ -460,14 +448,13 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
 
   const pendingApprovals = (state?.approvals ?? []).filter((a) => a.status === 'pending');
-  const needsUser = (state?.goals ?? []).filter((g) => g.status === 'needs_user');
   const artifacts = state?.artifacts ?? [];
-  const attention = pendingApprovals.length + needsUser.length + (state?.goals.filter((g) => g.status === 'waiting_approval').length || 0);
+  const attention = pendingApprovals.length;
 
   const libraryTabs: { id: Tab; label: string }[] = [
     { id: 'notes', label: 'Notes' },
     { id: 'tasks', label: 'Tasks' },
-    { id: 'goals', label: 'Goals' },
+    { id: 'ongoing', label: 'Ongoing' },
     { id: 'projects', label: 'Projects' },
   ];
   if (artifacts.length || tab === 'artifacts') libraryTabs.push({ id: 'artifacts', label: 'Dashboards' });
@@ -478,6 +465,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     onNew: () => void newChat(),
     onRename: (id: string, title: string) => attempt(() => client.renameThread(id, title)),
     onArchive: (id: string) => void archiveChat(id),
+    onOngoing: () => setTab('ongoing'),
   };
 
   const navItems = [
@@ -497,16 +485,11 @@ export default function App({ connection, setConnection }: { connection: Connect
           setDecision({ text });
           setTab('projects');
         },
-        openGoal,
+        openChat,
         refresh: refreshState,
         settings: () => setTab('settings'),
         showVersion: (message) => void attempt(() => client.showVersion(session, message)),
         discuss: (n) => void discuss(n),
-        newGoal: (g) => {
-          setSeed(g);
-          setSelectedGoalId(null);
-          setTab('goals');
-        },
       }}
     >
       <div className="flex h-full w-full bg-[#0d0e11] text-zinc-100">
@@ -531,6 +514,11 @@ export default function App({ connection, setConnection }: { connection: Connect
                   >
                     <Icon className={'hidden size-4 sm:block ' + (active ? 'text-amber-300' : '')} />
                     {label}
+                    {id === 'chat' && !active && unread > 0 && (
+                      <span className="size-1.5 rounded-full bg-sky-400" title={`${unread} unread`}>
+                        <span className="sr-only">{unread} unread</span>
+                      </span>
+                    )}
                     {id === 'today' && attention > 0 && (
                       <span className="size-1.5 rounded-full bg-amber-400" title={`${attention} pending decisions`}>
                         <span className="sr-only">{attention} pending decisions</span>
@@ -618,7 +606,12 @@ export default function App({ connection, setConnection }: { connection: Connect
                     className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2 hover:bg-white/5"
                     onClick={() => setDrawer(true)}
                   >
-                    <PanelLeft size={18} className="shrink-0 text-zinc-400" />
+                    <span className="relative shrink-0">
+                      <PanelLeft size={18} className="text-zinc-400" />
+                      {threads.some((t) => t.id !== session && (t.unread || t.asking)) && (
+                        <span role="img" aria-label="Other chats have news" className="absolute -top-1 -right-1 size-2 rounded-full bg-sky-400" />
+                      )}
+                    </span>
                     <span className="truncate">{chatTitle(threads.find((t) => t.id === session))}</span>
                   </button>
                   <button
@@ -653,7 +646,6 @@ export default function App({ connection, setConnection }: { connection: Connect
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
                   onCancelJob={todayActions.cancelJob}
                   onResolveApproval={resolveApproval}
-                  onAnswerGoal={todayActions.answerGoal}
                   onOpenToday={() => setTab('today')}
                 />
               </div>
@@ -665,20 +657,8 @@ export default function App({ connection, setConnection }: { connection: Connect
           </div>
           {tab === 'today' && <TodayView offline={!!connError} state={state} actions={todayActions} approvalBusy={approvalBusy} />}
 
-          {tab === 'goals' && (
-            <GoalsView
-              seed={seed}
-              clearSeed={() => setSeed(null)}
-              client={client}
-              goals={state?.goals ?? []}
-              workers={state?.workers ?? []}
-              jobs={state?.jobs ?? []}
-              workspaceRoot={state?.settings.workspace_root ?? ''}
-              selectedId={selectedGoalId}
-              onSelect={setSelectedGoalId}
-              goalsVersion={goalsVersion}
-              notify={showToast}
-              onCreate={createGoal}
+          {tab === 'ongoing' && (
+            <OngoingView
               onRunWorker={(worker, prompt, workDir) => attempt(() => client.runWorker(worker, prompt, workDir), `Started ${worker}`)}
               onCancelJob={todayActions.cancelJob}
             />

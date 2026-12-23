@@ -23,6 +23,7 @@ import { Markdown } from '../components/Markdown';
 import { chatDefaults } from '../lib/connections';
 import { ManageUsage } from '../components/ChatGPT';
 import { SaveSuggestion } from '../components/SaveSuggestion';
+import { FollowBar, WakeDivider } from '../components/Follow';
 import { ChatSurfaces } from '../components/ChatSurfaces';
 import { ToolPicker } from '../components/ToolPicker';
 import { ModelPicker } from '../components/ModelPicker';
@@ -84,7 +85,7 @@ function readFileAsAttachment(file: File): Promise<PendingAttachment> {
 
 function Activity({ calls }: { calls: ChatMessage[] }) {
   const w = useWorkspace();
-  const { notes, goals, dashboards } = activityTargets(calls);
+  const { notes, dashboards } = activityTargets(calls);
   const failed = calls.filter((c) => c.tool_error).length;
   const summary =
     calls.length === 1 ? calls[0].body : calls.length + ' tool calls' + (failed ? ' · ' + failed + ' declined or failed' : '');
@@ -109,13 +110,6 @@ function Activity({ calls }: { calls: ChatMessage[] }) {
         .map((n) => (
           <button type="button" key={n.id} className="text-left text-amber-300" onClick={() => w.openNote(n.id)}>
             {n.title} →
-          </button>
-        ))}
-      {w.state?.goals
-        .filter((g) => goals.has(g.id))
-        .map((g) => (
-          <button type="button" key={g.id} className="text-left text-amber-300" onClick={() => w.openGoal(g.id)}>
-            {g.title} →
           </button>
         ))}
       {w.state?.artifacts
@@ -218,7 +212,6 @@ export function ChatView({
   onStop,
   onCancelJob,
   onResolveApproval,
-  onAnswerGoal,
   onOpenToday,
 }: {
   messages: ChatMessage[];
@@ -240,7 +233,6 @@ export function ChatView({
   onStop: () => void;
   onCancelJob: (id: string) => void;
   onResolveApproval: (id: string, approved: boolean, edit?: string) => void;
-  onAnswerGoal: (id: string, answer: string) => Promise<boolean>;
   onOpenToday: () => void;
 }) {
   const w = useWorkspace();
@@ -310,6 +302,8 @@ export function ChatView({
   };
   const lastQuestion = messages.filter((m) => m.role === 'user').at(-1)?.id;
   const last = rows.at(-1);
+  // There is no question to answer again after a message Breeze started.
+  const woke = messages.filter((m) => m.role === 'user' || m.role === 'wake').at(-1)?.role === 'wake';
   const unanswered = !busy && !!last && !Array.isArray(last) && last.role === 'user';
   return (
     <div
@@ -337,6 +331,7 @@ export function ChatView({
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
+        {w.state?.chat_follow && <FollowBar chat={w.state.session_id} follow={w.state.chat_follow} asking={approvals.length > 0} />}
         <ChatTranscript sent={sent} empty={empty}>
             {empty && (
               <div className="space-y-4 text-center">
@@ -350,7 +345,7 @@ export function ChatView({
                   <p className="text-sm text-zinc-400">
                     {provider === 'mock'
                       ? 'Demo mode · replies and checks are simulated.'
-                      : 'Think through a decision, look something up, or ask me to keep watch.'}
+                      : 'Think through a decision, look something up, or ask me to keep an eye on something.'}
                   </p>
                 )}
               </div>
@@ -370,13 +365,13 @@ export function ChatView({
                       <ChatSurfaces
                         surfaces={turnSurfaces}
                         artifactRev={artifactRev}
-                        onAnswerGoal={onAnswerGoal}
                         onOpenToday={onOpenToday}
                       />
                     )}
                   </div>
                 );
               }
+              if (m.role === 'wake') return <WakeDivider key={m.id} at={m.created_at} />;
               if (m.role === 'user')
                 return <UserMessage key={m.id} message={m} latest={m.id === lastQuestion} busy={busy || unconfigured} onEdit={(text) => edit(m.id, text)} />;
               const report = reports.get(m.id);
@@ -386,7 +381,7 @@ export function ChatView({
                   <ReplyActions
                     message={m}
                     versions={answers.get(m.id)}
-                    latest={!report && idx === rows.length - 1}
+                    latest={!report && !woke && idx === rows.length - 1}
                     busy={busy || unconfigured}
                     onRetry={retry}
                   >
@@ -421,7 +416,6 @@ export function ChatView({
                     <ChatSurfaces
                       surfaces={turnSurfaces}
                       artifactRev={artifactRev}
-                      onAnswerGoal={onAnswerGoal}
                       onOpenToday={onOpenToday}
                     />
                   )}

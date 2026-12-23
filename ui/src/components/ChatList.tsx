@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, MoreHorizontal, Pencil, Search, SquarePen, X } from 'lucide-react';
+import { Archive, MoreHorizontal, Pencil, Repeat, Search, SquarePen, X } from 'lucide-react';
 import type { ChatThread } from '../lib/api';
 import { relativeTime } from '../lib/format';
+import { followStatus } from '../lib/follow';
 import { chatTitle, visibleChats } from '../lib/notes';
 import { ChatArchives } from './ChatArchives';
 import { Menu } from './Menu';
@@ -13,6 +14,7 @@ export interface ChatListProps {
   onNew: () => void;
   onRename: (id: string, title: string) => Promise<boolean>;
   onArchive: (id: string) => void;
+  onOngoing: () => void;
 }
 
 function Row({
@@ -21,7 +23,7 @@ function Row({
   onOpen,
   onRename,
   onArchive,
-}: { thread: ChatThread; active: boolean } & Omit<ChatListProps, 'threads' | 'active' | 'onNew'>) {
+}: { thread: ChatThread; active: boolean } & Omit<ChatListProps, 'threads' | 'active' | 'onNew' | 'onOngoing'>) {
   const [name, setName] = useState<string>();
   const title = chatTitle(thread);
   if (name !== undefined)
@@ -58,7 +60,25 @@ function Row({
         onClick={() => onOpen(thread.id)}
       >
         {thread.busy && <span role="img" aria-label="Working" className="size-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" />}
-        <span className={'min-w-0 flex-1 truncate ' + (active ? 'text-zinc-50' : 'text-zinc-300')}>{title}</span>
+        {!thread.busy && thread.unread && !active && <span role="img" aria-label="Unread" className="size-2 shrink-0 rounded-full bg-sky-400" />}
+        <span
+          className={
+            'min-w-0 flex-1 truncate ' + (active ? 'text-zinc-50' : thread.unread ? 'font-semibold text-zinc-50' : 'text-zinc-300')
+          }
+        >
+          {title}
+        </span>
+        {thread.asking && <span className="shrink-0 text-xs text-amber-300">Needs you</span>}
+        {thread.follow && (
+          <span title={followStatus(thread.follow)} className="shrink-0">
+            <Repeat
+              size={13}
+              role="img"
+              aria-label={'Keeps going. ' + followStatus(thread.follow)}
+              className={thread.follow.paused ? 'text-zinc-600' : 'text-amber-300/80'}
+            />
+          </span>
+        )}
         {!thread.empty && <span className="shrink-0 text-xs text-zinc-500">{relativeTime(thread.updated_at).replace(/^just | ago$/, '')}</span>}
       </button>
       {!thread.empty ? (
@@ -80,6 +100,7 @@ function Row({
 }
 
 export function ChatList(props: ChatListProps) {
+  const following = props.threads.filter((t) => t.follow).length;
   const link = 'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-300 hover:bg-white/5 lg:min-h-9';
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
@@ -89,6 +110,11 @@ export function ChatList(props: ChatListProps) {
       <a href="#search" className={link} title="Search chats (Ctrl or ⌘ + K)">
         <Search size={16} className="text-zinc-500" /> Search
       </a>
+      {following > 0 && (
+        <button type="button" className={link} onClick={props.onOngoing}>
+          <Repeat size={16} className="text-zinc-500" /> Ongoing <span className="ml-auto text-xs text-zinc-500">{following}</span>
+        </button>
+      )}
       <nav aria-label="Chats" className="mt-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto border-t border-white/5 pt-2">
         {visibleChats(props.threads, props.active).map((t) => (
           <Row
@@ -137,7 +163,7 @@ export function ChatDrawer({ open, onClose, ...props }: ChatListProps & { open: 
               <X size={18} />
             </button>
           </div>
-          <ChatList {...props} onOpen={then(props.onOpen)} onNew={then(props.onNew)} />
+          <ChatList {...props} onOpen={then(props.onOpen)} onNew={then(props.onNew)} onOngoing={then(props.onOngoing)} />
         </div>
       )}
     </dialog>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aboutLines, accessFor, chatTitle, editAbout, inChat, sharing, visibleChats } from '../src/lib/notes.ts';
+import { aboutLines, chatTitle, editAbout, inChat, sharing, visibleChats } from '../src/lib/notes.ts';
 
 const about = '# About\n\n- Vegetarian\n* Lives in Lisbon\nPlain line\n';
 
@@ -24,12 +24,9 @@ test('editing one fact leaves the others as written', () => {
   assert.equal(editAbout(about, undefined, '  '), about);
 });
 
-test('goal links do not show up as a sharing choice', () => {
+test('older access values show as a sharing choice', () => {
   assert.equal(sharing('selected'), 'private');
   assert.equal(sharing('always'), 'always');
-  assert.equal(accessFor('private', true), 'selected');
-  assert.equal(accessFor('private', false), 'private');
-  assert.equal(accessFor('general', true), 'general');
   assert.deepEqual(
     ['private', 'selected', 'local', 'general', 'always'].filter((access) => inChat({ access })),
     ['general', 'always'],

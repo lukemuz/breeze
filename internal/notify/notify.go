@@ -33,9 +33,11 @@ type Message struct {
 	Body  string
 	// Urgent notifications bypass quiet hours.
 	Urgent bool
-	// Path opens part of the app when tapped, such as "/?goal=g_123". A newer
+	// Path opens part of the app when tapped, such as "/?chat=main". A newer
 	// message with the same path replaces the older one.
 	Path string
+	// Unread is the number shown on the app icon, if any.
+	Unread int
 }
 
 var (
@@ -194,7 +196,7 @@ func (s *Service) deliver(ctx context.Context, m Message) (bool, error) {
 	saved := s.saved
 	saved.Devices = slices.Clone(saved.Devices)
 	s.mu.Unlock()
-	payload, err := json.Marshal(map[string]string{"title": truncate(m.Title, 120), "body": truncate(strings.ReplaceAll(m.Body, "**", ""), 500), "path": m.Path})
+	payload, err := json.Marshal(map[string]any{"title": truncate(m.Title, 120), "body": truncate(strings.ReplaceAll(m.Body, "**", ""), 500), "path": m.Path, "unread": m.Unread})
 	if err != nil {
 		return false, err
 	}

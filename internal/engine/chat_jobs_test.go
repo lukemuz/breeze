@@ -42,8 +42,8 @@ func TestChatJobLiveAndSavedReceipt(t *testing.T) {
 	}
 	e.onWorkerJobDone(MainSession, "Codex", workers.Job{ID: id, Status: workers.JobDone, Summary: "test report"}, nil)
 	report := e.BriefingReport(time.Now())
-	if len(report.Items) != 1 || report.Items[0].Kind != "update" || report.Items[0].Detail != "test report" || report.Items[0].Section != "" {
-		t.Fatalf("expected one saved job outside the daily briefing: %+v", report.Items)
+	if len(report.Items) != 1 || report.Items[0].Kind != "update" || report.Items[0].Detail != "Codex finished. test report" || report.Items[0].Chat != MainSession {
+		t.Fatalf("expected one report from its chat: %+v", report.Items)
 	}
 }
 
@@ -57,7 +57,7 @@ func TestChatJobRequiresSuccessfulDispatch(t *testing.T) {
 		{"delegate_codex", "Worker request was not approved and was not executed", false},
 		{"delegate_codex", receipt, true},
 		{"delegate_codex", "Dispatched background job invalid on Codex", false},
-		{"goal_read", receipt, false},
+		{"notebook_read", receipt, false},
 	} {
 		call := luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{
 			{Type: luft.TypeToolUse, Name: tc.name, ID: "call"},

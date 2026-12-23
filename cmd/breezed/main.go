@@ -28,7 +28,7 @@ func main() {
 	cwd, _ := os.Getwd()
 
 	addr := flag.String("addr", envOr("BREEZE_ADDR", "127.0.0.1:8787"), "HTTP listen address")
-	dataDir := flag.String("data", defaultData, "Directory for chats, memory, goals, settings and the API token")
+	dataDir := flag.String("data", defaultData, "Directory for chats, memory, settings and the API token")
 	workspace := flag.String("workspace", envOr("BREEZE_WORKSPACE", cwd), "Workspace root for CLI workers (first run only; change it later in Settings)")
 	token := flag.String("token", os.Getenv("BREEZE_TOKEN"), "Bearer token for /api/* (default: generated and stored in <data>/token)")
 	staticDir := flag.String("static", os.Getenv("BREEZE_STATIC_DIR"), "Optional directory containing the built web UI (ui/dist)")
@@ -44,7 +44,7 @@ func main() {
 		}
 	}
 
-	// Reserve the port before touching goal state. A second daemon must not
+	// Reserve the port before touching saved data. A second daemon must not
 	// mark running actions interrupted or dispatch scheduled checks.
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -112,7 +112,7 @@ func main() {
 	if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("breezed: listen: %v", err)
 	}
-	eng.Runner.Wait()
+	eng.Wait()
 	_ = eng.Chats.Close()
 }
 

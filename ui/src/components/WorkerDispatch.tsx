@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { JobItem, WorkerInfo } from '../../lib/api';
-import { JobCard, SectionTitle, cardClass, inputClass, primaryButton } from '../Cards';
+import type { JobItem, WorkerInfo } from '../lib/api';
+import { JobCard, SectionTitle, cardClass, inputClass, primaryButton } from './Cards';
 
 export function WorkerDispatch({
   workers,

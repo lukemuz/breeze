@@ -27,9 +27,8 @@ export function ProjectsView({
   const [tick, setTick] = useState(0);
   const project = all.find((p) => p.id === current) ?? all[0];
   const notes = w.notes.filter((n) => n.project === project?.name);
-  const goals = (w.state?.goals || []).filter((g) => project && g.project === project.name);
   const apps = w.state?.artifacts || [];
-  const names = JSON.stringify([w.notes.map((n) => n.project), w.state?.goals.map((g) => g.project)]);
+  const names = JSON.stringify(w.notes.map((n) => n.project));
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -124,7 +123,7 @@ export function ProjectsView({
             }}
           >
             <label className="block text-xs text-zinc-400">
-              {renaming.project ? 'New name' : 'Project name. Notes and goals with this project appear together.'}
+              {renaming.project ? 'New name' : 'Project name. Notes with this project appear together.'}
               <input
                 autoFocus
                 className={inputClass}
@@ -258,33 +257,12 @@ export function ProjectsView({
                 <TaskList notes={notes} />
               </section>
             )}
-            {!!goals.length && (
-              <section className={cardClass + ' space-y-3'}>
-                <SectionTitle>Goals</SectionTitle>
-                {goals.map((g) => (
-                  <div key={g.id} className="space-y-1 border-t border-white/5 pt-2">
-                    <button onClick={() => w.openGoal(g.id)} className="text-left">
-                      <strong>{g.title}</strong> · {g.status.replaceAll('_', ' ')}
-                      <p className="text-xs text-zinc-400">{g.last_run?.error || g.last_run?.summary || g.objective}</p>
-                    </button>
-                    {g.last_run?.evidence?.map(
-                      (ev, i) =>
-                        /^https?:\/\//.test(ev.url) && (
-                          <a key={i} href={ev.url} target="_blank" rel="noreferrer" className="block truncate text-xs text-amber-300">
-                            {ev.url}
-                          </a>
-                        ),
-                    )}
-                  </div>
-                ))}
-              </section>
-            )}
             {!!apps.length && (
               <section className={cardClass + ' space-y-3'}>
                 <SectionTitle>Dashboards</SectionTitle>
                 <div className="flex flex-wrap gap-2">
                   {apps
-                    .filter((a) => project.apps?.includes(a.slug) || goals.some((g) => g.app === a.slug))
+                    .filter((a) => project.apps?.includes(a.slug))
                     .map((a) => (
                       <button className={secondaryButton} key={a.slug} onClick={() => w.openArtifact(a.slug)}>
                         {a.title}
@@ -315,7 +293,7 @@ export function ProjectsView({
           </div>
         ) : (
           <p className="text-zinc-400">
-            A project gathers its notes, tasks and goals in one place. Create one here, or type a project name on any note.
+            A project gathers its notes and tasks in one place. Create one here, or type a project name on any note.
           </p>
         )}
       </div>

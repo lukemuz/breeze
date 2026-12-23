@@ -53,7 +53,7 @@ func (s *Server) handleBriefingReview(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, err.Error())
 			return
 		}
-		s.engine.GoalChanged("")
+		s.engine.Changed()
 		writeOK(w, 200, nil)
 		return
 	}

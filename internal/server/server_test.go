@@ -11,15 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/engine"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/server"
-	"github.com/lukemuz/luft"
 )
 
 const testToken = "test-token-123"
@@ -60,7 +57,7 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(func() {
 		ts.Close()
-		eng.Runner.Wait()
+		eng.Wait()
 	})
 	return &env{eng: eng, ts: ts, workspace: ws}
 }
@@ -340,21 +337,15 @@ func TestDelegationRequiresApproval(t *testing.T) {
 		jobs := e.eng.Workers.ListJobs()
 		return len(jobs) > 0 && jobs[0].Status == "done"
 	})
-	waitFor(t, "job report in inbox and chat", func() bool {
+	waitFor(t, "job report in chat", func() bool {
 		st := e.state(t)
-		inInbox := false
-		for _, it := range st.Inbox {
-			if it.Kind == "job" {
-				inInbox = true
-			}
-		}
 		inChat := false
 		for _, m := range st.Messages {
 			if strings.Contains(m.Body, "Background job report") {
 				inChat = true
 			}
 		}
-		return inInbox && inChat && !st.ChatBusy
+		return inChat && !st.ChatBusy
 	})
 }
 
@@ -380,6 +371,10 @@ func TestWorkerRunGating(t *testing.T) {
 	waitFor(t, "job done", func() bool {
 		jobs := e.eng.Workers.ListJobs()
 		return len(jobs) == 1 && jobs[0].Status == "done" && strings.HasSuffix(jobs[0].WorkDir, "sub")
+	})
+	waitFor(t, "job report", func() bool {
+		st := e.state(t)
+		return len(st.Inbox) > 0 && st.Inbox[0].Kind == "job" || len(st.Messages) > 0
 	})
 }
 
@@ -418,178 +413,34 @@ func TestArtifactsAreNotServedRawAndDataPersists(t *testing.T) {
 	}
 }
 
-// scriptedGoalProvider answers goal runs with queued reports.
-type scriptedGoalProvider struct {
-	mu      sync.Mutex
-	reports []map[string]string
-}
-
-func (p *scriptedGoalProvider) Call(ctx context.Context, req luft.ProviderRequest) (luft.ProviderResponse, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.reports) == 0 {
-		return luft.ProviderResponse{Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "nothing"}}, StopReason: "end_turn"}, nil
-	}
-	r := p.reports[0]
-	p.reports = p.reports[1:]
-	in, _ := json.Marshal(r)
-	return luft.ProviderResponse{
-		Content:    []luft.ContentBlock{{Type: luft.TypeToolUse, ID: "c1", Name: "goal_report", Input: in}},
-		StopReason: "tool_use",
-	}, nil
-}
-
-func (p *scriptedGoalProvider) Stream(ctx context.Context, req luft.ProviderRequest, _ func(luft.ContentBlock)) (luft.ProviderResponse, error) {
-	return p.Call(ctx, req)
-}
-
-func TestGoalLifecycleOverAPI(t *testing.T) {
+func TestDemoModeKeepsGoing(t *testing.T) {
 	e := newEnv(t)
-	prov := &scriptedGoalProvider{reports: []map[string]string{
-		{"outcome": "progress", "summary": "Tauri v3 is not out yet; latest is 2.9.", "notes_append": "latest seen: 2.9"},
-		{"outcome": "progress", "summary": "Tauri v3 is not out yet; latest is 2.9."}, // duplicate: not surfaced again
-		{"outcome": "needs_user", "summary": "A v3 beta exists.", "question": "Should betas count?"},
-		{"outcome": "done", "summary": "Tauri v3.0.0 shipped today."},
-	}}
-	e.eng.SetCustomProvider(prov)
-
-	resp := e.do(t, http.MethodPost, "/api/goals", map[string]any{"title": "Tauri v3", "objective": "Tell me when Tauri v3 ships", "check_every": "6h"})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("create goal: %d", resp.StatusCode)
-	}
-	var created struct {
-		Goal server.GoalView `json:"goal"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&created)
-	id := created.Goal.ID
-	if created.Goal.MinInterval.D() != 6*time.Hour {
-		t.Fatalf("expected 6h interval, got %v", created.Goal.MinInterval.D())
-	}
-
-	countGoalItems := func() int {
-		n := 0
-		for _, it := range e.state(t).Inbox {
-			if it.GoalID == id {
-				n++
-			}
-		}
-		return n
-	}
-	lastOutcome := func() goals.Outcome {
-		g, _ := e.eng.Goals.Get(id)
-		if g.LastRun == nil {
-			return ""
-		}
-		return g.LastRun.Outcome
-	}
-
-	waitFor(t, "first run", func() bool { e.eng.Runner.Wait(); return lastOutcome() == goals.OutcomeProgress })
-	if n := countGoalItems(); n != 1 {
-		t.Fatalf("expected 1 surfaced item, got %d", n)
-	}
-	notes, _ := e.eng.Goals.Notes(id)
-	if !strings.Contains(notes, "latest seen: 2.9") {
-		t.Fatalf("notes not appended: %q", notes)
-	}
-
-	if resp := e.do(t, http.MethodPost, "/api/goals/"+id+"/run", nil); resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("run now: %d", resp.StatusCode)
-	}
-	e.eng.Runner.Wait()
-	if n := countGoalItems(); n != 1 {
-		t.Fatalf("duplicate summary should not surface again, got %d items", n)
-	}
-
-	_ = e.do(t, http.MethodPost, "/api/goals/"+id+"/run", nil)
-	e.eng.Runner.Wait()
-	g, _ := e.eng.Goals.Get(id)
-	if g.Status != goals.StatusNeedsUser || g.Question != "Should betas count?" {
-		t.Fatalf("expected needs_user with question, got %s %q", g.Status, g.Question)
-	}
-
-	if resp := e.do(t, http.MethodPost, "/api/goals/"+id+"/answer", map[string]string{"answer": "No, only stable."}); resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("answer: %d", resp.StatusCode)
-	}
-	e.eng.Runner.Wait()
-	g, _ = e.eng.Goals.Get(id)
-	if g.Status != goals.StatusDone {
-		t.Fatalf("expected done, got %s", g.Status)
-	}
-	notes, _ = e.eng.Goals.Notes(id)
-	if !strings.Contains(notes, "No, only stable.") {
-		t.Fatalf("answer not recorded in notes: %q", notes)
-	}
-	if resp := e.do(t, http.MethodPost, "/api/goals/"+id+"/run", nil); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("running a done goal should fail, got %d", resp.StatusCode)
-	}
-
-	resp = e.do(t, http.MethodGet, "/api/goals/"+id, nil)
-	var detail struct {
-		Runs []goals.RunRecord `json:"runs"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&detail)
-	if len(detail.Runs) != 4 || detail.Runs[0].Outcome != goals.OutcomeDone {
-		t.Fatalf("expected 4 runs newest first, got %+v", detail.Runs)
-	}
-
-	if resp := e.do(t, http.MethodDelete, "/api/goals/"+id, nil); resp.StatusCode != http.StatusOK {
-		t.Fatalf("delete: %d", resp.StatusCode)
-	}
-	if n := countGoalItems(); n != 0 {
-		t.Fatalf("deleting a goal should hide its inbox items, got %d", n)
-	}
-}
-
-func TestGoalWithoutModelErrorsInsteadOfStayingQuiet(t *testing.T) {
-	e := newEnv(t)
-	t.Setenv("OPENROUTER_API_KEY", "")
-	_, _ = e.eng.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderOpenRouter; s.OpenRouterAPIKey = "" })
-	g, err := e.eng.Goals.Create(goals.Goal{Title: "x", Objective: "watch something"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < goals.FailAfterErrors; i++ {
-		if err := e.eng.Runner.RunNow(g.ID, "manual"); err != nil && i == 0 {
-			t.Fatal(err)
-		}
-		e.eng.Runner.Wait()
-	}
-	got, _ := e.eng.Goals.Get(g.ID)
-	if got.LastRun == nil || got.LastRun.Outcome != goals.OutcomeError || !strings.Contains(got.LastRun.Error, "no model configured") {
-		t.Fatalf("expected configuration error, got %+v", got.LastRun)
-	}
-	if got.Status != goals.StatusFailed {
-		t.Fatalf("expected failed after %d errors, got %s", goals.FailAfterErrors, got.Status)
-	}
-	stopped := false
-	for _, it := range e.state(t).Inbox {
-		if it.GoalID == g.ID && strings.Contains(it.Title, "stopped") {
-			stopped = true
-		}
-	}
-	if !stopped {
-		t.Fatalf("expected a 'stopped' card in Today")
-	}
-}
-
-func TestDemoModeCreatesGoalFromChat(t *testing.T) {
-	e := newEnv(t)
-	resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "watch the Tauri changelog for v3", "sync": true})
-	if resp.StatusCode != http.StatusOK {
+	if resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "watch the Tauri changelog for v3", "sync": true}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("chat: %d", resp.StatusCode)
 	}
+	follow := func(action string, want int) {
+		t.Helper()
+		if resp := e.do(t, http.MethodPost, "/api/chat/follow", map[string]any{"action": action}); resp.StatusCode != want {
+			t.Fatalf("%s: got %d, want %d", action, resp.StatusCode, want)
+		}
+	}
 	st := e.state(t)
-	if len(st.Goals) != 1 || st.Goals[0].CreatedBy != "assistant" {
-		t.Fatalf("expected one assistant-created goal, got %+v", st.Goals)
+	if st.ChatFollow == nil || st.ChatFollow.Next == nil || st.Threads[0].Follow == nil || st.Threads[0].Unread {
+		t.Fatalf("%+v", st.ChatFollow)
 	}
-	// Demo goal runs file a report without any API key.
-	if err := e.eng.Runner.RunNow(st.Goals[0].ID, "manual"); err != nil {
-		t.Fatal(err)
+	before := len(st.Messages)
+	follow("check", 200)
+	e.eng.Wait()
+	st = e.state(t)
+	if !st.Threads[0].Unread || len(st.Messages) != before+2 || st.Messages[before].Role != "wake" || len(st.ChatFollow.Log) != 1 {
+		t.Fatalf("%+v", st.Messages)
 	}
-	e.eng.Runner.Wait()
-	g, _ := e.eng.Goals.Get(st.Goals[0].ID)
-	if g.LastRun == nil || g.LastRun.Outcome != goals.OutcomeProgress {
-		t.Fatalf("expected demo progress run, got %+v", g.LastRun)
+	follow("read", 200)
+	follow("stop", 200)
+	follow("check", 400)
+	follow("bad", 400)
+	if st = e.state(t); st.Threads[0].Unread || st.ChatFollow != nil {
+		t.Fatalf("%+v", st.Threads)
 	}
 }
 

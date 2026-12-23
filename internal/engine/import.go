@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
@@ -204,4 +205,72 @@ func (e *Engine) importSession(s *luft.Session, used map[string]bool) (chats.Imp
 func parseTime(s string) time.Time {
 	t, _ := time.Parse(time.RFC3339Nano, s)
 	return t
+}
+
+// importGoals turns goals from the old separate Goals page into chats that
+// continue on their own. The files stay in goals-imported as a backup.
+func (e *Engine) importGoals(ctx context.Context) error {
+	dir := filepath.Join(e.DataDir, "goals")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		// The ID makes this safe to repeat if it stops halfway.
+		id := "chat-goal-" + strings.TrimPrefix(entry.Name(), "g_")
+		if _, err := e.Chats.Get(ctx, id); err == nil {
+			continue
+		}
+		var g struct {
+			Title, Objective, Status string
+			DoneWhen                 string    `json:"done_when"`
+			DailyAt                  string    `json:"daily_at"`
+			NoteID                   string    `json:"note_id"`
+			Every                    string    `json:"min_interval"`
+			NextRunAt                time.Time `json:"next_run_at"`
+			LastSurfaced             string    `json:"last_surfaced"`
+			LastSurfacedAt           time.Time `json:"last_surfaced_at"`
+			CreatedAt                time.Time `json:"created_at"`
+			MCP                      []string
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name(), "goal.json"))
+		if err == nil {
+			err = json.Unmarshal(raw, &g)
+		}
+		if err != nil || strings.TrimSpace(g.Objective) == "" {
+			log.Printf("breezed: goal %s could not be read. It stays in goals-imported: %v", entry.Name(), err)
+			continue
+		}
+		what := g.Objective
+		if g.DoneWhen != "" {
+			what += "\nDone when: " + g.DoneWhen
+		}
+		c := chats.Chat{ID: id, Title: oneLine(g.Title, 64), Updated: time.Now()}
+		if g.Status != "done" {
+			c.Follow = &chats.Follow{What: oneLine(what, 400), Since: g.CreatedAt, Next: g.NextRunAt, Again: g.DailyAt, Tools: append([]string{}, g.MCP...), Seen: time.Now().UTC(), Paused: g.Status == "paused" || g.Status == "failed"}
+			if g.DailyAt == "" {
+				c.Follow.Again = g.Every
+			}
+			if notes, err := os.ReadFile(filepath.Join(dir, entry.Name(), "notes.md")); err == nil && len(notes) > 0 {
+				c.Follow.Log = []chats.Check{{At: time.Now().UTC(), Note: oneLine(string(notes[max(0, len(notes)-4000):]), 4000)}}
+			}
+		}
+		if n, err := e.chatNote(g.NoteID); err == nil {
+			c.Notes = []string{n.ID}
+		}
+		if err := e.Chats.Create(ctx, c); err != nil {
+			return err
+		}
+		msgs := []chats.Message{{Message: luft.NewUserMessage(what), At: g.CreatedAt}}
+		if g.LastSurfaced != "" {
+			msgs = append(msgs, chats.Message{At: g.LastSurfacedAt, Message: luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: g.LastSurfaced}}}})
+		}
+		if _, err := e.Chats.Append(ctx, id, "", "", msgs...); err != nil {
+			return err
+		}
+	}
+	return os.Rename(dir, dir+"-imported")
 }

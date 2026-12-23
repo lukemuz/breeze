@@ -96,7 +96,7 @@ func (e *Engine) clientFor(s config.Settings, rec luft.Recorder, maxTokens int, 
 }
 
 // builtInMockProvider gives a zero-key demo that exercises streaming, memory,
-// approvals and goal runs without calling any real model.
+// approvals and follow-ups without calling any real model.
 type builtInMockProvider struct{}
 
 func (m builtInMockProvider) Call(ctx context.Context, req luft.ProviderRequest) (luft.ProviderResponse, error) {
@@ -138,23 +138,6 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 		return false
 	}
 
-	// Goal runs: file a demo report.
-	if hasTool("goal_report") {
-		if !hasToolResult {
-			title := "this goal"
-			for _, line := range strings.Split(lastUser, "\n") {
-				if strings.HasPrefix(line, "Title: ") {
-					title = strings.TrimPrefix(line, "Title: ")
-				}
-			}
-			return toolUse("call_demo_report", "goal_report", map[string]string{
-				"outcome": "progress",
-				"summary": fmt.Sprintf("Demo run for %q. Breeze is in Demo mode, so nothing was actually checked. Pick a real model in Settings.", title),
-			})
-		}
-		return luft.ProviderResponse{Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "Reported."}}, StopReason: "end_turn"}, nil
-	}
-
 	lower := strings.ToLower(lastUser)
 	if !hasToolResult {
 		// Delegate only to the worker the user named.
@@ -168,21 +151,18 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 				return toolUse("call_demo_briefing", "briefing_read", map[string]any{})
 			}
 		}
-		if strings.Contains(lower, "goal") || strings.Contains(lower, "keep an eye") || strings.Contains(lower, "watch ") {
-			if hasTool("goal_create") {
-				return toolUse("call_demo_goal", "goal_create", map[string]any{
-					"title":       demoTitle(lastUser),
-					"objective":   lastUser,
-					"check_every": "6h",
-				})
-			}
+		if hasTool("follow_up") && !hasTool("stay_quiet") && (strings.Contains(lower, "keep an eye") || strings.Contains(lower, "watch ") || strings.Contains(lower, "every day")) {
+			return toolUse("call_demo_follow", "follow_up", map[string]any{"what": oneLine(lastUser, 200), "next": "6h", "asked": true})
 		}
 		if strings.Contains(lower, "remember") {
 			return toolUse("call_demo_mem", "remember", map[string]string{"text": demoFact(lastUser)})
 		}
 	}
 
-	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `what needs me today?`, `remember I prefer direct trains`, `watch the Godot changelog for v3` (creates a goal), or `ask claude to summarize this repo` (approval card).", lastUser)
+	if hasTool("stay_quiet") {
+		lastUser = "a check Breeze started itself"
+	}
+	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `what needs me today?`, `remember I prefer direct trains`, `watch the Godot changelog for v3` (Breeze comes back to this chat by itself), or `ask claude to summarize this repo` (approval card).", lastUser)
 	if hasToolResult {
 		switch {
 		case strings.Contains(lastResult, "was not approved"):
@@ -207,25 +187,6 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 		Content:    []luft.ContentBlock{{Type: luft.TypeText, Text: reply}},
 		StopReason: "end_turn",
 	}, nil
-}
-
-// demoTitle makes a short goal title from a request in demo mode.
-func demoTitle(text string) string {
-	t := strings.TrimSpace(text)
-	for _, p := range []string{"please ", "can you ", "keep an eye on ", "watch ", "track "} {
-		if strings.HasPrefix(strings.ToLower(t), p) {
-			t = strings.TrimSpace(t[len(p):])
-		}
-	}
-	words := strings.Fields(t)
-	if len(words) > 6 {
-		words = words[:6]
-	}
-	if len(words) == 0 {
-		return "Demo goal"
-	}
-	out := strings.Join(words, " ")
-	return strings.ToUpper(out[:1]) + out[1:]
 }
 
 // demoFact keeps the part after "remember", as a real model would.

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
 	"github.com/lukemuz/luft"
@@ -19,42 +18,25 @@ func (e *Engine) ProjectList() ([]projects.Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	return e.projectList(notes, e.Goals.List(), true)
+	return e.projectList(notes, true)
 }
 
-func (e *Engine) projectList(notes []notebook.Note, gs []goals.Goal, includeEmpty bool) ([]projects.Project, error) {
+func (e *Engine) projectList(notes []notebook.Note, includeEmpty bool) ([]projects.Project, error) {
 	var names []string
 	for _, n := range notes {
 		if !n.Archived {
 			names = append(names, n.Project)
 		}
 	}
-	for _, g := range gs {
-		names = append(names, g.Project)
-	}
 	return e.Projects.List(names, includeEmpty)
 }
 
-// Main Chat can manage a follow-up it created against a still-shared note.
-// A project never unlocks scoped sources, working notes or run summaries.
-func (e *Engine) chatGoalVisible(g goals.Goal) bool {
-	if !g.PrivateContext() {
-		return true
-	}
-	if g.CreatedBy != "assistant" || g.NoteID == "" || g.PassageHash != "" || g.HasRestrictedSources() {
-		return false
-	}
-	n, err := e.chatNote(g.NoteID)
-	return err == nil && n.Project == g.Project
-}
-
 type libraryItem struct {
-	ID      string       `json:"id"`
-	Title   string       `json:"title"`
-	Kind    string       `json:"kind"`
-	Project string       `json:"project,omitempty"`
-	Updated string       `json:"updated,omitempty"`
-	Status  goals.Status `json:"status,omitempty"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind"`
+	Project string `json:"project,omitempty"`
+	Updated string `json:"updated,omitempty"`
 }
 
 func noteItem(n notebook.Note) libraryItem {
@@ -132,13 +114,7 @@ func (e *Engine) libraryLookup(tool string, in lookup) (string, error) {
 	}
 	var item libraryItem
 	if tool != "notebook_search" {
-		var gs []goals.Goal
-		for _, g := range e.Goals.List() {
-			if e.chatGoalVisible(g) {
-				gs = append(gs, g)
-			}
-		}
-		list, err := e.projectList(notes, gs, false)
+		list, err := e.projectList(notes, false)
 		if err != nil {
 			return "", errLibrary
 		}
@@ -160,11 +136,6 @@ func (e *Engine) libraryLookup(tool string, in lookup) (string, error) {
 					rows = append(rows, noteItem(n))
 				}
 			}
-			for _, g := range gs {
-				if g.Project == item.Project {
-					rows = append(rows, libraryItem{Kind: "goal", Title: oneLine(g.Title, 160), ID: g.ID, Status: g.Status})
-				}
-			}
 		}
 	}
 	rows, next, err := page(rows, in.Offset, 8)
@@ -180,7 +151,7 @@ func (e *Engine) libraryBindings() []luft.ToolBinding {
 		{"notebook_search", "Search active shared notes by title, body or project key, newest first. Omit query to browse."},
 		{"notebook_read", "Read a shared note by ID. Offset counts characters."},
 		{"project_search", "Find projects with visible members by title or key. Omit query to browse."},
-		{"project_read", "List visible notes and goals in a project by ID. Use notebook_read for decisions and tasks."},
+		{"project_read", "List visible notes in a project by ID. Use notebook_read for decisions and tasks."},
 	} {
 		field := luft.String("query", "Case-insensitive substring")
 		if strings.HasSuffix(spec.name, "_read") {
@@ -203,7 +174,7 @@ func storedExchange(request luft.Message, results []luft.ToolResult) (luft.Messa
 			// The model's draft may contain an old passage or differ from what
 			// the user saved. Keep the receipt and fetch the note afresh.
 			request.Content[index].Input = json.RawMessage("{}")
-		case "conversation_search", "notebook_search", "notebook_read", "project_search", "project_read", "briefing_read", "goal_read":
+		case "conversation_search", "notebook_search", "notebook_read", "project_search", "project_read", "briefing_read":
 			request.Content[index].Input = json.RawMessage("{}")
 			for i, b := range saved.Content {
 				if b.Type == luft.TypeToolResult && b.ToolUseID == call.ID {

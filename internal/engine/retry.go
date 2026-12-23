@@ -11,8 +11,8 @@ import (
 
 var (
 	ErrRetry      = errors.New("nothing to retry in this chat")
-	errRetryActed = errors.New("this reply already did something, such as saving a note or starting a goal. Send a follow-up instead of retrying")
-	errEditActed  = errors.New("a later reply already did something, such as saving a note or starting a goal. Send a new message instead of editing this one")
+	errRetryActed = errors.New("this reply already did something, such as saving a note. Send a follow-up instead of retrying")
+	errEditActed  = errors.New("a later reply already did something, such as saving a note. Send a new message instead of editing this one")
 	errEditGone   = errors.New("this message changed. Reload the chat and try again")
 )
 
@@ -20,9 +20,9 @@ var (
 const jobReportMark = "[Background job report: "
 
 // retryable refuses to replay a turn that changed something. Repeating it
-// could create a second goal, note or draft. Unknown tools count as changes.
+// could create a second note or draft. Unknown tools count as changes.
 func retryable(replaced []chats.Message, tools luft.Toolset) error {
-	reads := map[string]bool{"web_fetch": true, "suggest_save": true, "skill_read": true, "remember": true}
+	reads := map[string]bool{"web_fetch": true, "suggest_save": true, "skill_read": true, "remember": true, "follow_up": true, "stay_quiet": true}
 	for _, b := range tools.Bindings {
 		if b.Meta.ReadOnly {
 			reads[b.Tool.Name] = true

@@ -9,12 +9,10 @@ export function ToolPicker({
   value,
   change,
   disabled,
-  goal,
 }: {
   value: string[];
   change: (ids: string[]) => void;
   disabled?: boolean;
-  goal?: boolean;
 }) {
   const { state } = useWorkspace();
   const servers = state?.mcp?.filter((s) => s.tools.length) || [];
@@ -38,8 +36,8 @@ export function ToolPicker({
       </summary>
       <fieldset disabled={disabled} className="max-h-[32vh] space-y-2 overflow-auto py-2">
         <p>
-          Selected reads can run {goal ? 'on every check' : 'in this conversation'}. Other calls need approval each time. The model receives
-          the results. {!goal && 'Leaving Chat restores your default connections.'}
+          Selected reads can run in this conversation, also when it keeps going on its own. Other calls need approval each time. The model receives
+          the results. Leaving Chat restores your default connections.
         </p>
         {missing.length > 0 && (
           <button type="button" className={secondaryButton} onClick={() => change(value.filter((id) => !missing.includes(id)))}>
@@ -142,8 +140,7 @@ export function LocalTools({ state }: { state: BreezeState }) {
       <summary className="cursor-pointer text-sm font-medium text-zinc-200">Custom MCP servers</summary>
       <div className="mt-3 space-y-3 text-xs leading-relaxed text-zinc-400">
         <p>
-          Discovery runs the configured program with your account permissions. Only use servers you trust. Select tools separately in Chat
-          or on a goal.
+          Discovery runs the configured program with your account permissions. Only use servers you trust. Select tools separately in Chat.
         </p>
         {state.mcp
           ?.filter((s) => !s.remote)
@@ -161,7 +158,7 @@ export function LocalTools({ state }: { state: BreezeState }) {
                       </li>
                     ))}
                   </ul>
-                  <p>Disconnecting revokes access for all chats and goals. To resume, select the tools again.</p>
+                  <p>Disconnecting revokes access for all chats. To resume, select the tools again.</p>
                 </>
               )}
               <div className="flex gap-2">

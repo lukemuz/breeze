@@ -1,10 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { BreezeClient, BreezeState, GoalCreate, Note, Task } from './api';
-import { errorMessage } from './format';
+import type { BreezeClient, BreezeState, Note, Task } from './api';
+import { dayKey, errorMessage } from './format';
 
-export function dayKey(d = new Date()) {
-  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
-}
+export { dayKey };
 
 export function useNotebook(client: BreezeClient, notify: (text: string) => void) {
   const [allNotes, setNotes] = useState<Note[]>([]);
@@ -59,8 +57,7 @@ export interface Workspace extends ReturnType<typeof useNotebook> {
   openArtifact: (slug: string) => void;
   decision: (text: string) => void;
   openNote: (id: string) => void;
-  openGoal: (id: string) => void;
-  newGoal: (seed: GoalCreate) => void;
+  openChat: (id: string) => void;
   settings: () => void;
   discuss: (note: Note) => void;
   showVersion: (message: string) => void;

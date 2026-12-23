@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,11 @@ type Thread struct {
 	UpdatedAt string `json:"updated_at,omitempty"`
 	Busy      bool   `json:"busy,omitempty"`
 	// Empty chats have no messages or notes, so New chat can reuse them.
-	Empty bool `json:"empty,omitempty"`
+	Empty  bool `json:"empty,omitempty"`
+	Unread bool `json:"unread,omitempty"`
+	// Asking is set while something here waits for the user's approval.
+	Asking bool        `json:"asking,omitempty"`
+	Follow *ChatFollow `json:"follow,omitempty"`
 }
 
 type Archive struct {
@@ -38,6 +43,9 @@ type Archive struct {
 
 // describeMessage gives the chat store the text people see and a chat name.
 func describeMessage(m luft.Message) (text, name string) {
+	if isWake(m) {
+		return "", ""
+	}
 	if m.Role != luft.RoleUser {
 		return strings.TrimSpace(luft.TextContent(m)), ""
 	}
@@ -49,6 +57,16 @@ func describeMessage(m luft.Message) (text, name string) {
 		name = oneLine(atts[0].Name, 64)
 	}
 	return text, name
+}
+
+// plainReport words a worker's report the way a person would.
+func plainReport(text string) string {
+	rest, ok := strings.CutPrefix(text, jobReportMark)
+	if !ok {
+		return text
+	}
+	head, body, _ := strings.Cut(rest, "]")
+	return head[:max(0, strings.LastIndex(head, ", "))] + ". " + strings.TrimSpace(body)
 }
 
 // chat loads one active chat. The main chat always exists.
@@ -82,8 +100,9 @@ func (e *Engine) changeChat(ctx context.Context, id string, change func(*chats.C
 
 func (e *Engine) thread(c chats.Chat) Thread {
 	t := Thread{
-		ID: c.ID, Title: c.Name(), Preview: oneLine(c.Preview, 90), Busy: e.SessionBusy(c.ID),
-		Empty: c.Head == "" && len(c.Notes) == 0,
+		ID: c.ID, Title: c.Name(), Preview: oneLine(plainReport(c.Preview), 90), Busy: e.SessionBusy(c.ID),
+		Empty:  c.Head == "" && len(c.Notes) == 0,
+		Unread: c.Unread, Follow: e.followView(c, false),
 	}
 	if t.Title == "" {
 		t.Title = "New chat"
@@ -99,8 +118,11 @@ func (e *Engine) Threads(ctx context.Context) []Thread {
 	out := []Thread{}
 	_, _ = e.chat(ctx, MainSession)
 	list, _ := e.Chats.List(ctx, false)
+	asking := e.asking()
 	for _, c := range list {
-		out = append(out, e.thread(c))
+		t := e.thread(c)
+		t.Asking = asking[c.ID]
+		out = append(out, t)
 	}
 	return out
 }
@@ -133,8 +155,10 @@ func (e *Engine) RenameThread(ctx context.Context, id, title string) error {
 	})
 }
 
-// ArchiveThread moves a chat out of the list. An empty one stays put.
+// ArchiveThread moves a chat out of the list and ends what it does on its
+// own. An empty one stays put.
 func (e *Engine) ArchiveThread(ctx context.Context, id string) error {
+	e.interrupt(cmp.Or(id, MainSession))
 	e.sessionMu.Lock()
 	defer e.sessionMu.Unlock()
 	c, err := e.chat(ctx, id)
@@ -155,7 +179,7 @@ func (e *Engine) ArchiveThread(ctx context.Context, id string) error {
 		}
 	}
 	return e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
-		c.Archived = time.Now()
+		c.Archived, c.Follow, c.Unread = time.Now(), nil, false
 		return nil
 	})
 }
@@ -214,7 +238,7 @@ func (e *Engine) Archives(ctx context.Context, query string) ([]Archive, error) 
 		} else if query != "" && !strings.Contains(strings.ToLower(c.Name()), query) {
 			continue
 		}
-		out = append(out, Archive{ID: c.ID, Title: c.Name(), Preview: oneLine(preview, 150), CreatedAt: c.Archived})
+		out = append(out, Archive{ID: c.ID, Title: c.Name(), Preview: oneLine(plainReport(preview), 150), CreatedAt: c.Archived})
 	}
 	return out, nil
 }
@@ -234,6 +258,7 @@ func (e *Engine) ArchiveMessages(ctx context.Context, id string) ([]ChatMessage,
 // ShowVersion switches a chat to another version of an edited message or a
 // retried reply.
 func (e *Engine) ShowVersion(ctx context.Context, session, id string) error {
+	e.interrupt(cmp.Or(session, MainSession))
 	e.sessionMu.Lock()
 	defer e.sessionMu.Unlock()
 	c, err := e.chat(ctx, session)

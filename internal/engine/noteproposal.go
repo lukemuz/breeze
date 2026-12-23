@@ -117,21 +117,6 @@ func (e *Engine) proposeNote(ctx context.Context, sessionID string, in notePropo
 	return fmt.Sprintf("Saved note %s %q in project %q. User edited proposal: %t. Read again for current contents.", saved.ID, saved.Title, saved.Project, item.Edited), nil
 }
 
-func hasNoteLink(input json.RawMessage) bool {
-	var req struct {
-		NoteID string `json:"note_id"`
-	}
-	return json.Unmarshal(input, &req) == nil && req.NoteID != ""
-}
-
-func (e *Engine) goalChatNote(id string) (notebook.Note, error) {
-	n, err := e.chatNote(id)
-	if err == nil && len(n.Body) > 32000 {
-		return notebook.Note{}, errors.New("linked notes must be at most 32 KB")
-	}
-	return n, err
-}
-
 // askedIn returns the user's latest message in a chat, for linking a saved
 // note back to it.
 func (e *Engine) askedIn(ctx context.Context, session string) string {

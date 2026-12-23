@@ -6,26 +6,25 @@ This guide covers the current build. See the [product vision](vision.md) for the
 
 1. Start in **Chat**. Pick a model in Settings, or choose Demo for simulated replies. Try “I'm considering a move. Help me identify the assumption most likely to change my decision.” Ask Breeze to save the decision and a next task (or use **Save…** under a response), then edit and approve it inline.
 2. Open **Library → Tasks** to check off tasks directly without chatting. Add a dated task and edit the text in the daily note. The list and **Week view** both read that same checkbox.
-3. For ongoing work, ask in **Chat** to keep watch on something, or attach a note in **Library → Notes** (**Linked goals only → Create linked goal**) for narrower scope. In Demo, a note-linked goal proposes a sample task you can edit and approve in **Today**, writing a real checkbox and saving the previous revision.
-4. To try a live check without AI, use **Library → Goals → New goal → URL changes**. Enter a short public page. Inspect the baseline and run again. An unchanged page should stay quiet.
-5. For external research, open **Settings → Connections** and [connect Web search](connectors.md). Ask a question using a real model. Ask for a recurring check only if a future change matters.
+3. Ask Breeze to keep an eye on something, such as “tell me when Godot 5 ships”. A bar at the top of the chat shows what it does and when it looks next. Open the bar to check now, pause or stop. In Demo, try “watch the Godot changelog for v5”.
+4. For mail, calendar or your own tools, open **Settings → Connections** and [connect a service](connectors.md).
 
 ## How the pieces fit
 
 | Place | Purpose |
 | --- | --- |
-| Chat | Ask what needs your attention, find and update project decisions, delegate work and arrange follow-up. Interactive checklists, Today cards, goal proposals and live dashboards appear inline. Your other chats are in the list beside it. |
+| Chat | Ask what needs your attention, find and update project decisions, delegate work, or have a chat keep going on its own. Interactive checklists, Today cards and live dashboards appear inline. Your other chats are in the list beside it. |
 | Today | A short personal briefing with decisions, today’s agenda and the latest meaningful changes. |
-| Library | Your notes, tasks, goals and projects. **About me** sits at the top of Notes. |
+| Library | Your notes, tasks, projects and everything that is **Ongoing**. **About me** sits at the top of Notes. |
 | Settings gear | Configure models, external tools, local accounts, notifications and workers. |
 
 ## Choose a model
 
 In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, **Local** for an OpenAI-compatible server, or **OpenRouter** for a hosted model with your API key. [Local and OpenRouter examples](../README.md#models) show the startup settings. Demo simulates replies.
 
-**Settings → Model** sets the default. To use a different model in one chat, choose its name below the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. Goals and the daily briefing keep their own model settings.
+**Settings → Model** sets the default. To use a different model in one chat, choose its name below the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. A chat that keeps going uses its own model too. The daily briefing uses the default.
 
-Under the latest answer, choose **Retry** to ask again or **Retry with…** to compare another model once. Use **‹ 1/2 ›** under the answer to switch between them. The chat continues from the one you can see, and the others are not sent to the model. If an answer already changed something, such as saving a note or starting a goal, send a follow-up instead. Each new answer shows which model wrote it.
+Under the latest answer, choose **Retry** to ask again or **Retry with…** to compare another model once. Use **‹ 1/2 ›** under the answer to switch between them. The chat continues from the one you can see, and the others are not sent to the model. If an answer already changed something, such as saving a note, send a follow-up instead. Each new answer shows which model wrote it.
 
 Choose **Edit** under any message you sent to reword it and get a new answer. The chat continues from there. Use **‹ 1/2 ›** under the message to go back to the earlier wording and everything that followed it.
 
@@ -46,9 +45,9 @@ On first launch after upgrading, Breeze replaces legacy plaintext keys with encr
 1. On the computer running Breeze, [set up credential storage](#credential-storage).
 2. Select **ChatGPT → Continue with ChatGPT**. Use **Open ChatGPT** if needed. Finish [sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) in the browser on this computer. Breeze uses a local callback on the daemon port. It cannot read your ChatGPT conversations or manage your account.
 3. Check the account label and model. Breeze starts with the first model listed for this account. Use **Refresh models** to check availability. **Manage usage** opens [ChatGPT usage settings](https://chatgpt.com/settings/usage). Plan limits and any enabled credits apply.
-4. **Allow my ChatGPT plan for goals** starts off. Enable it only if existing and future goals using ChatGPT may spend your allowance and send their instructions, permitted context and results to OpenAI. This covers **Check now** and scheduled checks while the service runs. Each goal still needs its own tool grants. Local-only goals stay local.
+4. **Let Breeze use your plan while you’re away** starts on. Chats that you asked to keep going then use your allowance and send their messages, shared memory and tool results to OpenAI while the service runs. Turn it off to use the plan only while you chat.
 
-Use this connection for your own Breeze installation. Breeze stores encrypted credentials in `~/.breeze/chatgpt.json` by default. **Sign out** clears credentials and goal permission, attempts remote revocation and retains the account label and registration for future sign-ins. If revocation cannot be confirmed, disconnect Breeze in ChatGPT settings.
+Use this connection for your own Breeze installation. Breeze stores encrypted credentials in `~/.breeze/chatgpt.json` by default. **Sign out** clears credentials, attempts remote revocation and retains the account label and registration for future sign-ins. If revocation cannot be confirmed, disconnect Breeze in ChatGPT settings.
 
 ### Delegate substantial work
 
@@ -56,9 +55,9 @@ Install and sign in to your preferred CLI in a terminal. Make sure the Breeze se
 
 To share [connected tools](connectors.md) with **Claude Code** or **Codex**, enable **Allow requests for Breeze tools · read only** for that CLI, then select the needed tools in Chat. Try “Use Claude Code to compare the release notes for these two projects. Cite the sources.” Check the task and requested reads in the approval. Even with **No approval** for ordinary delegation, sharing reads requires a decision for every job.
 
-The approved CLI can repeat those reads with different arguments until the job ends. Results can reach its provider. Breeze supplies a temporary local MCP connection for that job and leaves the CLI’s saved configuration alone. Disconnecting a service prevents further reads through Breeze. This grant never includes writes and does not restrict tools the CLI already has independently. Manual jobs and goals do not inherit Chat’s selections.
+The approved CLI can repeat those reads with different arguments until the job ends. Results can reach its provider. Breeze supplies a temporary local MCP connection for that job and leaves the CLI’s saved configuration alone. Disconnecting a service prevents further reads through Breeze. This grant never includes writes and does not restrict tools the CLI already has independently. Manual jobs do not inherit Chat’s selections.
 
-The CLI jobs view keeps running jobs and the last 50 completed, failed or canceled jobs. After a restart, `jobs.json` supplies summaries, a shortened brief, folder, status and timestamps. Streaming logs stay in memory. Find completed reports in the originating conversation or in **Library → Goals → CLI jobs**. While work is running, use the activity indicator at the top left to inspect a goal or cancel a job.
+The CLI jobs view keeps running jobs and the last 50 completed, failed or canceled jobs. After a restart, `jobs.json` supplies summaries, a shortened brief, folder, status and timestamps. Streaming logs stay in memory. Find completed reports in the originating conversation or in **Library → Ongoing → Coding CLI jobs**. While work is running, use the activity indicator at the top left to open a chat Breeze is working in or cancel a job.
 
 ## About me
 
@@ -93,29 +92,42 @@ Chats can search the web without any setup. **Settings → Web search** chooses 
 | Brave | Every model uses your [Brave Search API](https://brave.com/search/api/) key and plan. |
 | Off | No searching. Breeze can still open links. |
 
-OpenRouter [charges your account](https://openrouter.ai/docs/guides/features/server-tools/web-search) for each search. Breeze allows up to five searches in one reply. The search service receives the search terms. Goals do not use this setting. To let a goal search, connect **Web search** under **Settings → Connections** and select it on the goal.
+OpenRouter [charges your account](https://openrouter.ai/docs/guides/features/server-tools/web-search) for each search. Breeze allows up to five searches in one reply. The search service receives the search terms. Chats that keep going search the same way.
+
+## Chats that keep going
+
+Ask in any chat, in your own words. Breeze chooses when to look again based on what you asked, and changes that as things change. Tell it if you want something else, such as “only on weekdays” or “stop telling me about layovers”.
+
+- **You start it.** If Breeze thinks it would help to keep going and you didn’t ask, it has to ask you first.
+- **You can see it.** The bar at the top of the chat says what Breeze is doing, when it looks next and what it found in recent checks. **Ongoing**, in the chat list and in Library, shows every chat that keeps going.
+- **You can end it.** Use **Check now**, **Pause** or **Stop** in the bar or in Ongoing, or say so in the chat. Archiving a chat also stops it.
+- **It notices when you lose interest.** After five updates that you haven’t opened, over at least three days, it pauses and asks whether to continue.
+
+Breeze writes only when it has something for you. Quiet checks appear only in the list of recent checks. If a check keeps failing, Breeze tells you after the third time and keeps trying less often. You can write at any time. A check that is running gives way.
+
+Each check uses your model’s allowance. A chat can look at most every five minutes and 48 times a day. It uses the notes and connected tools the chat had when you last wrote.
+
+Goals from earlier versions become chats the first time you start this version. Paused ones stay paused. The old files stay in `~/.breeze/goals-imported`. Page monitors that ran without a model now use one.
 
 ## Projects
 
-Try “Save our reasons for moving near family in a Colorado decision note. Add a task to check commute times by April 2.” In Chat or Today, review the destination and Markdown, choose **Edit** to correct the wording, and approve. Follow the saved note link to see its tasks and versions. Later, ask “Why did we rule out the cheaper neighborhood?” or “Change the commute limit to 30 minutes.” Breeze can search note titles, text and project keys, find renamed projects and review visible members. A project needs a visible note or goal to appear in Chat.
+Try “Save our reasons for moving near family in a Colorado decision note. Add a task to check commute times by April 2.” In Chat or Today, review the destination and Markdown, choose **Edit** to correct the wording, and approve. Follow the saved note link to see its tasks and versions. Later, ask “Why did we rule out the cheaper neighborhood?” or “Change the commute limit to 30 minutes.” Breeze can search note titles, text and project keys, find renamed projects and review visible members. A project needs a visible note to appear in Chat.
 
-Ask for a recurring check to carry that decision forward. Review the separate **goal** request. Linking a note gives the goal’s model the current full note on every check. For a narrower grant, use the goal form to select an excerpt.
+Ask for a regular review to carry that decision forward. The chat keeps the notes you attached to it.
 
-Project membership follows the original, case-sensitive project name. Breeze derives a stable ID from that key, so old notes and goals appear without rewriting files. Rename the display title in Projects. Keep using the original key for new notes. Titles and dashboard shortcuts live in `projects.json`. Each item keeps its own grants.
+Project membership follows the original, case-sensitive project name. Breeze derives a stable ID from that key, so old notes appear without rewriting files. Rename the display title in Projects. Keep using the original key for new notes. Titles and dashboard shortcuts live in `projects.json`. Each item keeps its own grants.
 
 ### Trust comes first
 
-- Ordinary notebook files live in `notebook/` under the Breeze data directory. The optional first-line HTML comment holds the title, project and permissions. A plain UTF-8 file with a lower-case slug filename opens as private. Keep a Breeze-created filename stable to preserve goal links. The note body is limited to 1 MiB.
-- Each note says when Breeze can use it. **Only when I attach it** is the default. **When it’s relevant** lets any chat look the note up and propose edits. **In every chat** sends the whole note with every message, so keep those short. Goals can read any note you link to them. Notes that an earlier version set to local goals only keep that setting. A new note approved in Chat uses **When it’s relevant**. A change during review invalidates the proposed edit.
-- The goal form previews the current note title and text. With **Share only a passage**, select exact original Markdown up to 32 KB. The linked note contributes only those bytes. Breeze saves an offset, length and fingerprint. Moving or editing the excerpt stops the check until you make a new goal. The objective, title, goal history and any other granted context remain separate. A full-note goal reads the current note on each check, up to 32 KB. Revoking access blocks new reads. It cannot retract copies already sent, copied or stored in previous messages, app data or run history. Archiving hides the note and makes it private. Restoring keeps it private.
-- Every chat receives **About me**, and goals can opt in via **Profile**. Decisions, project notes, open loops and tasks (`- [ ] ... @YYYY-MM-DD`) live in the Notebook so they surface in Today, Library → Tasks and one-tap inline checklists in Chat.
+- Ordinary notebook files live in `notebook/` under the Breeze data directory. The optional first-line HTML comment holds the title, project and permissions. A plain UTF-8 file with a lower-case slug filename opens as private. Keep a Breeze-created filename stable to preserve links to it. The note body is limited to 1 MiB.
+- Each note says when Breeze can use it. **Only when I attach it** is the default. **When it’s relevant** lets any chat look the note up and propose edits. **In every chat** sends the whole note with every message, so keep those short. **Never** keeps it from every chat. A new note approved in Chat uses **When it’s relevant**. A change during review invalidates the proposed edit.
+- Every chat receives **About me**. Decisions, project notes, open loops and tasks (`- [ ] ... @YYYY-MM-DD`) live in the Notebook so they surface in Today, Library → Tasks and one-tap inline checklists in Chat.
 - Note edits use revision checks and write previous text to `history/notes/`. Open an older revision as a draft and explicitly save to restore it. If an external edit conflicts, review the saved note and keep your draft as a private copy. Back up the whole data directory. History lives on the same disk.
-- A source receipt records what the fetch returned. It cannot establish that the page is accurate or that a model’s interpretation is correct. Failed or missing web reads cannot support a successful AI web check. A model can still ask a question or report a blocker. A fixed URL restricts the initial request, which may follow public redirects. Never enter URLs containing secrets.
-- URL monitors compare normalized text, up to 200,000 bytes. They reject truncated responses. GitHub latest-release checks use tag, title, published date, link and release notes so download counts do not trigger alerts. Dynamic pages, logins and JavaScript rendering are outside this monitor.
+- A model’s interpretation of a page can be wrong. Open the linked source before you act on it. Never enter URLs containing secrets.
 
 ### Actions need a clear review
 
-A goal can ask you to approve a note addition, a checkbox, a replacement for an app’s saved data, a CLI job or a connector call. The proposal stays in the goal file across restarts. Use **Edit → Save for review** to compare a revised draft with the previous one. Saving invalidates the earlier approval ID. A decision claims one proposal ID, then Breeze checks current permissions and applicable revisions. If a run or process fails during an action, check its effects before resuming. Interrupted work is never automatically replayed. A successful action or denial triggers a follow-up within the budget. New instructions and answers become part of that goal’s working notes.
+A chat asks before it saves a note, changes a dashboard, starts a CLI job or uses a connected tool that isn’t read-only. This is the same when it continues on its own. It then notifies you and waits as long as it takes. If Breeze restarts first, it looks again and asks again. If a run or process fails during an action, check its effects before asking again.
 
 A successful local note or dashboard write has a confirmed result. A worker exit or tool response can leave the actual outcome uncertain. Review those receipts and interrupted writes before retrying.
 
@@ -127,14 +139,12 @@ A CLI working directory sets the starting folder. CLI workers and custom stdio s
 - **Library → Tasks → Week view → Calendar files** imports one-off event summaries as draft checkboxes, using the start date in the source file. Review all dates before saving. Recurring and cancelled events are skipped. Export includes visible tasks for the week as all-day events. Files are snapshots and repeat imports into another calendar may create duplicates.
 - Ask in Chat for a custom dashboard when you need a reusable interactive view. Find it in **Library → Dashboards**. Pinning places it near the top of the selector. Sandboxed apps can call `await breeze.getData()` and `await breeze.setData(object)` for app-specific JSON. Use the HTML editor to swap the current HTML or data with its previous version. Only one previous version of each is retained. Existing installs keep their original dashboards and data.
 - `await breeze.getTasks()` returns an empty array until the user chooses a checklist. Each task has a zero-based `line`, `text`, `done` and optional `due`. Call `await breeze.setTaskDone(line, boolean)` to request a host-confirmed change. The host checks the exact shared note revision. Changing views clears access. Apps should render task strings with `textContent` and avoid copying them into app data.
-- A goal linked to an app can read its JSON up to 12 KB and propose a full object replacement. Both HTML and data revisions must still match. This permission excludes the notebook task bridge.
-- Local-only goals cannot use external tools, web, HTML app data or phone pushes. Goals with linked notes, app data or connectors keep updates in Breeze. Other goals may use the configured phone notification rules.
 
 ### Phone notifications
 
 Turn them on per device under **Settings → Notifications**. On an iPhone, add Breeze to the Home Screen first. [Set up a phone](../README.md#on-your-phone) covers both.
 
-Breeze notifies you when it needs your approval, when a goal has news and when an answer that took a while is ready. Approvals and answers in Chat stay quiet while Breeze is open on any screen. Quiet hours hold back everything that isn't urgent. The update is still in Breeze.
+Breeze notifies you when it needs your approval, when a chat has news and when an answer that took a while is ready. It stays quiet while you are using Breeze on any screen. Quiet hours hold back everything that isn't urgent. The update is still in Breeze.
 
 Messages go through your browser maker's push service, such as Apple's or Google's. They are encrypted so that only your device can read them. The service still sees when a message was sent and its size. Turn off **Show what Breeze found** to send titles only. Device addresses and the signing key are in `push.json` in the data directory, readable only by you.
 
@@ -142,34 +152,34 @@ A sign-in code works once, for ten minutes. A signed-in phone holds the same tok
 
 ## Reading the morning briefing
 
-Turn on **Settings → Model → Generate a daily briefing for Today** for a short AI introduction. This uses the selected provider’s allowance. ChatGPT also needs background access for goals. Switching providers pauses generation until you return to that provider or enable it for the new one.
+Turn on **Settings → Model → Generate a daily briefing for Today** for a short AI introduction. This uses the selected provider’s allowance. ChatGPT also needs **Let Breeze use your plan while you’re away**. Switching providers pauses generation until you return to that provider or enable it for the new one.
 
-Breeze checks for changes every five minutes from 8 am local time while running, and when you open Today. It sends up to 32 current shared tasks and Chat-visible goal highlights, with no tools or chat history. The summary is cached in memory until the day, relevant facts or model changes, or the service restarts. Use **Refresh** to request a fresh draft. If there’s nothing shareable or generation fails, the local summary remains available.
+Breeze checks for changes every five minutes from 8 am local time while running, and when you open Today. It sends up to 32 current shared tasks and chats with news, with no tools or chat history. The summary is cached in memory until the day, relevant facts or model changes, or the service restarts. Use **Refresh** to request a fresh draft. If there’s nothing shareable or generation fails, the local summary remains available.
 
-Private notes, local calendar and mail details, restricted goal results and approval payloads stay out of the request. Breeze adds the next meeting to the text locally. Review the underlying records before acting.
+Private notes, local calendar and mail details and approval payloads stay out of the request. Breeze adds the next meeting to the text locally. Review the underlying records before acting.
 
-For a separate scheduled goal that checks specific accounts, [connect Gmail and Google Calendar](connectors.md) and ask in **Chat**.
+For a morning report from specific accounts, [connect Gmail and Google Calendar](connectors.md) and ask in **Chat**.
 
 > Every morning at 8, check Gmail and Google Calendar. Tell me what needs a reply before noon, what to prepare for each meeting and what you couldn’t check. Link to the messages and meetings.
 
-Review the proposed time, account and operations. Only approve the reads this goal needs. The first check is at the next scheduled time in the time zone of the computer running Breeze. For a preview, use **Library → Goals → Check now**. Edit the schedule with **Daily at**. After a late run the next check returns to the chosen hour. Keep Breeze running or use the [background service](../README.md#run-checks-while-the-desktop-app-is-closed).
+The time is in the time zone of the computer running Breeze. For a preview, open the bar at the top of the chat and choose **Check now**. Keep Breeze running or use the [background service](../README.md#keep-breeze-running).
 
-A daily result requires a successful read from every connected service granted for reading. Missing reads, errors and blockers call out gaps. Check the run record for the evidence. Deadlines on private tasks appear separately in Today. Breeze does not give that task list to the model.
+Breeze is told to say what it could not read. The bar at the top of the chat lists recent checks and any trouble. Deadlines on private tasks appear separately in Today. Breeze does not give that task list to the model.
 
 The lists under the summary come directly from local records. Empty sections disappear.
 
-- **Needs you** brings together approvals, questions, blocked goals and stopped checks. Expand a request to inspect the details before deciding. A repeated blocker appears once and clears when the goal recovers.
+- **Needs you** brings together everything that waits for your approval. Expand a request to inspect the details before deciding.
 - **Your day** lists today’s upcoming and ongoing meetings, followed by overdue and due tasks and follow-ups. Checking a task updates its original note. Later meetings, future follow-ups and possible commitments are under **More from calendar and mail**.
-- **Worth knowing** shows the latest reported change per goal for the current local day. Expand a row to see the full report, its source or the run record. See **Library → Goals** for earlier reports and gaps in coverage.
-- **Check issues** groups delays, temporary failures and storage warnings. Open the affected goal for details. A later successful check cannot establish what happened during a gap.
-- Expand a row to snooze it for an hour or until tomorrow at 8 am, or mark it reviewed. Restore items under **Snoozed and reviewed**. Reviewing a task leaves its checkbox unchanged. A due task returns when it becomes overdue. Approvals, questions and storage warnings require direct attention.
+- **Worth knowing** shows chats where Breeze wrote to you today or that you haven’t read. Expand a row to see the message or open the chat.
+- **Check issues** groups checks that failed and storage warnings. Open the chat for details.
+- Expand a row to snooze it for an hour or until tomorrow at 8 am, or mark it reviewed. Restore items under **Snoozed and reviewed**. Reviewing a task leaves its checkbox unchanged. A due task returns when it becomes overdue. Approvals and storage warnings require direct attention.
 - The briefing reads local records while Today is open. Phone alerts follow separate settings. Keep the data directory private, including `briefing.json` and `commitments.json`.
 
 ## From a conversation to a decision
 
 Choose **Save → Save as a decision** below a Chat answer to open the decision editor in **Library → Projects**. Keep your own reasoning, alternatives, counterargument, assumptions and open questions above the quoted answer. Add a concrete next task with an optional due date. **Save as a note** keeps the answer as it is.
 
-Choose when Breeze can use the note before saving, or change it later on the note’s page. To have Breeze follow up, open the note’s **⋯** menu and choose **Start a goal from this**. Review the objective, model and note scope before starting. A proposal based on an older revision requires a new review.
+Choose when Breeze can use the note before saving, or change it later on the note’s page. To have Breeze keep working on it, choose **Chat about this** and ask.
 
 ## Research and follow up
 
@@ -181,7 +191,7 @@ Use the same conversation for a one-off question and a standing request. Give th
 
 > Compare these flights with one checked bag. I need to arrive by 4 pm local time. Check connection risk and cancellation deadlines.
 
-Review the proposed goal and its ongoing access. Check results in Today, ask Chat for a status check, or inspect the run history in Library. A tool can prepare an external action only if you have connected it. Verify the destination and exact arguments before approving.
+A tool can prepare an external action only if you have connected it. Verify the destination and exact arguments before approving.
 
 ## Customize the agent’s guidance
 

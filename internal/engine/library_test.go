@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lukemuz/breeze/internal/approvals"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
 	"github.com/lukemuz/luft"
@@ -27,9 +26,6 @@ func TestLibraryGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	hidden := save("hidden", "hidden project", "local", false)
-	if _, err = e.Goals.Create(goals.Goal{Objective: "hidden objective", Title: "hidden goal", Project: "Trip", NoteID: hidden.ID}); err != nil {
-		t.Fatal(err)
-	}
 	ts := e.buildChatToolset(MainSession, e.Settings.Get()).Dispatch()
 	for _, b := range e.libraryBindings() {
 		if !b.Meta.ReadOnly || ts[b.Tool.Name] == nil {
@@ -76,7 +72,7 @@ func TestLibraryGrants(t *testing.T) {
 	}
 }
 
-func TestReviewDecisionAndFollowUp(t *testing.T) {
+func TestReviewDecision(t *testing.T) {
 	e := newTestEngine(t)
 	ctx := t.Context()
 	ts := e.buildChatToolset(MainSession, e.Settings.Get()).Dispatch()
@@ -124,20 +120,6 @@ func TestReviewDecisionAndFollowUp(t *testing.T) {
 	if versions, err := e.Notebook.History(id); err != nil || len(versions) != 1 {
 		t.Fatal("missing before image", err)
 	}
-	goal := []byte(`{"note_id":"` + id + `","title":"Move","objective":"Review this decision","tools":[]}`)
-	if _, err := ts["goal_create"](ctx, goal); err != nil {
-		t.Fatal(err)
-	}
-	if gs := e.Goals.List(); len(gs) != 1 || gs[0].NoteID != id || gs[0].Project != "Move" {
-		t.Fatal(gs)
-	}
-	goalID := e.Goals.List()[0].ID
-	if listed, err := ts["goal_list"](ctx, []byte("{}")); err != nil || !strings.Contains(listed, goalID) {
-		t.Fatal("lost linked goal", err)
-	}
-	if _, err := ts["goal_update"](ctx, []byte(`{"id":"`+goalID+`","status":"paused"}`)); err != nil {
-		t.Fatal("cannot pause", err)
-	}
 	beforeApprove = func() {
 		saved.Access = "private"
 		if _, err := e.Notebook.Save(saved); err != nil {
@@ -151,12 +133,6 @@ func TestReviewDecisionAndFollowUp(t *testing.T) {
 		t.Fatal("clobbered newer revision")
 	}
 	beforeApprove = nil
-	if listed, err := ts["goal_list"](ctx, []byte("{}")); err != nil || strings.Contains(listed, goalID) {
-		t.Fatal("revealed goal after revocation")
-	}
-	if _, err := ts["goal_create"](ctx, goal); err == nil {
-		t.Fatal("linked a private note")
-	}
 	if _, err := ts["notebook_propose"](ctx, patch); err == nil {
 		t.Fatal("edited private note")
 	}

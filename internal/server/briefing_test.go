@@ -3,31 +3,17 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
-	"io"
-	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/lukemuz/breeze/internal/briefing"
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/engine"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/server"
 )
 
-type weekendSite string
-
-func (site weekendSite) RoundTrip(req *http.Request) (*http.Response, error) {
-	status := 200
-	if req.URL.Path == "/broken" {
-		status = 503
-	}
-	return &http.Response{StatusCode: status, Request: req, Header: http.Header{"Content-Type": []string{"text/plain"}}, Body: io.NopCloser(strings.NewReader(string(site)))}, nil
-}
 func TestMondayBriefing(t *testing.T) {
 	dir := t.TempDir()
 	var e *engine.Engine
@@ -68,23 +54,19 @@ func TestMondayBriefing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.Goals.Create(goals.Goal{Title: "Review", Objective: "Await approval", Status: goals.StatusWaiting, Action: &goals.Action{ID: "proposal", State: "pending", Kind: "add_task"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := now.Add(-72 * time.Hour)
-	ids := []string{}
-	for _, path := range []string{"changed", "broken"} {
-		g, err := e.Goals.Create(goals.Goal{Title: path, Objective: "Watch", Status: goals.StatusActive, Profile: "watch", Source: "https://example.org/" + path, Tools: []string{"web"}, LastDigest: "old", LastVerified: &old, NextRunAt: old.Add(6 * time.Hour)})
-		if err != nil {
+	for id, c := range map[string]chats.Options{
+		"chat-news":    {Unread: true, Follow: &chats.Follow{What: "Watch", Next: now.Add(time.Hour)}},
+		"chat-trouble": {Follow: &chats.Follow{What: "Watch", Log: []chats.Check{{At: now, Trouble: "The site is down"}}}},
+		"chat-quiet":   {Follow: &chats.Follow{What: "Watch", Log: []chats.Check{{At: now, Trouble: "down"}, {At: now, Note: "same"}}}},
+	} {
+		if err := e.Chats.Create(t.Context(), chats.Chat{ID: id, Title: id, Options: c}); err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, g.ID)
 	}
-	restart()
-	e.WebTransport = weekendSite("new availability")
-	e.Runner.DispatchDue(t.Context())
-	e.Runner.Wait()
+	go func() { _, _ = e.Approvals.Request(t.Context(), "chat-news", "tool", "Save a draft", nil) }()
+	for len(e.Approvals.ListPending()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
 	read := func() map[string][]briefing.Item {
 		var report briefing.Report
 		call("/api/briefing", "", 200, &report)
@@ -95,19 +77,13 @@ func TestMondayBriefing(t *testing.T) {
 		return out
 	}
 	items := read()
-	for kind, count := range map[string]int{"task": 1, "decision": 1, "failure": 1, "gap": 2, "update": 1, "warning": 0} {
+	for kind, count := range map[string]int{"task": 1, "decision": 1, "failure": 1, "update": 1, "warning": 0} {
 		if len(items[kind]) != count {
 			t.Fatalf("want %d %s, got %+v", count, kind, items)
 		}
 	}
-	gap := items["gap"][0]
-	if gap.Verified == nil || !gap.Verified.Equal(old) || gap.Scheduled == nil || !gap.Scheduled.Equal(old.Add(6*time.Hour)) {
-		t.Fatal(gap)
-	}
-	var rec goals.RunRecord
-	call("/api/goals/"+gap.Goal+"/runs/"+gap.Run, "", 200, &rec)
-	if rec.ID != gap.Run {
-		t.Fatal(rec)
+	if items["update"][0].Chat != "chat-news" || items["failure"][0].Chat != "chat-trouble" || items["decision"][0].Chat != "chat-news" {
+		t.Fatal(items)
 	}
 	call("/api/briefing/"+items["task"][0].ID, `{"action":"hour"}`, 200, nil)
 	call("/api/briefing/"+items["decision"][0].ID, `{"action":"review"}`, 409, nil)
@@ -116,21 +92,5 @@ func TestMondayBriefing(t *testing.T) {
 	items = read()
 	if len(items["update"]) != 1 || items["task"][0].Review != "snoozed" || items["update"][0].Review != "reviewed" {
 		t.Fatal(items)
-	}
-	e.WebTransport = weekendSite("a second change")
-	if err = e.Runner.RunNow(ids[0], "manual"); err != nil {
-		t.Fatal(err)
-	}
-	e.Runner.Wait()
-	items = read()
-	if len(items["update"]) != 2 || items["update"][0].Review != "" {
-		t.Fatal(items)
-	}
-	if err = os.WriteFile(filepath.Join(e.Goals.Dir(), ids[0], "runs.jsonl"), []byte("broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	restart()
-	if len(read()["warning"]) == 0 {
-		t.Fatal("silent history damage")
 	}
 }

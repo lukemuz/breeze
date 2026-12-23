@@ -14,14 +14,14 @@ func TestConversationLinksOnlySuccessfulChanges(t *testing.T) {
 	e := newTestEngine(t)
 	ctx := t.Context()
 	use := luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{
-		{Type: luft.TypeToolUse, ID: "create", Name: "goal_create", Input: json.RawMessage(`{"title":"Review"}`)},
+		{Type: luft.TypeToolUse, ID: "create", Name: "notebook_propose", Input: json.RawMessage(`{"title":"Review"}`)},
 		{Type: luft.TypeToolUse, ID: "declined", Name: "artifact_write", Input: json.RawMessage(`{"slug":"unrelated"}`)},
 		{Type: luft.TypeToolUse, ID: "saved", Name: "artifact_data_write", Input: json.RawMessage(`{"slug":"week"}`)},
 	}}
 	result := luft.NewToolResultMessage([]luft.ToolResult{
 		{ToolUseID: "saved", Content: "Updated data"},
 		{ToolUseID: "declined", Content: "denied", IsError: true},
-		{ToolUseID: "create", Content: `Created goal g_123 "Review" (checks every 1h).`},
+		{ToolUseID: "create", Content: `Saved note n_123 "Review" in project "".`},
 	})
 	for _, m := range []luft.Message{use, result} {
 		if err := e.appendToChat(ctx, MainSession, m); err != nil {
@@ -29,7 +29,7 @@ func TestConversationLinksOnlySuccessfulChanges(t *testing.T) {
 		}
 	}
 	messages, _, _, _ := e.Messages(ctx, MainSession)
-	if len(messages) != 3 || messages[0].Target != "g_123" || !messages[1].ToolError || messages[1].Target != "" || messages[2].Target != "week" {
+	if len(messages) != 3 || messages[0].Target != "n_123" || !messages[1].ToolError || messages[1].Target != "" || messages[2].Target != "week" {
 		t.Fatalf("wrong activity links %+v", messages)
 	}
 }
@@ -53,7 +53,7 @@ func TestPushesOnlyWhenTheAppIsClosed(t *testing.T) {
 	approve := func() {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		defer cancel()
-		_, _ = e.Approvals.Request(ctx, MainSession, "goal_create", "Watch flights", nil)
+		_, _ = e.Approvals.Request(ctx, MainSession, "follow_up", "Watch flights", nil)
 	}
 	ask(0)
 	if m := <-pushed; m.Title != "Flights to Lisbon" || m.Body != "Two good fares." || m.Path != "/?chat=main" || m.Urgent {

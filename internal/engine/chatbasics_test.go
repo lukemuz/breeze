@@ -310,7 +310,7 @@ func TestEditMessage(t *testing.T) {
 
 func TestEditRefusesToUndoActions(t *testing.T) {
 	e, ctx := newTestEngine(t), t.Context()
-	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{call("goal_create", "g", map[string]string{"title": ""}), say("ok")}})
+	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{call("artifact_write", "g", map[string]string{"title": ""}), say("ok")}})
 	go func() {
 		for ctx.Err() == nil {
 			for _, p := range e.Approvals.ListPending() {
@@ -319,7 +319,7 @@ func TestEditRefusesToUndoActions(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	if _, err := e.SendMessage(ctx, MainSession, "make a goal"); err != nil {
+	if _, err := e.SendMessage(ctx, MainSession, "make a dashboard"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.SendChatRequest(ctx, ChatRequest{SessionID: MainSession, Edit: storedMessages(t, e, MainSession)[0].ID, Text: "never mind"}); !errors.Is(err, errEditActed) {

@@ -12,13 +12,12 @@ import {
   Pencil,
   Plus,
   Search,
-  Target,
   Upload,
   UserRound,
 } from 'lucide-react';
 import type { Note } from '../lib/api';
 import { errorMessage, relativeTime } from '../lib/format';
-import { aboutLines, accessFor, sharing, type Sharing, sharingOptions } from '../lib/notes';
+import { aboutLines, sharing, type Sharing, sharingOptions } from '../lib/notes';
 import { dayKey, useWorkspace } from '../lib/workspace';
 import { Markdown } from '../components/Markdown';
 import { Menu } from '../components/Menu';
@@ -42,7 +41,6 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
   const [draft, setDraft] = useState<Partial<Note> | null>(null);
   const [versions, setVersions] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [selectionText, setSelectionText] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const markDirty = useRef((value: boolean) => {
@@ -62,13 +60,11 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
         (n) => n.id !== note.id && (links(n).includes(note.title.toLowerCase()) || links(note).includes(n.title.toLowerCase())),
       )
     : [];
-  const goals = w.state?.goals.filter((g) => g.note_id && g.note_id === id) || [];
   const reset = (next: string, edit: Partial<Note> | null = null) => {
     setID(next);
     setDraft(edit);
     dirty.current = false;
     setVersions(null);
-    setSelectionText('');
   };
   const canLeave = () => !busy && (!dirty.current || window.confirm('Discard unsaved changes?'));
   const go = (next: string) => {
@@ -117,7 +113,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
   const share = async (choice: Sharing) => {
     if (!note || busy) return;
     setBusy(true);
-    await w.save({ ...note, access: accessFor(choice, goals.length > 0) });
+    await w.save({ ...note, access: choice });
     setBusy(false);
   };
   const history = async () => {
@@ -142,26 +138,8 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
       w.notify(errorMessage(err, 'Cannot open this version'));
     }
   };
-  // A goal reads its linked note on every check, so the note must allow that.
-  const follow = async (text: string) => {
-    if (!note) return;
-    if (note.access === 'private' && !(await w.save({ ...note, access: 'selected' }))) return;
-    w.newGoal({
-      note_id: note.id,
-      project: note.project,
-      objective: text ? 'Consider the selected passage and suggest a next step.' : '',
-      passage: text || undefined,
-      title: text ? '' : note.title,
-      tools: [],
-      profile: note.access === 'local' ? 'local' : '',
-    });
-  };
   const archiveNote = async () => {
-    if (
-      note &&
-      (!goals.length || window.confirm('A goal uses this note and will lose access to it. Archive it anyway?')) &&
-      (await w.save({ ...note, archived: true, access: 'private' }))
-    ) {
+    if (note && (await w.save({ ...note, archived: true, access: 'private' }))) {
       reset('');
       w.notify('Note archived');
     }
@@ -384,7 +362,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                 <span>Type @2027-01-31 after a task to give it a due date, or [[Note title]] to link a note.</span>
               </div>
               <div className="grid gap-4 border-t border-white/5 pt-4 sm:grid-cols-2">
-                <SharingSelect value={sharing(draft.access)} onChange={(v) => change({ access: accessFor(v, goals.length > 0) })} />
+                <SharingSelect value={sharing(draft.access)} onChange={(v) => change({ access: v })} />
                 <label className="text-xs text-zinc-400">
                   Project (optional)
                   <input
@@ -435,7 +413,6 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                     label="More actions for this note"
                     className={iconButton + ' shrink-0'}
                     items={[
-                      { label: 'Start a goal from this', icon: Target, onSelect: () => void follow('') },
                       { label: versions ? 'Hide earlier versions' : 'Earlier versions', icon: History, onSelect: () => void history() },
                       {
                         label: 'Download',
@@ -479,27 +456,10 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                 </div>
               )}
               <div
-                onMouseUp={() => setSelectionText(window.getSelection()?.toString().trim() || '')}
                 className="border-t border-white/5 pt-4 break-words"
               >
                 <Markdown content={note.body || '*This note is empty.*'} tasks={note.tasks} onToggle={(t) => void w.toggle(note, t)} />
               </div>
-              {(selectionText || goals.length > 0) && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-4">
-                  {selectionText && (
-                    <button type="button" className={secondaryButton} onClick={() => void follow(selectionText)}>
-                      <Target size={14} />
-                      Start a goal from the selected text
-                    </button>
-                  )}
-                  {goals.map((g) => (
-                    <button type="button" className={secondaryButton} key={g.id} onClick={() => w.openGoal(g.id)}>
-                      <Target size={14} />
-                      {g.title} · {g.status.replace('_', ' ')}
-                    </button>
-                  ))}
-                </div>
-              )}
               {related.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <SectionTitle>Linked notes</SectionTitle>

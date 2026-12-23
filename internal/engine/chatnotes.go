@@ -17,7 +17,7 @@ type NoteRef struct {
 }
 
 // attachable lets the user share any active note with one chat by choosing
-// it. Notes marked for local goals keep that limit.
+// it. Notes kept from every model keep that limit.
 func (e *Engine) attachable(id string) (notebook.Note, error) {
 	n, err := e.Notebook.Get(id)
 	if err != nil {

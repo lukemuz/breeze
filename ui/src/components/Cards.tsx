@@ -16,6 +16,7 @@ export function ApprovalCard({
 }) {
   const [edit, setEdit] = useState<string>();
   const note = item.editor === 'note' ? JSON.parse(item.detail) : undefined;
+  const follow = item.tool === 'follow_up';
   const worker = item.editor === 'prompt' ? JSON.parse(item.detail) : undefined;
   return (
     <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] p-4 shadow-lg shadow-black/20">
@@ -23,8 +24,8 @@ export function ApprovalCard({
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-amber-300">
           <ShieldAlert className="h-4 w-4" />
           <span>
-            Approval needed ·{' '}
-            {note ? 'Notebook' : item.tool.startsWith('mcp_') ? 'External tool' : item.tool.replace(/^delegate_/, '').replaceAll('_', ' ')}
+            {follow ? 'Breeze suggests' : 'Approval needed · '}
+            {follow ? '' : note ? 'Notebook' : item.tool.startsWith('mcp_') ? 'External tool' : item.tool.replace(/^delegate_/, '').replaceAll('_', ' ')}
           </span>
         </div>
         <span className="text-xs text-zinc-500">{relativeTime(item.created_at)}</span>
@@ -56,10 +57,13 @@ export function ApprovalCard({
           />
         </label>
       ) : (
-        <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-zinc-800/80 bg-[#0d0e11]/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
-          {item.tool.startsWith('delegate_') ? formatApprovalDetail(item.detail) : (note?.text ?? item.detail)}
-        </div>
+        !follow && (
+          <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-zinc-800/80 bg-[#0d0e11]/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
+            {item.tool.startsWith('delegate_') ? formatApprovalDetail(item.detail) : (note?.text ?? item.detail)}
+          </div>
+        )
       )}
+      {follow && <p className="mt-1 text-xs text-zinc-400">It would look again on its own and write here when something matters. You can stop it anytime.</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {item.editor && (
           <button
@@ -78,7 +82,7 @@ export function ApprovalCard({
           className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
         >
           <Check className="h-3.5 w-3.5" />
-          {edit === undefined ? 'Approve' : 'Approve edits'}
+          {follow ? 'Keep going' : edit === undefined ? 'Approve' : 'Approve edits'}
         </button>
         <button
           type="button"
@@ -87,7 +91,7 @@ export function ApprovalCard({
           className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
         >
           <X className="h-3.5 w-3.5" />
-          Deny
+          {follow ? 'No thanks' : 'Deny'}
         </button>
       </div>
     </div>

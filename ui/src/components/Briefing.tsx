@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { BriefItem, BriefingReport, GoalRun } from '../lib/api';
+import type { BriefItem, BriefingReport } from '../lib/api';
 import { AlertCircle, ChevronDown, RefreshCw } from 'lucide-react';
 import { briefingSections, clockTime, daySummary, greeting, nextMeeting, preview } from '../lib/today';
 import { useWorkspace } from '../lib/workspace';
@@ -12,16 +12,12 @@ function Entry({ it, day, reload, account }: { account: (item: BriefItem) => voi
   const w = useWorkspace();
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [receipt, setReceipt] = useState<GoalRun>();
   const act = async (action: string) => {
     setBusy(true);
     try {
       if (action === 'done') {
         await w.client.toggleTask({ id: it.note!, revision: it.revision! }, it.line, true);
         await w.reload();
-      } else if (action === 'receipt') {
-        setReceipt(await w.client.receipt(it.goal!, it.run!));
-        return;
       } else await w.client.reviewItem(it.id, action);
     } catch (err) {
       w.notify(errorMessage(err, 'Could not update briefing'));
@@ -74,9 +70,6 @@ function Entry({ it, day, reload, account }: { account: (item: BriefItem) => voi
           <p className="text-xs leading-relaxed text-zinc-400">
             {[
               it.due ? 'Due ' + it.due : !meeting && stamp(it.at),
-              it.scheduled && 'Scheduled ' + stamp(it.scheduled),
-              it.verified && 'Verified ' + stamp(it.verified),
-              it.next && 'Next check ' + stamp(it.next),
             ].filter(Boolean).join(' · ')}
           </p>
           <div className="flex flex-wrap items-center gap-3 text-xs text-amber-300">
@@ -88,12 +81,7 @@ function Entry({ it, day, reload, account }: { account: (item: BriefItem) => voi
                 <button key={n.id} onClick={() => w.openNote(n.id)}>Related · {n.title}</button>
               ))}
             {it.note && <button onClick={() => w.openNote(it.note!)}>Open note</button>}
-            {it.goal && w.state?.goals.some((g) => g.id === it.goal) && <button onClick={() => w.openGoal(it.goal!)}>Open goal</button>}
-            {it.run && it.goal && (
-              <button disabled={busy} onClick={() => (receipt ? setReceipt(undefined) : void act('receipt'))}>
-                {receipt ? 'Hide record' : 'View record'}
-              </button>
-            )}
+            {it.chat && <button onClick={() => w.openChat(it.chat!)}>Open chat</button>}
             {it.source && /^https?:\/\//.test(it.source) && (
               <a target="_blank" rel="noreferrer" className="max-w-56 truncate" href={it.source}>Source ↗</a>
             )}
@@ -114,13 +102,6 @@ function Entry({ it, day, reload, account }: { account: (item: BriefItem) => voi
               </select>
             ))}
           </div>
-          {receipt && (
-            <div className="space-y-1 rounded-xl bg-black/25 p-3 text-xs break-words">
-              <div>{receipt.trigger} · {stamp(receipt.started_at)} · {receipt.outcome}</div>
-              <p>{receipt.summary || receipt.error}</p>
-              {receipt.evidence?.map((e, i) => <div key={i}><p className="text-zinc-400">{e.url}</p>{e.error || e.preview}</div>)}
-            </div>
-          )}
         </div>
       </details>
     </article>
@@ -191,7 +172,7 @@ function DailySummary({ report, fallback, meeting, reload }: {
       </p>
       {enabled && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
-          <span title="Based on shared tasks and goals visible in Chat">
+          <span title="Based on shared tasks and chats with news">
             {unavailable ? 'Local summary · Check ChatGPT access in Settings'
               : writing ? 'Writing your briefing…'
               : failed || status === 'error' ? 'Couldn’t update the AI briefing'

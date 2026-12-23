@@ -230,12 +230,12 @@ func TestRetryNeverRepeatsAnAction(t *testing.T) {
 	call := func(name string) []chats.Message {
 		return []chats.Message{{Message: luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeToolUse, ID: "1", Name: name}}}}}
 	}
-	for _, name := range []string{"web_fetch", "conversation_search", "notebook_read", "goal_list", "remember"} {
+	for _, name := range []string{"web_fetch", "conversation_search", "notebook_read", "follow_up", "remember"} {
 		if err := retryable(call(name), tools); err != nil {
 			t.Errorf("%s should be repeatable", name)
 		}
 	}
-	for _, name := range []string{"goal_create", "notebook_propose", "artifact_write", "delegate_claude", "mcp_gmail_create_draft", "unknown"} {
+	for _, name := range []string{"notebook_propose", "artifact_write", "delegate_claude", "mcp_gmail_create_draft", "unknown"} {
 		if err := retryable(call(name), tools); err == nil {
 			t.Errorf("%s would run twice", name)
 		}

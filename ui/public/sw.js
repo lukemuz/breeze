@@ -6,14 +6,15 @@ self.addEventListener('push', (event) => {
   } catch {
     // iOS requires every push to show something.
   }
-  event.waitUntil(
-    self.registration.showNotification(message.title || 'Breeze', {
-      body: message.body || '',
-      icon: '/icon-192.png',
-      tag: message.path || undefined,
-      data: { path: message.path || '/' },
-    }),
-  );
+  const shown = self.registration.showNotification(message.title || 'Breeze', {
+    body: message.body || '',
+    icon: '/icon-192.png',
+    tag: message.path || undefined,
+    data: { path: message.path || '/' },
+  });
+  // The number on the app icon. Not every browser has one.
+  const badge = message.unread && self.navigator.setAppBadge?.(message.unread).catch(() => {});
+  event.waitUntil(Promise.all([shown, badge]));
 });
 
 self.addEventListener('notificationclick', (event) => {

@@ -114,9 +114,9 @@ export function ChatGPTSettings({ plan, selected }: { plan: ChatGPTState; select
               onChange={(e) => void run('configure', { background: e.target.checked })}
             />
             <span>
-              <strong className="block text-zinc-100">Allow my ChatGPT plan for goals</strong>
-              Existing and future goals that use ChatGPT may send their instructions, shared context and tool results to OpenAI, even when
-              Breeze’s window is closed. This uses your allowance. Local-only goals stay local.
+              <strong className="block text-zinc-100">Let Breeze use your plan while you’re away</strong>
+              Chats that keep going on their own send their messages, shared memory and tool results to OpenAI, even when Breeze isn’t open.
+              This uses your allowance.
             </span>
           </label>
         </>
@@ -142,7 +142,7 @@ export function ChatGPTSettings({ plan, selected }: { plan: ChatGPTState; select
         <>
           <p>
             Use your eligible ChatGPT plan in Breeze. Chat history, shared memory and tool results go to OpenAI with your requests. Plan
-            limits and any enabled credits apply. Goals need separate permission.
+            limits and any enabled credits apply. This includes chats you asked to keep going while you’re away. You can turn that off later.
           </p>
           <p>
             Breeze keeps your account label and encrypted credentials on this computer. Signing out removes the credentials. Breeze can’t

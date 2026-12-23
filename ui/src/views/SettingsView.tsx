@@ -74,10 +74,10 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
           />
           <span>
             <strong className="block text-sm font-medium text-zinc-100">Generate a daily briefing for Today</strong>
-            Use this provider for a short summary of shared tasks and goals visible in Chat. Breeze checks for changes from 8 am
+            Use this provider for a short summary of shared tasks and chats with news. Breeze checks for changes from 8 am
             and when you open Today. Model usage applies. Private notes and local mail and calendar details stay on this device.
             {s.provider === 'chatgpt' && !state.chatgpt?.background && (
-              <span className="mt-1 block text-amber-200">Automatic generation requires ChatGPT background access for goals.</span>
+              <span className="mt-1 block text-amber-200">This needs “Let Breeze use your plan while you’re away” above.</span>
             )}
           </span>
         </label>

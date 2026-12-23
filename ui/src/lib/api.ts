@@ -17,7 +17,27 @@ export interface ChatThread {
   updated_at?: string;
   busy?: boolean;
   empty?: boolean;
+  /** Breeze wrote here since the user last looked. */
+  unread?: boolean;
+  /** Something here waits for approval. */
+  asking?: boolean;
+  follow?: ChatFollow;
 }
+
+/** What Breeze keeps doing in a chat on its own. */
+export interface ChatFollow {
+  what: string;
+  since: string;
+  /** Missing while paused or waiting for the user. */
+  next?: string;
+  checking?: boolean;
+  failing?: boolean;
+  paused?: boolean;
+  /** Newest first. Only on the open chat. */
+  log?: { at: string; note?: string; trouble?: string; told?: boolean }[];
+}
+
+export type FollowAction = 'check' | 'pause' | 'resume' | 'stop' | 'read';
 
 export interface MemoryChange {
   id: string;
@@ -102,7 +122,7 @@ export interface ChatMessage {
   remembered?: MemoryChange[];
   suggestion?: SaveSuggestion;
   id: string;
-  role: 'user' | 'assistant' | 'activity' | string;
+  role: 'user' | 'assistant' | 'activity' | 'wake' | string;
   body: string;
   attachments?: ChatAttachment[];
   tool_name?: string;
@@ -133,9 +153,7 @@ export interface ApprovalItem {
 
 export interface InboxItem {
   id: string;
-  kind: 'goal' | 'job' | 'notice' | string;
-  goal_id?: string;
-  outcome?: GoalOutcome | string;
+  kind: 'job' | 'notice' | string;
   title: string;
   body: string;
   created_at: string;
@@ -164,26 +182,6 @@ export type Note = {
   tasks: Task[];
   origin?: string;
 };
-export type GoalAction = {
-  previous?: string;
-  verification?: string;
-  target?: string;
-  connector_revision?: string;
-  tool?: string;
-  before?: string;
-  id: string;
-  state: string;
-  kind: string;
-  folder?: string;
-  mode?: string;
-  input: string;
-  result?: string;
-  job_id?: string;
-  at: string;
-};
-export type GoalStatus = 'waiting_approval' | 'working' | 'active' | 'paused' | 'needs_user' | 'done' | 'failed';
-export type GoalOutcome = 'approval' | 'progress' | 'nothing_new' | 'needs_user' | 'done' | 'blocked' | 'error';
-
 export interface Grant {
   mail: boolean;
   drafts: boolean;
@@ -221,15 +219,11 @@ export interface BriefItem {
   title: string;
   detail?: string;
   at: string;
-  goal?: string;
-  run?: string;
+  chat?: string;
   note?: string;
   revision?: string;
   line: number;
   due?: string;
-  scheduled?: string;
-  verified?: string;
-  next?: string;
   source?: string;
   review?: string;
   until?: string;
@@ -271,73 +265,6 @@ export interface MCPServer {
   description: string;
   tools: MCPTool[];
 }
-export interface GoalRun {
-  scheduled_for?: string;
-  delay_reason?: string;
-  evidence?: { url: string; digest?: string; preview?: string; error?: string }[];
-  action?: GoalAction;
-  context_revision?: string;
-  id: string;
-  goal_id: string;
-  trigger: 'schedule' | 'manual' | 'answer' | string;
-  started_at: string;
-  finished_at: string;
-  model?: string;
-  outcome: GoalOutcome;
-  summary?: string;
-  question?: string;
-  tool_calls?: string[];
-  surfaced: boolean;
-  error?: string;
-  input_tokens?: number;
-  output_tokens?: number;
-  next_run_at?: string;
-}
-
-export interface Goal {
-  daily_at?: string;
-  mcp?: string[];
-  passage_hash?: string;
-  app?: string;
-  project?: string;
-  note_id?: string;
-  source?: string;
-  worker?: string;
-  profile?: string;
-  tokens_today: number;
-  last_verified?: string;
-  deferred_from?: string;
-  last_gap?: { run_id: string; due: string; attempt: string; previous?: string; reason: string };
-  action?: GoalAction;
-  id: string;
-  title: string;
-  objective: string;
-  done_when?: string;
-  status: GoalStatus;
-  tools: string[];
-  /** Go duration strings, e.g. "6h0m0s". */
-  min_interval: string;
-  max_interval: string;
-  next_run_at: string;
-  budget: { max_tokens_per_day?: number; max_runs_per_day: number; max_iter: number };
-  question?: string;
-  last_run?: GoalRun;
-  last_surfaced?: string;
-  last_surfaced_at?: string;
-  consecutive_errors: number;
-  runs_today: number;
-  created_by: 'user' | 'assistant' | 'migration' | string;
-  created_at: string;
-  updated_at: string;
-  running: boolean;
-}
-
-export interface GoalDetail {
-  goal: Goal;
-  notes: string;
-  runs: GoalRun[];
-}
-
 export interface ChatGPTState {
   revision: string;
   accounts?: { id: string; label: string }[];
@@ -437,6 +364,7 @@ export interface BreezeState {
   threads?: ChatThread[];
   chat_model?: ModelChoice & { default: boolean };
   chat_notes?: NoteRef[];
+  chat_follow?: ChatFollow;
   messages: ChatMessage[];
   chat_busy: boolean;
   live_draft: string;
@@ -444,7 +372,6 @@ export interface BreezeState {
   approvals: ApprovalItem[];
   pending_count: number;
   inbox: InboxItem[];
-  goals: Goal[];
   workers: WorkerInfo[];
   jobs: JobItem[];
   memory: MemoryDoc[];
@@ -462,13 +389,11 @@ export interface WireEvent {
     | 'approval'
     | 'job'
     | 'artifact_updated'
-    | 'goal_run'
     | 'notes_changed'
     | 'state_changed'
     | 'turn_done'
     | 'turn_error';
   session_id?: string;
-  goal_id?: string;
   text?: string;
   tool_name?: string;
   detail?: string;
@@ -477,38 +402,6 @@ export interface WireEvent {
 }
 
 export const MAIN_SESSION = 'main';
-
-export interface GoalCreate {
-  daily_at?: string;
-  mcp?: string[];
-  passage?: string;
-  app?: string;
-  project?: string;
-  note_id?: string;
-  source?: string;
-  profile?: string;
-  worker?: string;
-  budget?: { max_runs_per_day: number; max_tokens_per_day: number };
-  title?: string;
-  objective: string;
-  done_when?: string;
-  tools?: string[];
-  check_every?: string;
-  max_interval?: string;
-}
-
-export interface GoalPatch {
-  daily_at?: string;
-  mcp?: string[];
-  title?: string;
-  objective?: string;
-  done_when?: string;
-  status?: 'active' | 'paused' | 'done';
-  tools?: string[];
-  min_interval?: string;
-  max_interval?: string;
-  notes?: string;
-}
 
 export class BreezeClient {
   baseUrl: string;
@@ -588,6 +481,9 @@ export class BreezeClient {
   setChatNotes(session: string, note_ids: string[]): Promise<{ ok: boolean }> {
     return this.post('/api/chat/notes', { session_id: session, note_ids });
   }
+  follow(session: string, action: FollowAction): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/follow', { session_id: session, action });
+  }
   archiveThread(id: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
@@ -658,9 +554,6 @@ export class BreezeClient {
   reviewItem(id: string, action: string) {
     return this.post('/api/briefing/' + encodeURIComponent(id), { action });
   }
-  receipt(goal: string, run: string): Promise<GoalRun> {
-    return this.request('/api/goals/' + encodeURIComponent(goal) + '/runs/' + encodeURIComponent(run));
-  }
   projects(): Promise<Project[]> {
     return this.request('/api/projects');
   }
@@ -705,36 +598,6 @@ export class BreezeClient {
   toggleTask(n: Pick<Note, 'id' | 'revision'>, line: number, done: boolean): Promise<Note> {
     return this.post('/api/notes/' + encodeURIComponent(n.id) + '/task', { revision: n.revision, line, done });
   }
-  reviseAction(g: Goal, input: string) {
-    return this.post('/api/goals/' + encodeURIComponent(g.id) + '/actions/' + encodeURIComponent(g.action!.id) + '/revise', { input });
-  }
-  resolveAction(g: Goal, approved: boolean, reason: string) {
-    return this.post('/api/goals/' + encodeURIComponent(g.id) + '/actions/' + encodeURIComponent(g.action!.id), { approved, reason });
-  }
-  messageGoal(id: string, message: string): Promise<{ queued?: boolean }> {
-    return this.post('/api/goals/' + encodeURIComponent(id) + '/thread', { message });
-  }
-
-  // Goals
-  createGoal(goal: GoalCreate): Promise<{ ok: boolean; goal: Goal }> {
-    return this.post('/api/goals', goal);
-  }
-  getGoal(id: string): Promise<GoalDetail> {
-    return this.request(`/api/goals/${encodeURIComponent(id)}`);
-  }
-  updateGoal(id: string, patch: GoalPatch): Promise<{ ok: boolean; goal: Goal }> {
-    return this.request(`/api/goals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
-  }
-  deleteGoal(id: string): Promise<{ ok: boolean }> {
-    return this.request(`/api/goals/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-  runGoal(id: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/goals/${encodeURIComponent(id)}/run`);
-  }
-  answerGoal(id: string, answer: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/goals/${encodeURIComponent(id)}/answer`, { answer });
-  }
-
   // Workers
   runWorker(worker: string, prompt: string, workDir = ''): Promise<{ ok: boolean }> {
     return this.post('/api/workers/run', { worker, prompt, work_dir: workDir });

@@ -1,4 +1,4 @@
-// Package inbox stores goal reports, worker results and system notices.
+// Package inbox stores worker results and system notices.
 // The daily briefing selects current items from this history.
 package inbox
 
@@ -23,7 +23,7 @@ type Item struct {
 	RunID     string     `json:"run_id,omitempty"`
 	Verified  *time.Time `json:"verified,omitempty"`
 	ID        string     `json:"id"`
-	Kind      string     `json:"kind"` // "goal" | "job" | "notice"
+	Kind      string     `json:"kind"` // "job" | "notice", and "goal" from older versions
 	GoalID    string     `json:"goal_id,omitempty"`
 	Outcome   string     `json:"outcome,omitempty"`
 	Title     string     `json:"title"`
@@ -112,26 +112,6 @@ func (s *Store) Dismiss(id string) error {
 		cb()
 	}
 	return err
-}
-
-// DismissGoal hides every item belonging to a goal (used when a goal is deleted).
-func (s *Store) DismissGoal(goalID string) {
-	s.mu.Lock()
-	changed := false
-	for i := range s.items {
-		if s.items[i].GoalID == goalID && !s.items[i].Dismissed {
-			s.items[i].Dismissed = true
-			changed = true
-		}
-	}
-	if changed {
-		_ = s.saveLocked()
-	}
-	cb := s.onChange
-	s.mu.Unlock()
-	if changed && cb != nil {
-		cb()
-	}
 }
 
 // Active returns non-dismissed items, newest first.

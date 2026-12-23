@@ -14,17 +14,10 @@ import (
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/engine"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
 	"github.com/lukemuz/breeze/internal/memory"
 	"github.com/lukemuz/breeze/internal/workers"
 )
-
-// GoalView is a goal plus live runner state.
-type GoalView struct {
-	goals.Goal
-	Running bool `json:"running"`
-}
 
 // StateResponse is the snapshot clients load on connect and on state_changed.
 type StateResponse struct {
@@ -37,6 +30,7 @@ type StateResponse struct {
 	Threads        []engine.Thread         `json:"threads"`
 	ChatModel      engine.ChatModel        `json:"chat_model"`
 	ChatNotes      []engine.NoteRef        `json:"chat_notes"`
+	ChatFollow     *engine.ChatFollow      `json:"chat_follow,omitempty"`
 	Messages       []engine.ChatMessage    `json:"messages"`
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
@@ -44,23 +38,12 @@ type StateResponse struct {
 	Approvals      []approvals.Item        `json:"approvals"`
 	PendingCount   int                     `json:"pending_count"`
 	Inbox          []inbox.Item            `json:"inbox"`
-	Goals          []GoalView              `json:"goals"`
 	Workers        []workers.WorkerInfo    `json:"workers"`
 	Jobs           []workers.Job           `json:"jobs"`
 	Memory         []memory.Doc            `json:"memory"`
 	Artifacts      []artifacts.Meta        `json:"artifacts"`
 	Settings       config.PublicSettings   `json:"settings"`
 	ServerTime     string                  `json:"server_time"`
-}
-
-func (s *Server) goalViews() []GoalView {
-	running := s.engine.Runner.RunningIDs()
-	gs := s.engine.Goals.List()
-	out := make([]GoalView, 0, len(gs))
-	for _, g := range gs {
-		out = append(out, GoalView{Goal: g, Running: running[g.ID]})
-	}
-	return out
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +64,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Threads:       s.engine.Threads(r.Context()),
 		ChatModel:     s.engine.ChatModel(r.Context(), sessionID),
 		ChatNotes:     s.engine.ChatNotes(r.Context(), sessionID),
+		ChatFollow:    s.engine.Following(r.Context(), sessionID),
 		Messages:      msgs,
 		ChatBusy:      busy,
 		LiveDraft:     draft,
@@ -88,7 +72,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Approvals:     s.engine.Approvals.ListAll(),
 		PendingCount:  len(s.engine.Approvals.ListPending()),
 		Inbox:         s.engine.Inbox.Active(),
-		Goals:         s.goalViews(),
 		Workers:       s.engine.Workers.Detect(settings),
 		Jobs:          s.engine.Workers.ListJobs(),
 		Memory:        docs,
@@ -116,7 +99,8 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ws.DrainReadLoop()
+		// The app sends something whenever a person does.
+		ws.DrainReadLoop(func() { s.engine.Touch(events) })
 	}()
 
 	hello, _ := json.Marshal(engine.WireEvent{Type: "connected", Time: time.Now().UTC().Format(time.RFC3339)})
@@ -157,7 +141,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, err.Error())
 		return
 	}
-	s.engine.GoalChanged("")
+	s.engine.Changed()
 	writeOK(w, 200, nil)
 }
 
@@ -397,4 +381,39 @@ func (s *Server) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.engine.NotesChanged()
 	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
+}
+
+// handleChatFollow controls what a chat does on its own.
+func (s *Server) handleChatFollow(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		Action    string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var err error
+	switch req.Action {
+	case "stop":
+		err = s.engine.StopFollow(r.Context(), req.SessionID)
+	case "pause", "resume":
+		err = s.engine.PauseFollow(r.Context(), req.SessionID, req.Action == "pause")
+	case "check":
+		err = s.engine.CheckNow(r.Context(), req.SessionID)
+	case "read":
+		err = s.engine.MarkRead(r.Context(), req.SessionID)
+	default:
+		err = errors.New("unknown action")
+	}
+	switch {
+	case errors.Is(err, engine.ErrSession):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, engine.ErrBusy):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		writeOK(w, http.StatusOK, nil)
+	}
 }

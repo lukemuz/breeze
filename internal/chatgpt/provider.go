@@ -48,7 +48,7 @@ func (m *Manager) models(ctx context.Context, access string) ([]Model, error) {
 	return result, nil
 }
 
-// Pin every iteration in one conversation turn or goal to the same session.
+// Pin every iteration in one conversation turn to the same session.
 // A signed-out or replaced account cannot be used by a stale tool loop.
 type Provider struct {
 	m          *Manager

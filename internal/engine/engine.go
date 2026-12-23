@@ -1,4 +1,4 @@
-// Package engine wires Breeze together: settings, memory, artifacts, goals,
+// Package engine wires Breeze together: settings, memory, artifacts,
 // approvals, CLI workers, notifications and the luft agent loop. It exposes a
 // small event bus that the HTTP server fans out over WebSocket.
 package engine
@@ -21,7 +21,6 @@ import (
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
 	"github.com/lukemuz/breeze/internal/memory"
 	"github.com/lukemuz/breeze/internal/netguard"
@@ -61,11 +60,10 @@ type Versions struct {
 //
 // Types: connected, token, tool_start, tool_end, turn_done, turn_error (chat,
 // always tagged with SessionID); approval, job, artifact_updated,
-// goal_run (Detail = "started" | "finished"), state_changed.
+// state_changed.
 type WireEvent struct {
 	Type      string `json:"type"`
 	SessionID string `json:"session_id,omitempty"`
-	GoalID    string `json:"goal_id,omitempty"`
 	Text      string `json:"text,omitempty"`
 	ToolName  string `json:"tool_name,omitempty"`
 	Detail    string `json:"detail,omitempty"`
@@ -86,8 +84,6 @@ type Engine struct {
 	Artifacts   *artifacts.Store
 	Approvals   *approvals.Broker
 	Workers     *workers.Manager
-	Goals       *goals.Store
-	Runner      *goals.Runner
 	Briefing    *briefing.Store
 	summary     summaryCache
 	catalog     modelCatalog
@@ -107,11 +103,15 @@ type Engine struct {
 	noSearch       map[ModelChoice]bool
 	customProvider luft.Provider
 	seq            int64
-	subs           map[chan WireEvent]struct{}
-	jobPublished   map[string]jobPublishState
+	// subs holds when someone last did something on each open screen.
+	subs         map[chan WireEvent]time.Time
+	jobPublished map[string]jobPublishState
 
 	// sessionMu serializes changes to what a chat contains.
 	sessionMu sync.Mutex
+
+	ctx       context.Context
+	following sync.WaitGroup
 }
 
 type jobPublishState struct {
@@ -137,10 +137,6 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	goalStore, err := goals.OpenStore(dataDir)
-	if err != nil {
-		return nil, err
-	}
 
 	e := &Engine{
 		turns:        make(map[string]*chatTurn),
@@ -154,9 +150,8 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 		Memory:       memStore,
 		Notebook:     book,
 		Artifacts:    artStore,
-		Goals:        goalStore,
 		WebTransport: netguard.PublicOnlyTransport(),
-		subs:         make(map[chan WireEvent]struct{}),
+		subs:         make(map[chan WireEvent]time.Time),
 		jobPublished: make(map[string]jobPublishState),
 	}
 
@@ -177,37 +172,49 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 			Text:      item.Title,
 			Detail:    string(item.Status),
 		})
-		if item.Status == approvals.StatusPending && item.SessionID != "" && !e.watched() {
+		e.mu.Lock()
+		if t := e.turns[item.SessionID]; t != nil {
+			t.touched = time.Now()
+			t.acted = t.acted || item.Status == approvals.StatusApproved
+		}
+		e.mu.Unlock()
+		if item.Status == approvals.StatusPending && item.SessionID != "" && !e.present() {
 			e.push(notify.Message{Title: "Breeze needs your OK", Body: item.Title, Urgent: true, Path: chatPath(item.SessionID)})
 		}
 	})
 	e.notify = e.Notify.Send
 	e.Workers = workers.OpenManager(dataDir, e.onJobChange)
-	e.Runner = goals.NewRunner(goalStore, e.executeGoal, e.onGoalEvent)
-
-	for _, g := range e.Goals.List() {
-		if g.Status == goals.StatusWorking && g.Action != nil {
-			if err := e.finishAction(g.ID, g.Action.ID, "interrupted", "Breeze restarted during the action. Check for partial changes before resuming.", ""); err != nil {
-				return nil, err
-			}
-		}
-	}
 	if e.Chats, err = chats.Open(filepath.Join(dataDir, "chats.db"), describeMessage); err != nil {
 		return nil, err
 	}
 	if err := e.importSessions(context.Background()); err != nil {
 		return nil, fmt.Errorf("import chats: %w", err)
 	}
-	if err := e.seedWelcome(); err != nil {
-		return nil, err
+	if err := e.importGoals(context.Background()); err != nil {
+		return nil, fmt.Errorf("import goals: %w", err)
 	}
 	return e, nil
 }
 
-// Start launches background loops (the goal scheduler) until ctx is canceled.
+// Start launches background loops until ctx is canceled.
 func (e *Engine) Start(ctx context.Context) {
-	e.Runner.Start(ctx)
+	e.mu.Lock()
+	e.ctx = ctx
+	e.mu.Unlock()
+	go e.runFollows(ctx)
 	go e.runSummaries(ctx)
+}
+
+// Wait returns once every running check has ended.
+func (e *Engine) Wait() { e.following.Wait() }
+
+func (e *Engine) context() context.Context {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ctx == nil {
+		return context.Background()
+	}
+	return e.ctx
 }
 
 // SetCustomProvider injects a Provider (used by tests or custom local providers).
@@ -221,7 +228,7 @@ func (e *Engine) SetCustomProvider(p luft.Provider) {
 func (e *Engine) Subscribe() (<-chan WireEvent, func()) {
 	ch := make(chan WireEvent, 256)
 	e.mu.Lock()
-	e.subs[ch] = struct{}{}
+	e.subs[ch] = time.Now()
 	e.mu.Unlock()
 	return ch, func() {
 		e.mu.Lock()
@@ -230,12 +237,32 @@ func (e *Engine) Subscribe() (<-chan WireEvent, func()) {
 	}
 }
 
-// watched reports whether the app is open in front of someone. The app only
-// stays connected while it is on screen.
-func (e *Engine) watched() bool {
+// presence is how long after someone last touched the app they still count as
+// looking at it. A desktop can show the app all day with nobody there.
+const presence = 2 * time.Minute
+
+// Touch records that someone is using the screen behind a subscription.
+func (e *Engine) Touch(sub <-chan WireEvent) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return len(e.subs) > 0
+	for ch := range e.subs {
+		if ch == sub {
+			e.subs[ch] = time.Now()
+		}
+	}
+}
+
+// present reports whether someone is using the app right now. It only stays
+// connected while it is on screen.
+func (e *Engine) present() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, last := range e.subs {
+		if time.Since(last) < presence {
+			return true
+		}
+	}
+	return false
 }
 
 func chatPath(session string) string { return "/?chat=" + url.QueryEscape(session) }
@@ -296,15 +323,7 @@ func (e *Engine) onJobChange(job workers.Job) {
 	})
 }
 
-// seedWelcome adds a starter notice on a fresh install.
-func (e *Engine) seedWelcome() error {
-	if len(e.Goals.List()) == 0 && len(e.Inbox.Active()) == 0 {
-		_, _ = e.Inbox.Add(inbox.Item{
-			Kind:  "notice",
-			Title: "Breeze is ready",
-			Body:  "Give Breeze a **goal**, something to keep working on while you're away, like *\"watch the Godot changelog and tell me when a new version ships\"*. Pick a model under Settings. Check Today for updates.",
-		})
-	}
-	return nil
-}
+// Changed tells open clients to reload.
+func (e *Engine) Changed() { e.publish(WireEvent{Type: "state_changed"}) }
+
 func (e *Engine) NotesChanged() { e.publish(WireEvent{Type: "notes_changed"}) }

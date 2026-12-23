@@ -31,7 +31,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link, err := s.engine.Connections.Start(r.Context(), r.PathValue("service"), callbackURL(r), req)
-	s.engine.GoalChanged("")
+	s.engine.Changed()
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -52,7 +52,7 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	if r.URL.Path == "/auth/callback" {
 		err := s.engine.ChatGPT.Complete(r.Context(), callbackURL(r), values)
-		s.engine.GoalChanged("")
+		s.engine.Changed()
 		if err != nil {
 			http.Error(w, "Could not connect ChatGPT. Return to Settings → Model in Breeze for details.", 400)
 			return
@@ -65,7 +65,7 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		code = ""
 	}
 	err := s.engine.Connections.Complete(r.Context(), values.Get("state"), code)
-	s.engine.GoalChanged("")
+	s.engine.Changed()
 	if err != nil {
 		http.Error(w, "Breeze could not connect. Return to Settings → Connections for details.", 400)
 		return
@@ -102,7 +102,7 @@ func (s *Server) handleChatGPT(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "unknown ChatGPT action")
 		return
 	}
-	s.engine.GoalChanged("")
+	s.engine.Changed()
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return

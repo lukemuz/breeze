@@ -14,7 +14,6 @@ import (
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/memory"
-	"github.com/lukemuz/breeze/internal/notify"
 	"github.com/lukemuz/luft"
 )
 
@@ -23,7 +22,8 @@ var ErrBusy = errors.New("Breeze is still working on the previous message")
 
 type chatTurn struct {
 	suggestion      *Suggestion
-	cancel          context.CancelFunc
+	cancel          context.CancelCauseFunc
+	done            chan struct{}
 	draft, activity string
 	dispatches      []ChatMessage
 	// A retry hides everything between these messages until it finishes. The
@@ -32,6 +32,17 @@ type chatTurn struct {
 	// outside is set once this turn has read text other people wrote.
 	outside    bool
 	remembered []memory.Change
+	// tools are the connected tools chosen for this turn.
+	tools []string
+
+	// wake is set when Breeze started this turn itself.
+	wake  bool
+	quiet *quiet
+	// scheduled is set once the model chose when to look again.
+	scheduled bool
+	// acted is set once the user approved something in this turn.
+	acted   bool
+	touched time.Time
 }
 
 // Only Breeze's successful delegate receipt can link a job to this chat.
@@ -49,7 +60,7 @@ func dispatchedJob(tool, output string) string {
 
 // quietTool hides bookkeeping that has its own display or none.
 func quietTool(name string) bool {
-	return name == "skill_read" || name == "suggest_save" || name == "remember"
+	return name == "skill_read" || name == "suggest_save" || name == "remember" || name == "follow_up" || name == "stay_quiet"
 }
 
 // activityFor says what a tool is doing in words a person would use.
@@ -65,8 +76,6 @@ func activityFor(tool string) string {
 		return "Searching past chats…"
 	case strings.HasPrefix(tool, "notebook_") || strings.HasPrefix(tool, "project_"):
 		return "Looking through your notes…"
-	case strings.HasPrefix(tool, "goal_"):
-		return "Checking your goals…"
 	case strings.HasPrefix(tool, "mcp_"):
 		return "Using a connected service…"
 	}
@@ -82,6 +91,9 @@ type chatRecorder struct {
 }
 
 func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
+	r.engine.mu.Lock()
+	r.turn.touched = time.Now()
+	r.engine.mu.Unlock()
 	switch ev.Type {
 	case luft.EventModelResponse:
 		r.lastModel = ev.Message
@@ -91,6 +103,9 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 		text := activityFor(ev.ToolName)
 		r.turn.activity = text
 		r.engine.mu.Unlock()
+		if r.turn.wake {
+			return
+		}
 		r.engine.publish(WireEvent{Type: "tool_start", SessionID: r.sessionID, ToolName: ev.ToolName, Text: text, Detail: string(ev.ToolInput)})
 	case luft.EventToolCallEnd:
 		r.engine.mu.Lock()
@@ -101,6 +116,9 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 			})
 		}
 		r.engine.mu.Unlock()
+		if r.turn.wake {
+			return
+		}
 		r.engine.publish(WireEvent{Type: "tool_end", SessionID: r.sessionID, ToolName: ev.ToolName})
 	}
 }
@@ -112,14 +130,18 @@ func (e *Engine) IsBusy() bool {
 	return len(e.turns) > 0
 }
 
+// SessionBusy reports whether a chat is answering. A check Breeze started
+// itself gives way to the user, so it does not count.
 func (e *Engine) SessionBusy(id string) bool {
 	if id == "" {
 		id = MainSession
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.turns[id] != nil
+	return e.turns[id].busy()
 }
+
+func (t *chatTurn) busy() bool { return t != nil && (!t.wake || t.acted) }
 
 // StartChat acknowledges an asynchronous turn only once the user message
 // has passed validation and is durably stored. There is one reservation for
@@ -158,7 +180,9 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	ids := req.Tools
 	var userMsg luft.Message
 	var err error
-	if !req.Retry && req.Edit == "" {
+	if req.wake != nil {
+		userMsg = wakeMessage(req.wake.follow, req.wake.due, req.wake.now)
+	} else if !req.Retry && req.Edit == "" {
 		if userMsg, err = buildUserMessage(ctx, req.Text, req.Attachments); err != nil {
 			return ChatMessage{}, err
 		}
@@ -174,26 +198,38 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		return ChatMessage{}, err
 	}
 	started := time.Now()
-	turnCtx, cancel := context.WithCancel(ctx)
-	turn := &chatTurn{cancel: cancel, activity: "Thinking…", outside: len(req.Attachments) > 0}
-	e.mu.Lock()
-	if e.turns[sessionID] != nil {
+	turnCtx, cancel := context.WithCancelCause(ctx)
+	turn := &chatTurn{cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0, tools: ids, wake: req.wake != nil, touched: started}
+	for {
+		e.mu.Lock()
+		if e.turns[sessionID] == nil {
+			e.turns[sessionID] = turn
+			e.mu.Unlock()
+			break
+		}
 		e.mu.Unlock()
-		cancel()
-		return ChatMessage{}, ErrBusy
+		if turn.wake || !e.interrupt(sessionID) {
+			cancel(nil)
+			return ChatMessage{}, ErrBusy
+		}
 	}
-	e.turns[sessionID] = turn
-	e.mu.Unlock()
 
 	defer func() {
-		cancel()
+		cancel(nil)
 		e.mu.Lock()
 		delete(e.turns, sessionID)
 		e.mu.Unlock()
+		close(turn.done)
 		e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 	}()
 
 	fail := func(err error) (ChatMessage, error) {
+		if turn.wake {
+			if cause := context.Cause(turnCtx); cause != nil {
+				err = cause
+			}
+			return ChatMessage{}, err
+		}
 		msg := modelProblem(err)
 		if errors.Is(err, context.Canceled) {
 			msg = "Stopped."
@@ -209,7 +245,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	cfg := choice.Apply(e.Settings.Get())
 	recorder := &chatRecorder{engine: e, sessionID: sessionID, turn: turn}
-	client, _, err := e.clientFor(cfg, recorder, chatReply, false)
+	client, _, err := e.clientFor(cfg, recorder, chatReply, turn.wake)
 	if err != nil {
 		return fail(err)
 	}
@@ -222,7 +258,20 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		return fail(err)
 	}
 	system := e.chatPromptFor(cfg) + libraryPrompt
-	tools := e.buildChatToolset(sessionID, cfg, selected...)
+	system += followPrompt + followContext(stored.Follow)
+	iterations := 10
+	buildTools := func() luft.Toolset {
+		ts := e.buildChatToolset(sessionID, cfg, selected...)
+		if turn.wake {
+			ts = e.wakeTools(ts, turn)
+		}
+		return ts
+	}
+	if turn.wake {
+		system += wakePrompt
+		iterations = 20
+	}
+	tools := buildTools()
 
 	e.sessionMu.Lock()
 	base, err := e.beginTurn(turnCtx, turn, sessionID, req, userMsg, tools)
@@ -249,12 +298,19 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if !images {
 		history = withoutImages(history)
 	}
-	history, shortened := e.fitHistory(turnCtx, cfg, history, prior, limit, func() {
-		e.mu.Lock()
-		turn.activity = "Condensing earlier messages…"
-		e.mu.Unlock()
-		e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
-	})
+	shortened := prior
+	if turn.wake {
+		// A check needs what was said last, not all of a long conversation.
+		limit = min(limit, wakeLimit)
+		history = prior.view(history)
+	} else {
+		history, shortened = e.fitHistory(turnCtx, cfg, history, prior, limit, func() {
+			e.mu.Lock()
+			turn.activity = "Condensing earlier messages…"
+			e.mu.Unlock()
+			e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
+		})
+	}
 	if err := turnCtx.Err(); err != nil {
 		return fail(err)
 	}
@@ -264,11 +320,12 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		System:  system,
 		Tools:   tools,
 		Context: luft.ContextManager{MaxTokens: limit, KeepRecent: 20, TokenCounter: countTokens},
-		MaxIter: 10,
+		MaxIter: iterations,
 	}
 
 	onToken := func(b luft.ContentBlock) {
-		if b.Type != luft.TypeText || b.Text == "" {
+		// A check may still decide to say nothing.
+		if b.Type != luft.TypeText || b.Text == "" || turn.wake {
 			return
 		}
 		e.mu.Lock()
@@ -294,7 +351,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 				if call.Type != luft.TypeToolUse || errIDs[call.ID] {
 					continue
 				}
-				if call.Name == "notebook_read" || call.Name == "goal_read" {
+				if call.Name == "notebook_read" {
 					var link struct{ ID string }
 					if json.Unmarshal(call.Input, &link) == nil && link.ID != "" {
 						surfaces[call.ID] = link.ID
@@ -310,14 +367,34 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if stepErr != nil && len(newTurns) == 0 && len(tools.ProviderTools) > 0 && searchProblem(stepErr) {
 		// Answer with Breeze's own search instead.
 		e.refuseSearch(cfg)
-		agent.Tools = e.buildChatToolset(sessionID, cfg, selected...)
+		agent.Tools = buildTools()
 		result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
 	}
 	if stepErr == nil && recorder.lastModel != nil {
 		newTurns = append(newTurns, *recorder.lastModel)
 	}
-	if stepErr != nil && len(newTurns) == 0 {
+	if stepErr != nil && (len(newTurns) == 0 || turn.wake && !turn.acted) {
 		return fail(stepErr)
+	}
+	said := result.FinalText()
+	if turn.wake {
+		if turn.quiet != nil {
+			said = ""
+		} else if said == "" && stepErr == nil {
+			return fail(errors.New("the model returned nothing"))
+		}
+		if said == "" && !turn.acted {
+			return ChatMessage{}, e.checked(sessionID, turn, started, "")
+		}
+		// Keep only the finished message, not what was written along the way.
+		for i, m := range newTurns {
+			if m.Role == luft.RoleAssistant && (i < len(newTurns)-1 || said == "") {
+				newTurns[i].Content = slices.DeleteFunc(slices.Clone(m.Content), func(b luft.ContentBlock) bool { return b.Type == luft.TypeText })
+			}
+		}
+		if err := e.checked(sessionID, turn, started, said); err != nil {
+			return fail(err)
+		}
 	}
 
 	replies := make([]chats.Message, len(newTurns))
@@ -346,16 +423,22 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	reply := ChatMessage{
 		ID:        replies[len(replies)-1].ID,
 		Role:      "assistant",
-		Body:      result.FinalText(),
+		Body:      said,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
+	if turn.wake {
+		return reply, nil
+	}
+	if stored.Follow != nil {
+		_ = e.changeFollow(sessionID, seen)
+	}
+	if f := stored.Follow; f != nil && f.Next.IsZero() && !f.Paused && !turn.scheduled {
+		// The user replied, so go on even if the model forgot to say when.
+		_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Next = again(*f, time.Now()) })
+	}
 	e.publish(WireEvent{Type: "turn_done", SessionID: sessionID, Text: reply.Body})
-	if reply.Body != "" && time.Since(started) >= longTurn && !e.watched() {
-		title := "Your answer is ready"
-		if c, err := e.chat(context.WithoutCancel(turnCtx), sessionID); err == nil && c.Name() != "" {
-			title = c.Name()
-		}
-		e.push(notify.Message{Title: title, Body: oneLine(reply.Body, 200), Path: chatPath(sessionID)})
+	if reply.Body != "" && time.Since(started) >= longTurn && !e.present() {
+		e.tell(sessionID, reply.Body)
 	}
 	return reply, nil
 }
@@ -385,13 +468,18 @@ func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, session string, 
 	parent := c.Head
 	var details chats.Details
 	switch {
+	case req.wake != nil:
+		// Nothing is saved unless there is something to say.
+		base.path = append(base.path, chats.Message{Message: msg, At: time.Now()})
+		return base, nil
 	case req.Retry:
 		// Nothing changes until there is a new reply.
 		user := len(base.path) - 1
 		for user >= 0 && !isUserTurn(base.path[user].Message) {
 			user--
 		}
-		if user < 0 {
+		// A check Breeze started itself has no question to answer again.
+		if user < 0 || isWake(base.path[user].Message) {
 			return base, ErrRetry
 		}
 		if err := retryable(base.path[user+1:], tools); err != nil {
@@ -441,6 +529,13 @@ func (e *Engine) finishTurn(ctx context.Context, base turnBase, replies []chats.
 	}); err != nil {
 		return nil, err
 	}
+	if question.ID == "" {
+		saved, err := e.Chats.Append(ctx, base.ID, base.from, base.from, append([]chats.Message{question}, replies...)...)
+		if err != nil {
+			return nil, err
+		}
+		return saved[1:], nil
+	}
 	return e.Chats.Append(ctx, base.ID, question.ID, base.from, replies...)
 }
 
@@ -455,7 +550,7 @@ func (e *Engine) CancelChat(id string) bool {
 	if turn == nil {
 		return false
 	}
-	turn.cancel()
+	turn.cancel(nil)
 	return true
 }
 
@@ -485,7 +580,7 @@ func (e *Engine) Messages(ctx context.Context, sessionID string) ([]ChatMessage,
 	out := e.flatten(path, versions)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if turn := e.turns[sessionID]; turn != nil {
+	if turn := e.turns[sessionID]; turn.busy() {
 		// The model may still be streaming or waiting for another approval.
 		// The full exchange enters history only when this turn is saved.
 		for _, dispatch := range turn.dispatches {
@@ -522,6 +617,11 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 		at := ""
 		if !msg.At.IsZero() {
 			at = msg.At.Format(time.RFC3339Nano)
+		}
+		if isWake(msg.Message) {
+			receipt = -1
+			out = append(out, ChatMessage{ID: msg.ID, Role: "wake", CreatedAt: at})
+			continue
 		}
 		if msg.Role == luft.RoleUser {
 			body, atts := splitUserMessage(msg.Message)
@@ -566,9 +666,6 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					} else if out[i].ToolName == "notebook_propose" {
 						status = "Saved · "
 						_, _ = fmt.Sscanf(blk.Content, "Saved note %s", &out[i].Target)
-					} else if out[i].ToolName == "goal_create" {
-						// The goal ID comes from Breeze's own tool result.
-						_, _ = fmt.Sscanf(blk.Content, "Created goal %s", &out[i].Target)
 					} else if id := dispatchedJob(out[i].ToolName, blk.Content); id != "" {
 						status = "Dispatched · "
 						out[i].ID, out[i].Target = id, id
@@ -625,31 +722,13 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					label = "Read project"
 				case "project_search":
 					label = "Search projects"
-				case "goal_read":
-					label = "Read goal"
-					if id := surfaces[blk.ID]; id != "" {
-						if g, err := e.Goals.Get(id); err == nil && e.chatGoalVisible(g) {
-							target = id
-						}
-					}
-				case "goal_update", "goal_answer", "goal_run", "artifact_read", "artifact_write", "artifact_data_write":
-					switch blk.Name {
-					case "goal_answer":
-						label = "Answer goal"
-					case "goal_run":
-						label = "Run goal check"
-					case "artifact_read":
+				case "artifact_read", "artifact_write", "artifact_data_write":
+					if blk.Name == "artifact_read" {
 						label = "Read dashboard"
 					}
-					var link struct{ Slug, ID string }
+					var link struct{ Slug string }
 					if json.Unmarshal(blk.Input, &link) == nil {
-						if strings.HasPrefix(blk.Name, "goal_") {
-							if g, err := e.Goals.Get(link.ID); err == nil && e.chatGoalVisible(g) {
-								target = link.ID
-							}
-						} else {
-							target = link.Slug
-						}
+						target = link.Slug
 					}
 				}
 				pending[blk.ID] = len(out)

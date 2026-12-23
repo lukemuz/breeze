@@ -2,9 +2,9 @@
 
 > **Work in progress.** Breeze is under active development. Features and setup instructions may change.
 
-Breeze is a personal agent for thinking through decisions, researching options and following up. Start in **Chat**. Ask a question or give Breeze an ongoing responsibility. **Today** brings back the changes, deadlines and decisions that need you. **Library** keeps the original notes, projects, goals, tasks and optional dashboards together.
+Breeze is a personal agent for thinking through decisions, researching options and following up. Start in **Chat**. Ask a question, or ask Breeze to keep working on something. It comes back to the same chat. **Today** brings back the changes, deadlines and decisions that need you. **Library** keeps the original notes, projects, tasks and optional dashboards together.
 
-The agent can use [tools you select](docs/connectors.md) in conversations and scheduled checks. Editable Markdown guides cover research, shopping, travel, decisions, meetings, inbox work and briefings. Breeze manages permissions, scheduling, approvals and receipts. The notebook, deadlines, local account views and public URL monitors also work without a model.
+The agent can use [tools you select](docs/connectors.md) in your chats, including while you’re away. Editable Markdown guides cover research, shopping, travel, decisions, meetings, inbox work and briefings. Breeze manages permissions, scheduling, approvals and receipts. The notebook, deadlines and local account views also work without a model.
 
 - `breezed` is the Go service built on [luft](https://github.com/lukemuz/luft). It owns the data, scheduling, approvals and HTTP and WebSocket APIs.
 - `ui/` is the React and TypeScript interface for Chat, Today and Library.
@@ -37,13 +37,13 @@ systemctl --user daemon-reload
 systemctl --user enable --now breezed.service
 ```
 
-Then open `http://127.0.0.1:8787`. If it asks for a token, find it in `~/.breeze/token`. The service uses the default data directory and inherits your systemd user environment. On a fresh setup it starts with a dedicated workspace. Check Settings for worker paths and model credentials. After an update, run `make install-service` again and restart the service. An overdue goal is checked on startup.
+Then open `http://127.0.0.1:8787`. If it asks for a token, find it in `~/.breeze/token`. The service uses the default data directory and inherits your systemd user environment. On a fresh setup it starts with a dedicated workspace. Check Settings for worker paths and model credentials. After an update, run `make install-service` again and restart the service. Chats that were due while it was off are checked on startup.
 
 To use Breeze as an app on a desktop, open it in Chrome or Edge and choose **Install**, or in Safari choose **File → Add to Dock**.
 
 ### Models
 
-Choose **ChatGPT**, **Local** or **OpenRouter** under **Settings → Model**. With an eligible ChatGPT plan, choose **Continue with ChatGPT** on this computer. No API key is required for that option. Grant access for goals separately. See [model setup and CLI delegation](docs/guide.md#choose-a-model) for permissions, storage and optional use of Claude Code or Codex.
+Choose **ChatGPT**, **Local** or **OpenRouter** under **Settings → Model**. With an eligible ChatGPT plan, choose **Continue with ChatGPT** on this computer. No API key is required for that option. See [model setup and CLI delegation](docs/guide.md#choose-a-model) for permissions, storage and optional use of Claude Code or Codex.
 
 ```bash
 # OpenRouter: any hosted model
@@ -90,26 +90,22 @@ Using your own HTTPS proxy instead? Enter its address under **Settings → Phone
 
 ## Pick up a project in Chat
 
-Try “Save our decision to live near family in the Colorado project. Add a task to compare commute times.” Review the Markdown, edit it if needed and approve. Next week, ask “Why did we choose that neighborhood?” or “Update the commute limit to 30 minutes and review it daily at 8 am.” A recurring check has its own approval and schedule. Use a model that supports tools.
+Try “Save our decision to live near family in the Colorado project. Add a task to compare commute times.” Review the Markdown, edit it if needed and approve. Next week, ask “Why did we choose that neighborhood?” or “Update the commute limit to 30 minutes and review it daily at 8 am.” Use a model that supports tools.
 
 Breeze keeps a short [About me](docs/guide.md#about-me) list that every model receives, and shows each change with an Undo. You choose for each note whether chats read it always, when it’s relevant or only when you attach it. You approve every note Breeze writes or edits. Archived chats can be searched and restored.
 
-## How goals work
+## Chats that keep going
 
-Ask in Chat for ongoing work. Manage the saved goal in **Library → Goals**. Choose its source, tool access, model profile and schedule. A model-free monitor stores a baseline and compares public text. An AI goal uses working notes and recent runs, then reports progress, nothing new, a question, completion or a blocker. AI checks with Web or read-only MCP access require a successful source read for progress, completion or no change.
-
-Each goal lives in `~/.breeze/goals/<id>/` with `goal.json`, `notes.md` and `runs.jsonl`. The check log keeps the latest 400 records, including deadlines, attempts, outcomes, sources, usage and errors. Today highlights current blockers. Library → Goals keeps the last gap in coverage visible after later successful checks. Review and snooze state lives in `briefing.json`. A proposed action waits for a decision, even after a restart. Review the full request and any proposed replacement data before approving.
-
-Three consecutive errors stop a goal. Each goal has a daily run allowance and an optional token limit. Allowances are checked before starting another run. An in-flight run may exceed a token threshold. Limits reset by local calendar day.
+Any chat can continue on its own. Ask for it in your own words, such as “tell me when fares to Lisbon drop” or “plan my dinners every Sunday”. Breeze looks again when it makes sense for what you asked, writes in the same chat when something matters and stays quiet otherwise. A chat with news moves to the top, shows as unread and notifies your phone. See [how to control it](docs/guide.md#chats-that-keep-going).
 
 ## Access and storage
 
 - Treat the API token as access to the entire notebook, configured accounts and approvals. Routes under `/api/` except health require the bearer token. It is generated in `~/.breeze/token` on first use. Keep the printed browser link private.
 - The Vite dev server and same-origin clients are allowed by default. Configure additional origins with `-allow-origin`. Use a trusted encrypted connection for remote access.
-- Chats cannot look up notes set to **Only when I attach it**, local-only notes or archived notes. Project membership preserves each item’s permissions. Chats are in `~/.breeze/chats.db`. Chats, notes and worker summaries are not encrypted. The first start after an update from an older version moves chats into that file and keeps the old files in `~/.breeze/sessions-imported`. To back up, stop Breeze and copy `~/.breeze`. Anyone with data directory access or the API token can read them.
-- The built-in web fetcher rejects private and loopback network destinations. Local MCP programs run with the daemon’s account permissions. Only a numeric loopback model URL is accepted for local-only goals. Choose a model server you trust.
+- Chats cannot look up notes set to **Only when I attach it**, notes set to **Never** or archived notes. Project membership preserves each item’s permissions. Chats are in `~/.breeze/chats.db`. Chats, notes and worker summaries are not encrypted. The first start after an update from an older version moves chats into that file and keeps the old files in `~/.breeze/sessions-imported`. To back up, stop Breeze and copy `~/.breeze`. Anyone with data directory access or the API token can read them.
+- The built-in web fetcher rejects private and loopback network destinations. Local MCP programs run with the daemon’s account permissions. Choose a model server you trust.
 - HTML dashboards run in a sandboxed iframe with a restricted content policy. They can access their own JSON. Reading shared memory or a task list requires explicit user consent. An app could retain a copy or navigate its own frame to an external URL. Share only with apps you trust.
-- Real-model chat updates **About me** without asking, with a receipt and Undo. It asks first if the reply used a web page, search result, connected service or attachment that Breeze read. Real-model chat asks for approval before saving notes, creating or editing goals, or reading or writing app content. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. Goal workers and external actions need a decision. Connected service reads and custom MCP tools explicitly listed in `read_only` can run unattended within their grants. Demo chat simulates delegation. Manually starting a CLI job in Goals runs the installed worker.
+- Real-model chat updates **About me** without asking, with a receipt and Undo. It asks first if the reply used a web page, search result, connected service or attachment that Breeze read. Real-model chat asks for approval before saving notes, or reading or writing app content. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. A chat that continues on its own follows the same rules. It can use connected service reads and custom MCP tools listed in `read_only` unattended, and waits for you before anything else. Demo chat simulates delegation. Manually starting a CLI job in Library → Ongoing runs the installed worker.
 
 ## Development
 

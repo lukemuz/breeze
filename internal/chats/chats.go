@@ -49,6 +49,41 @@ type Options struct {
 	Condensed Condensed `json:"condensed,omitzero"`
 	// Offered lists suggestions already made, so they are not repeated.
 	Offered []string `json:"offered,omitempty"`
+	// Unread is set when Breeze adds something while the user is away.
+	Unread bool    `json:"unread,omitempty"`
+	Follow *Follow `json:"follow,omitempty"`
+}
+
+// Follow is something Breeze keeps doing in a chat on its own.
+type Follow struct {
+	What  string    `json:"what"`
+	Since time.Time `json:"since"`
+	// Next is when to look again. Zero waits for the user.
+	Next time.Time `json:"next,omitzero"`
+	// Again is the last requested time, such as "tomorrow 08:00" or "6h". It
+	// is used again when a check does not ask for another.
+	Again string `json:"again,omitempty"`
+	// Tools are the connected tools the user chose for this chat. Nil lets
+	// Breeze choose, and an empty list means none.
+	Tools []string `json:"tools"`
+	Fails int      `json:"fails,omitempty"`
+	// Paused keeps the task but does no work.
+	Paused bool `json:"paused,omitempty"`
+	// Ignored counts updates the user has not opened since Seen.
+	Ignored int       `json:"ignored,omitempty"`
+	Seen    time.Time `json:"seen,omitzero"`
+	// Checks counts how often Breeze looked on Day.
+	Day    string  `json:"day,omitempty"`
+	Checks int     `json:"checks,omitempty"`
+	Log    []Check `json:"log,omitempty"`
+}
+
+// Check is one time Breeze looked.
+type Check struct {
+	At      time.Time `json:"at"`
+	Note    string    `json:"note,omitempty"`
+	Trouble string    `json:"trouble,omitempty"`
+	Told    bool      `json:"told,omitempty"`
 }
 
 // Condensed summarizes every message up to and including Through. It applies
@@ -79,7 +114,7 @@ type Details struct {
 	Model      *config.ModelChoice `json:"model,omitempty"`
 	Suggestion *Suggestion         `json:"suggestion,omitempty"`
 	Remembered []memory.Change     `json:"remembered,omitempty"`
-	// Surfaces links tool calls to the notes and goals they opened.
+	// Surfaces links tool calls to the notes they opened.
 	Surfaces map[string]string `json:"surfaces,omitempty"`
 }
 

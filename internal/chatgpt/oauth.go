@@ -170,7 +170,7 @@ func (m *Manager) Complete(ctx context.Context, callback string, q url.Values) (
 		a.Subject = who.Subject
 		db.Registrations = append(db.Registrations, a)
 	}
-	db.Revision, db.Active, db.Models, db.Model, db.Background = rand.Text(), a.ID, models, models[0].Slug, false
+	db.Revision, db.Active, db.Models, db.Model, db.Background = rand.Text(), a.ID, models, models[0].Slug, true
 	if err = db.seal(ctx, c); err != nil {
 		return err
 	}

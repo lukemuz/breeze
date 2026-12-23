@@ -18,7 +18,6 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const server = state.mcp?.find((s) => s.remote && s.id === '@' + item.id);
-  const goals = state.goals.filter((g) => g.mcp?.some((id) => server?.tools.some((t) => t.id === id)));
   const oauth = !!item.oauth && !useToken;
   const needsClient = oauth && !item.configured;
   const pending = item.pending || !!link;
@@ -87,9 +86,6 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
           <p>{server?.tools.map((t) => t.name.replaceAll('_', ' ')).join(' · ')}</p>
           <p>
             Disconnecting stops new calls and removes the saved connection.{' '}
-            {goals.length > 0
-              ? 'Review access on ' + goals.length + ' linked goal' + (goals.length === 1 ? '' : 's') + ' before the next check.'
-              : ''}{' '}
             Previous results stay in history.
           </p>
         </>
@@ -107,8 +103,8 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
           <p>
             {item.oauth
               ? 'Your chats will be able to read from this account.'
-              : 'Chats already search the web with the setting above. Connect Exa here if you want to give it to a goal.'}{' '}
-            Your selected model sees tool results. Scheduled goals need a separate grant.
+              : 'Chats already search the web with the setting above. You only need this for tools you add yourself.'}{' '}
+            Your selected model sees tool results. Chats that keep going can read it on every check.
           </p>
           {item.id === 'gmail' && (
             <label className="flex items-start gap-2 text-zinc-200">

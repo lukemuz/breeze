@@ -54,7 +54,7 @@ func newPhone(t *testing.T, endpoint string) phone {
 }
 
 // read decrypts a message as RFC 8291 describes.
-func (p phone) read(t *testing.T, body []byte) (m map[string]string) {
+func (p phone) read(t *testing.T, body []byte) (m map[string]any) {
 	t.Helper()
 	salt, sender, sealed := body[:16], body[21:21+int(body[20])], body[21+int(body[20]):]
 	pub, err := ecdh.P256().NewPublicKey(sender)
@@ -143,7 +143,7 @@ func TestPushReachesTheDevice(t *testing.T) {
 		t.Fatal("others can read push.json", err)
 	}
 	var mu sync.Mutex
-	var got []map[string]string
+	var got []map[string]any
 	var urgency string
 	s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
@@ -160,7 +160,7 @@ func TestPushReachesTheDevice(t *testing.T) {
 	if sent, err := s.Send(t.Context(), Message{Title: "Flights", Body: "**Lisbon** " + long, Path: "/?chat=main"}); !sent || err == nil {
 		t.Fatal("should mention the removed device", sent, err)
 	}
-	if len(s.Devices()) != 1 || len(got) != 1 || got[0]["title"] != "Flights" || !strings.HasPrefix(got[0]["body"], "Lisbon é") || got[0]["path"] != "/?chat=main" || urgency != "normal" {
+	if len(s.Devices()) != 1 || len(got) != 1 || got[0]["title"] != "Flights" || !strings.HasPrefix(got[0]["body"].(string), "Lisbon é") || got[0]["path"] != "/?chat=main" || urgency != "normal" {
 		t.Fatal(got, urgency, s.Devices())
 	}
 	// Quiet hours hold back what is not urgent, and details can be left out.
