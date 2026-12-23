@@ -49,6 +49,8 @@ type ChatRequest struct {
 	// Retry answers the last user message again and replaces its reply.
 	// Model applies to this turn only.
 	Retry bool
+	// Edit is the ID of an earlier user message that Text replaces.
+	Edit  string
 	Model ModelChoice
 }
 

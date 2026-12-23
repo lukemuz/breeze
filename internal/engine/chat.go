@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/memory"
 	"github.com/lukemuz/luft"
 )
 
@@ -24,6 +25,9 @@ type chatTurn struct {
 	dispatches      []ChatMessage
 	// A retry hides the reply it will replace. The old one returns on failure.
 	retryUser, retryEnd int
+	// outside is set once this turn has read text other people wrote.
+	outside    bool
+	remembered []memory.Change
 }
 
 // Only Breeze's successful delegate receipt can link a job to this chat.
@@ -37,6 +41,11 @@ func dispatchedJob(tool, output string) string {
 		}
 	}
 	return ""
+}
+
+// quietTool hides bookkeeping that has its own display or none.
+func quietTool(name string) bool {
+	return name == "skill_read" || name == "suggest_save" || name == "remember"
 }
 
 // chatRecorder streams tool activity for chat turns.
@@ -53,10 +62,15 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 		r.lastModel = ev.Message
 	case luft.EventToolCallStart:
 		r.engine.mu.Lock()
+		r.turn.outside = r.turn.outside || readsOutside(ev.ToolName)
 		switch {
 		case strings.HasPrefix(ev.ToolName, "mcp_"):
 			r.turn.activity = "Using an external tool…"
-		case ev.ToolName == "skill_read" || ev.ToolName == "suggest_save":
+		case ev.ToolName == "web_search":
+			r.turn.activity = "Searching the web…"
+		case ev.ToolName == "web_fetch":
+			r.turn.activity = "Reading a web page…"
+		case quietTool(ev.ToolName):
 			r.turn.activity = "Thinking…"
 		default:
 			r.turn.activity = fmt.Sprintf("Running %s...", ev.ToolName)
@@ -142,7 +156,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	ids := req.Tools
 	var userMsg luft.Message
 	var err error
-	if !req.Retry {
+	if !req.Retry && req.Edit == "" {
 		if userMsg, err = buildUserMessage(ctx, req.Text, req.Attachments); err != nil {
 			return ChatMessage{}, err
 		}
@@ -156,11 +170,11 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if !validChatID(sessionID) {
 		return ChatMessage{}, ErrSession
 	}
-	if req.Retry && !e.sessionAllowed(sessionID) {
+	if (req.Retry || req.Edit != "") && !e.sessionAllowed(sessionID) {
 		return ChatMessage{}, ErrSession
 	}
 	turnCtx, cancel := context.WithCancel(ctx)
-	turn := &chatTurn{cancel: cancel, activity: "Thinking..."}
+	turn := &chatTurn{cancel: cancel, activity: "Thinking...", outside: len(req.Attachments) > 0}
 	e.mu.Lock()
 	if e.turns[sessionID] != nil {
 		e.mu.Unlock()
@@ -231,7 +245,17 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		return fail(err)
 	}
 	tools := e.buildChatToolset(sessionID, cfg, selected...)
-	if req.Retry {
+	switch {
+	case req.Edit != "":
+		at, err := e.editTurn(turnCtx, sess, req.Edit, req.Text, tools)
+		if err != nil {
+			e.sessionMu.Unlock()
+			return fail(err)
+		}
+		userMsg = sess.History[at]
+		dropTime(sess, at)
+		stampMessages(sess, at, 1)
+	case req.Retry:
 		user, end := lastUserTurn(sess.History), len(sess.History)
 		err := ErrRetry
 		if user >= 0 {
@@ -245,7 +269,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		turn.retryUser, turn.retryEnd = user, end
 		e.mu.Unlock()
 		sess.History = sess.History[:user+1]
-	} else {
+	default:
 		stampMessages(sess, len(sess.History), 1)
 		sess.History = append(sess.History, userMsg)
 	}
@@ -269,10 +293,15 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	storedLen := max(baseLen, turn.retryEnd)
 	history := append([]luft.Message(nil), sess.History...)
 	prior, _ := luft.GetState[condensed](sess, "condensed")
+	attached, _ := luft.GetState[[]string](sess, "notes")
 	e.sessionMu.Unlock()
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
 	limit, images := e.chatLimit(turnCtx, cfg)
+	// Notes may use up to a third of the room for conversation.
+	background := e.noteContext(sessionID, attached, limit*4/3)
+	system += background
+	limit -= len(background) / 4
 	if !images {
 		history = withoutImages(history)
 	}
@@ -309,7 +338,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	// context trimming drops earlier messages. Never save a half-issued call.
 	var newTurns []luft.Message
 	surfaces := map[string]string{}
-	result, stepErr := agent.StepStream(turnCtx, history, onToken, func(results []luft.ToolResult) {
+	saveResults := func(results []luft.ToolResult) {
 		if recorder.lastModel != nil {
 			errIDs := map[string]bool{}
 			for _, r := range results {
@@ -332,7 +361,14 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			newTurns = append(newTurns, request, receipt)
 			recorder.lastModel = nil
 		}
-	})
+	}
+	result, stepErr := agent.StepStream(turnCtx, history, onToken, saveResults)
+	if stepErr != nil && len(newTurns) == 0 && len(tools.ProviderTools) > 0 && searchProblem(stepErr) {
+		// Answer with Breeze's own search instead.
+		e.refuseSearch(cfg)
+		agent.Tools = e.buildChatToolset(sessionID, cfg, selected...)
+		result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
+	}
 	if stepErr == nil && recorder.lastModel != nil {
 		newTurns = append(newTurns, *recorder.lastModel)
 	}
@@ -345,7 +381,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	cur, err := luft.Load(context.Background(), e.Sessions, sessionID)
 	if err == nil && len(cur.History) >= storedLen {
 		if req.Retry {
-			replaceReply(cur, baseLen-1, storedLen)
+			replaceReply(cur, baseLen-1, storedLen, "")
 		}
 		if shortened != prior {
 			_ = luft.SetState(cur, "condensed", shortened)
@@ -374,6 +410,15 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			previous, _ := luft.GetState[[]string](cur, "offered")
 			previous = append(previous, turn.suggestion.fingerprint())
 			_ = luft.SetState(cur, "offered", previous[max(0, len(previous)-32):])
+		}
+		if len(turn.remembered) > 0 {
+			saved, _ := luft.GetState[map[string][]memory.Change](cur, "remembered")
+			if saved == nil {
+				saved = map[string][]memory.Change{}
+			}
+			id := messageID(baseLen - 1)
+			saved[id] = append(saved[id], turn.remembered...)
+			_ = luft.SetState(cur, "remembered", saved)
 		}
 		if len(surfaces) > 0 {
 			existing, _ := luft.GetState[map[string]string](cur, "surfaces")
@@ -461,6 +506,7 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 	times, _ := luft.GetState[[]string](sess, "message_times")
 	models, _ := luft.GetState[map[string]ModelChoice](sess, "models")
 	past, _ := luft.GetState[map[string][]PastReply](sess, "past_replies")
+	receipts := e.memoryReceipts(sess)
 	answering := "" // The user message the next replies belong to.
 	// Match results in message order. Call IDs need only be unique within a turn.
 	pending := map[string]int{}
@@ -477,7 +523,11 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 		if msg.Role == luft.RoleUser {
 			body, atts := splitUserMessage(msg)
 			if body != "" || len(atts) > 0 {
-				out = append(out, ChatMessage{ID: fmt.Sprintf("msg-%d", idx+1), Role: string(msg.Role), CreatedAt: at, Body: body, Attachments: atts})
+				row := ChatMessage{ID: messageID(idx), Role: string(msg.Role), CreatedAt: at, Body: body, Attachments: atts}
+				if isUserTurn(msg) {
+					row.Remembered = receipts[row.ID]
+				}
+				out = append(out, row)
 			}
 		} else if txt := strings.TrimSpace(luft.TextContent(msg)); txt != "" {
 			row := ChatMessage{ID: fmt.Sprintf("msg-%d", idx+1), Role: string(msg.Role), Body: txt, CreatedAt: at}
@@ -487,12 +537,16 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 			if m, ok := models[row.ID]; ok {
 				row.Model = &m
 			}
-			// Earlier answers belong to the latest text in the same turn.
-			if replies := past[answering]; len(replies) > 0 {
-				for i := len(out) - 1; i >= 0 && out[i].ID != answering; i-- {
-					out[i].Past = nil
+			// Earlier answers and memory changes belong to the latest text in
+			// the same turn.
+			if answering != "" {
+				row.Past, row.Remembered = past[answering], receipts[answering]
+				for i := len(out) - 1; i >= 0; i-- {
+					out[i].Past, out[i].Remembered = nil, nil
+					if out[i].ID == answering {
+						break
+					}
 				}
-				row.Past = replies
 			}
 			out = append(out, row)
 		}
@@ -521,7 +575,7 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 					delete(pending, blk.ToolUseID)
 				}
 			}
-			if blk.Type == luft.TypeToolUse && blk.Name != "skill_read" && blk.Name != "suggest_save" {
+			if blk.Type == luft.TypeToolUse && !quietTool(blk.Name) {
 				label := blk.Name
 				if strings.HasPrefix(label, "mcp_") {
 					if names == nil {
@@ -555,6 +609,12 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 							target = id
 						}
 					}
+				case "web_search":
+					label = "Search the web"
+				case "web_fetch":
+					label = "Read web page"
+				case "memory_append":
+					label = "Update About me"
 				case "conversation_search":
 					label = "Search conversations"
 				case "notebook_search":

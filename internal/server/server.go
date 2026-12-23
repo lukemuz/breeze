@@ -141,6 +141,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/mcp/{server}", s.handleMCP)
 	m.HandleFunc("POST /api/chat", s.handleChat)
 	m.HandleFunc("POST /api/chat/retry", s.handleChatRetry)
+	m.HandleFunc("POST /api/chat/edit", s.handleChatEdit)
+	m.HandleFunc("POST /api/chat/notes", s.handleChatNotes)
 	m.HandleFunc("POST /api/chat/model", s.handleChatModel)
 	m.HandleFunc("GET /api/models", s.handleModels)
 	m.HandleFunc("POST /api/chat/search", s.handleSearch)
@@ -151,10 +153,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/chat/clear", s.handleChatClear)
 	m.HandleFunc("GET /api/chat/threads", s.handleThreads)
 	m.HandleFunc("POST /api/chat/threads", s.handleThreads)
+	m.HandleFunc("PATCH /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("DELETE /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("GET /api/chat/archives", s.handleArchives)
 	m.HandleFunc("GET /api/chat/archives/{id}", s.handleArchives)
 	m.HandleFunc("POST /api/chat/archives/{id}/resume", s.handleArchives)
+	m.HandleFunc("POST /api/chat/archives/{id}/restore", s.handleRestore)
 
 	m.HandleFunc("POST /api/approvals/{id}", s.handleApprovalAction)
 	m.HandleFunc("POST /api/inbox/{id}/dismiss", s.handleInboxDismiss)
@@ -185,6 +189,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/workers/run", s.handleWorkerRun)
 
 	m.HandleFunc("GET /api/memory/{key}", s.handleMemoryGet)
+	m.HandleFunc("GET /api/memory/{key}/changes", s.handleMemoryChanges)
+	m.HandleFunc("POST /api/memory/{key}/changes/{id}/undo", s.handleMemoryUndo)
 	m.HandleFunc("PUT /api/memory/{key}", s.handleMemoryPut)
 	m.HandleFunc("POST /api/memory/{key}", s.handleMemoryPut)
 

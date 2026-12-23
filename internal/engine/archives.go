@@ -13,6 +13,7 @@ var ErrSession = errors.New("conversation unavailable")
 
 type Archive struct {
 	ID        string    `json:"id"`
+	Title     string    `json:"title,omitempty"`
 	Preview   string    `json:"preview"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -57,7 +58,8 @@ func archiveInfo(s *luft.Session, session string) (Archive, bool) {
 	if err != nil || source != session {
 		return Archive{}, false
 	}
-	return Archive{ID: s.ID, CreatedAt: at}, true
+	title, _ := luft.GetState[string](s, "title")
+	return Archive{ID: s.ID, Title: title, CreatedAt: at}, true
 }
 
 func (e *Engine) Archives(ctx context.Context, session, query string) ([]Archive, error) {
@@ -161,15 +163,8 @@ func (e *Engine) replaceSession(ctx context.Context, session, id string) error {
 	if err != nil {
 		return err
 	}
-	if len(cur.History) > 0 {
-		saved := &luft.Session{ID: "archive-" + time.Now().UTC().Format(archiveTime+".000000000")}
-		copyConversation(saved, cur)
-		if err := luft.SetState(saved, "source", session); err != nil {
-			return err
-		}
-		if err := e.Sessions.Create(ctx, saved); err != nil {
-			return err
-		}
+	if err := e.keepCopy(ctx, cur); err != nil {
+		return err
 	}
 	if err := luft.Save(ctx, e.Sessions, next); err != nil {
 		return err

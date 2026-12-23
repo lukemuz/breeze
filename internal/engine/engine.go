@@ -35,6 +35,7 @@ const MainSession = "main"
 // ChatMessage is the UI-friendly flattened transcript row.
 type ChatMessage struct {
 	Suggestion  *Suggestion      `json:"suggestion,omitempty"`
+	Remembered  []memory.Change  `json:"remembered,omitempty"`
 	Model       *ModelChoice     `json:"model,omitempty"`
 	Past        []PastReply      `json:"past,omitempty"`
 	ID          string           `json:"id"`
@@ -93,9 +94,12 @@ type Engine struct {
 	// WebTransport is used by the model's web_fetch tool. It refuses
 	// non-public addresses by default; tests may replace it.
 	WebTransport http.RoundTripper
+	// SearchTransport reaches the fixed search services. Nil uses the default.
+	SearchTransport http.RoundTripper
 
 	mu             sync.Mutex
 	turns          map[string]*chatTurn
+	noSearch       map[ModelChoice]bool
 	customProvider luft.Provider
 	seq            int64
 	subs           map[chan WireEvent]struct{}
@@ -181,6 +185,9 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 				return nil, err
 			}
 		}
+	}
+	if err := e.moveNoteChats(context.Background()); err != nil {
+		return nil, err
 	}
 	if err := e.seedWelcome(); err != nil {
 		return nil, err

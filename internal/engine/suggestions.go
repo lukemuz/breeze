@@ -2,9 +2,7 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/briefing"
@@ -18,6 +16,7 @@ type Suggestion struct {
 	Title    string `json:"title,omitempty"`
 	Project  string `json:"project,omitempty"`
 	NoteID   string `json:"note_id,omitempty"`
+	Replaces string `json:"replaces,omitempty"`
 	Revision string `json:"revision,omitempty"`
 	Text     string `json:"text"`
 }
@@ -28,67 +27,35 @@ func (s Suggestion) fingerprint() string {
 
 func (e *Engine) suggestionBinding(session string) luft.ToolBinding {
 	t, fn := luft.NewTypedTool("suggest_save",
-		"Offer one optional, nonblocking suggestion under your reply. Use memory for an enduring user preference, note for a reusable decision or synthesis. This does not save anything. Use memory_append or notebook_propose instead for explicit save requests.",
+		"Offer to keep a reusable decision or synthesis as a note, shown under your reply. This does not save anything. Use notebook_propose instead when the user asks to save, and remember for facts about the user.",
 		luft.Object(
-			luft.String("kind", "Destination", luft.Enum("memory", "note"), luft.Required()),
-			luft.String("text", "A short standalone preference or concise Markdown note in the user's language", luft.Required()),
+			luft.String("text", "A concise Markdown note in the user's language", luft.Required()),
 			luft.String("title", "Title for a new note"),
 			luft.String("project", "Optional project for a new note"),
 			luft.String("note_id", "Append to this existing shared note instead of creating a duplicate"),
 		), func(ctx context.Context, in Suggestion) (string, error) {
-			s := Suggestion{ID: rand.Text(), Kind: in.Kind, Text: strings.TrimSpace(in.Text)}
+			s := Suggestion{Kind: "note", Text: strings.TrimSpace(in.Text)}
 			if s.Text == "" || len(s.Text) > 3000 {
 				return "", errors.New("suggest a concise statement")
 			}
-			switch s.Kind {
-			case "memory":
-				if len(s.Text) > 400 || strings.ContainsAny(s.Text, "\r\n") {
-					return "", errors.New("use a single short preference")
-				}
-				doc, err := e.Memory.Get("profile")
+			if in.NoteID != "" {
+				n, err := e.chatNote(in.NoteID)
 				if err != nil {
 					return "", err
 				}
-				if containsSuggestion(doc.Content, s.Text) {
-					return "Already remembered. No suggestion needed.", nil
+				if containsSuggestion(n.Body, s.Text) {
+					return "Already in this note. No suggestion needed.", nil
 				}
-			case "note":
-				if in.NoteID != "" {
-					n, err := e.chatNote(in.NoteID)
-					if err != nil {
-						return "", err
-					}
-					if containsSuggestion(n.Body, s.Text) {
-						return "Already in this note. No suggestion needed.", nil
-					}
-					s.NoteID, s.Revision, s.Title, s.Project = n.ID, n.Revision, n.Title, n.Project
-				} else {
-					s.Title, s.Project = strings.TrimSpace(in.Title), strings.TrimSpace(in.Project)
-					if s.Title == "" || len(s.Title) > 240 || len(s.Project) > 120 || strings.ContainsAny(s.Title+s.Project, "\r\n") {
-						return "", errors.New("use a short note title and optional project")
-					}
+				s.NoteID, s.Revision, s.Title, s.Project = n.ID, n.Revision, n.Title, n.Project
+			} else {
+				s.Title, s.Project = strings.TrimSpace(in.Title), strings.TrimSpace(in.Project)
+				if s.Title == "" || len(s.Title) > 240 || len(s.Project) > 120 || strings.ContainsAny(s.Title+s.Project, "\r\n") {
+					return "", errors.New("use a short note title and optional project")
 				}
-			default:
-				return "", errors.New("choose memory or note")
 			}
-			sess, err := e.Sessions.Get(ctx, session)
-			if err != nil {
-				return "", ErrSession
+			if err := e.offer(ctx, session, s); err != nil {
+				return "", err
 			}
-			previous, _ := luft.GetState[[]string](sess, "offered")
-			if slices.Contains(previous, s.fingerprint()) {
-				return "Already suggested here. Do not repeat it.", nil
-			}
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			turn := e.turns[session]
-			if turn == nil || ctx.Err() != nil {
-				return "", ErrSession
-			}
-			if turn.suggestion != nil {
-				return "One suggestion already offered. Finish your reply.", nil
-			}
-			turn.suggestion = &s
 			return "Optional suggestion prepared. Nothing saved. Finish your reply without repeating the suggestion or asking for approval.", nil
 		})
 	return luft.ToolBinding{Tool: t, Func: fn, Meta: luft.ToolMetadata{Source: "notebook"}}
@@ -99,6 +66,9 @@ func containsSuggestion(body, text string) bool {
 }
 
 func (e *Engine) suggestionCurrent(s Suggestion) bool {
+	if s.Kind == "memory" {
+		return !e.Memory.Known(s.Text) && (s.Replaces == "" || e.Memory.Known(s.Replaces))
+	}
 	if s.NoteID == "" {
 		return true
 	}
@@ -148,7 +118,7 @@ func (e *Engine) ResolveSuggestion(ctx context.Context, session, id, text string
 		if save {
 			switch s.Kind {
 			case "memory":
-				_, err = e.Memory.AppendLine("profile", text)
+				_, err = e.Memory.Remember(text, s.Replaces)
 			case "note":
 				var n notebook.Note
 				if s.NoteID != "" {

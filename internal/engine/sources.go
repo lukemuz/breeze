@@ -117,7 +117,7 @@ func (e *Engine) goalContext(g goals.Goal) (config.Settings, notebook.Note, erro
 			return fail("the linked note is archived")
 		}
 		switch n.Access {
-		case "selected", "general":
+		case "selected", "general", "always":
 		case "local":
 			if g.Profile != "local" {
 				return fail("this note only permits a local goal")

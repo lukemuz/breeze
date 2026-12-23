@@ -113,8 +113,14 @@ func TestOptionalSuggestions(t *testing.T) {
 	offer := func(in Suggestion) *Suggestion {
 		t.Helper()
 		data, _ := json.Marshal(in)
+		// A fact found while reading outside sources is offered, not saved.
+		name, first := "suggest_save", "conversation_search"
+		if in.Kind == "memory" {
+			name, first = "remember", "web_fetch"
+		}
 		e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{
-			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: "suggest_save", ID: "s", Input: data}}},
+			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: first, ID: "f", Input: []byte(`{}`)}}},
+			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: name, ID: "s", Input: data}}},
 			{StopReason: "end_turn", Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "Here is a reply."}}},
 		}})
 		if _, err := e.SendMessage(ctx, MainSession, "A new fact"); err != nil {

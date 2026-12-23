@@ -70,7 +70,7 @@ func (e *Engine) chatMCP(session string, cfg config.Settings, tools []connectors
 			}
 			if id, ok := strings.CutPrefix(session, "note-"); ok {
 				n, err := e.Notebook.Get(id)
-				if err != nil || n.Archived || n.Access != "general" {
+				if err != nil || !n.InChat() {
 					return "", errors.New("note access revoked")
 				}
 			}

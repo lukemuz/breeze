@@ -108,7 +108,7 @@ func (e *Engine) Threads(ctx context.Context) []Thread {
 }
 
 // CreateThread creates a fresh chat-* thread without clearing existing chats.
-func (e *Engine) CreateThread(ctx context.Context, title string) (Thread, error) {
+func (e *Engine) CreateThread(ctx context.Context, title string, notes ...string) (Thread, error) {
 	var raw [6]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return Thread{}, err
@@ -120,6 +120,14 @@ func (e *Engine) CreateThread(ctx context.Context, title string) (Thread, error)
 		_ = luft.SetState(sess, "title", clean)
 	}
 	_ = luft.SetState(sess, "updated_at", now)
+	for _, id := range notes {
+		if _, err := e.attachable(id); err != nil {
+			return Thread{}, err
+		}
+	}
+	if len(notes) > 0 {
+		_ = luft.SetState(sess, "notes", notes)
+	}
 	e.sessionMu.Lock()
 	err := e.Sessions.Create(ctx, sess)
 	e.sessionMu.Unlock()
@@ -128,6 +136,67 @@ func (e *Engine) CreateThread(ctx context.Context, title string) (Thread, error)
 	}
 	e.publish(WireEvent{Type: "state_changed", SessionID: id})
 	return e.summarizeThread(sess), nil
+}
+
+// keepCopy saves a conversation to History. Extra chats share the main
+// chat's History, so a copy outlives the chat it came from.
+func (e *Engine) keepCopy(ctx context.Context, s *luft.Session) error {
+	if len(s.History) == 0 {
+		return nil
+	}
+	saved := &luft.Session{ID: "archive-" + time.Now().UTC().Format(archiveTime+".000000000")}
+	copyConversation(saved, s)
+	source := s.ID
+	if isGeneralChat(source) {
+		source = MainSession
+	}
+	if err := luft.SetState(saved, "source", source); err != nil {
+		return err
+	}
+	return e.Sessions.Create(ctx, saved)
+}
+
+// RenameThread sets a chat's title.
+func (e *Engine) RenameThread(ctx context.Context, id, title string) error {
+	title = oneLine(title, 80)
+	if title == "" {
+		return errors.New("enter a name")
+	}
+	if !isGeneralChat(id) || !validChatID(id) {
+		return ErrSession
+	}
+	e.sessionMu.Lock()
+	defer e.sessionMu.Unlock()
+	s, err := e.Sessions.Get(ctx, id)
+	if err != nil {
+		return ErrSession
+	}
+	_ = luft.SetState(s, "title", title)
+	if err := luft.Save(ctx, e.Sessions, s); err != nil {
+		return err
+	}
+	e.publish(WireEvent{Type: "state_changed", SessionID: id})
+	return nil
+}
+
+// RestoreArchive moves an archived chat back into the chat list.
+func (e *Engine) RestoreArchive(ctx context.Context, id string) (Thread, error) {
+	e.sessionMu.Lock()
+	defer e.sessionMu.Unlock()
+	saved, err := e.archive(ctx, MainSession, id)
+	if err != nil {
+		return Thread{}, err
+	}
+	s := &luft.Session{ID: "chat-" + strings.ToLower(rand.Text())}
+	copyConversation(s, saved)
+	if err := e.Sessions.Create(ctx, s); err != nil {
+		return Thread{}, err
+	}
+	if err := e.Sessions.Delete(ctx, id); err != nil {
+		return Thread{}, err
+	}
+	e.publish(WireEvent{Type: "state_changed", SessionID: s.ID})
+	return e.summarizeThread(s), nil
 }
 
 // DeleteThread archives a chat-* thread's messages (if non-empty) and removes it.
@@ -144,19 +213,45 @@ func (e *Engine) DeleteThread(ctx context.Context, id string) error {
 	if err != nil {
 		return ErrSession
 	}
-	if len(cur.History) > 0 {
-		saved := &luft.Session{ID: "archive-" + time.Now().UTC().Format(archiveTime+".000000000")}
-		copyConversation(saved, cur)
-		if err := luft.SetState(saved, "source", MainSession); err != nil {
-			return err
-		}
-		if err := e.Sessions.Create(ctx, saved); err != nil {
-			return err
-		}
+	if err := e.keepCopy(ctx, cur); err != nil {
+		return err
 	}
 	if err := e.Sessions.Delete(ctx, id); err != nil {
 		return err
 	}
 	e.publish(WireEvent{Type: "state_changed", SessionID: MainSession})
+	return nil
+}
+
+// moveNoteChats turns conversations that used to live inside a note into
+// ordinary chats with that note attached. A note the user has since made
+// private keeps its conversation hidden.
+func (e *Engine) moveNoteChats(ctx context.Context) error {
+	ids, err := e.Sessions.ListIDs(ctx, "note-", 0)
+	if err != nil {
+		return err
+	}
+	e.sessionMu.Lock()
+	defer e.sessionMu.Unlock()
+	for _, id := range ids {
+		n, err := e.chatNote(strings.TrimPrefix(id, "note-"))
+		if err != nil {
+			continue
+		}
+		old, err := e.Sessions.Get(ctx, id)
+		if err != nil || len(old.History) == 0 {
+			continue
+		}
+		s := &luft.Session{ID: "chat-" + strings.ToLower(rand.Text())}
+		copyConversation(s, old)
+		_ = luft.SetState(s, "title", n.Title)
+		_ = luft.SetState(s, "notes", []string{n.ID})
+		if err := e.Sessions.Create(ctx, s); err != nil {
+			return err
+		}
+		if err := e.Sessions.Delete(ctx, id); err != nil {
+			return err
+		}
+	}
 	return nil
 }

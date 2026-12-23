@@ -37,6 +37,7 @@ type StateResponse struct {
 	SessionID      string                  `json:"session_id"`
 	Threads        []engine.Thread         `json:"threads"`
 	ChatModel      engine.ChatModel        `json:"chat_model"`
+	ChatNotes      []engine.NoteRef        `json:"chat_notes"`
 	Messages       []engine.ChatMessage    `json:"messages"`
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
@@ -80,6 +81,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		SessionID:     sessionID,
 		Threads:       s.engine.Threads(r.Context()),
 		ChatModel:     s.engine.ChatModel(r.Context(), sessionID),
+		ChatNotes:     s.engine.ChatNotes(r.Context(), sessionID),
 		Messages:      msgs,
 		ChatBusy:      busy,
 		LiveDraft:     draft,
@@ -216,17 +218,27 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.engine.Threads(r.Context()))
 	case http.MethodPost:
 		var req struct {
-			Title string `json:"title"`
+			Title   string   `json:"title"`
+			NoteIDs []string `json:"note_ids"`
 		}
 		if r.ContentLength != 0 {
 			_ = decodeJSON(r, &req)
 		}
-		t, err := s.engine.CreateThread(r.Context(), req.Title)
+		t, err := s.engine.CreateThread(r.Context(), req.Title, req.NoteIDs...)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		writeOK(w, http.StatusCreated, map[string]any{"thread": t})
+	case http.MethodPatch:
+		var req struct {
+			Title string `json:"title"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		turnError(w, s.engine.RenameThread(r.Context(), r.PathValue("id"), req.Title), http.StatusOK)
 	case http.MethodDelete:
 		err := s.engine.DeleteThread(r.Context(), r.PathValue("id"))
 		if err != nil {
@@ -278,6 +290,11 @@ func (s *Server) handleArchives(w http.ResponseWriter, r *http.Request) {
 		list, err := s.engine.Archives(r.Context(), session, q.Get("q"))
 		chatResponse(w, list, err)
 	}
+}
+
+func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
+	t, err := s.engine.RestoreArchive(r.Context(), r.PathValue("id"))
+	chatResponse(w, map[string]any{"thread": t}, err)
 }
 
 func chatResponse(w http.ResponseWriter, body any, err error) {
@@ -367,17 +384,23 @@ func (s *Server) handleMemoryGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Content string `json:"content"`
+		Content  string `json:"content"`
+		Revision string `json:"revision"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	doc, err := s.engine.Memory.Put(r.PathValue("key"), req.Content)
+	doc, err := s.engine.Memory.Put(r.PathValue("key"), req.Content, req.Revision)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, memory.ErrConflict) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error())
 		return
 	}
+	s.engine.NotesChanged()
 	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
 }
 

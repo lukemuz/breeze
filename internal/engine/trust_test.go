@@ -111,7 +111,7 @@ func TestWatchDoesNotNeedModel(t *testing.T) {
 
 func TestScopedAccessAndAsyncChat(t *testing.T) {
 	e := newTestEngine(t)
-	_, _ = e.Memory.AppendLine("profile", "unrelated-memory")
+	_, _ = e.Memory.Remember("unrelated-memory", "")
 	n, err := e.Notebook.Save(notebook.Note{Metadata: notebook.Metadata{Title: "Confidential"}, Body: "my private body"})
 	if err != nil {
 		t.Fatal(err)
@@ -331,13 +331,16 @@ func TestChatWriteRequiresReview(t *testing.T) {
 	e := newTestEngine(t)
 	ts := e.buildChatToolset(MainSession, e.Settings.Get())
 	for _, b := range ts.Bindings {
-		if b.Tool.Name != "memory_append" {
+		if b.Tool.Name != "artifact_write" {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		done := make(chan string, 1)
-		go func() { s, _ := b.Func(ctx, []byte(`{"key":"profile","note":"do not save"}`)); done <- s }()
+		go func() {
+			s, _ := b.Func(ctx, []byte(`{"slug":"secret","title":"do not save","html":"<p>x</p>"}`))
+			done <- s
+		}()
 		for len(e.Approvals.ListPending()) == 0 && ctx.Err() == nil {
 			time.Sleep(time.Millisecond)
 		}
@@ -349,12 +352,12 @@ func TestChatWriteRequiresReview(t *testing.T) {
 		if !strings.Contains(<-done, "not approved") {
 			t.Fatal("denial lost")
 		}
-		if strings.Contains(e.Memory.PromptContext(), "do not save") {
-			t.Fatal("changed memory after denial")
+		if _, err := e.Artifacts.Get("secret"); err == nil {
+			t.Fatal("saved after denial")
 		}
 		return
 	}
-	t.Fatal("memory tool missing")
+	t.Fatal("reviewed tool missing")
 }
 
 type recordingProvider struct{ request string }

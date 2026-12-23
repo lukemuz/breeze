@@ -122,7 +122,7 @@ func (e *Engine) libraryLookup(tool string, in lookup) (string, error) {
 	notes := all[:0]
 	rows := []libraryItem{}
 	for _, n := range all {
-		if n.Archived || n.Access != "general" {
+		if !n.InChat() {
 			continue
 		}
 		notes = append(notes, n)

@@ -35,7 +35,7 @@ func (e *Engine) memoryReadBinding() luft.ToolBinding {
 	}
 	t, fn := luft.NewTypedTool(
 		"memory_read",
-		"Read the user's pinned Profile & Preferences document (key: profile).",
+		"Read what Breeze knows about the user (key: profile).",
 		luft.Object(luft.String("key", "Memory document key (profile)", luft.Enum("profile"))),
 		func(_ context.Context, x in) (string, error) {
 			key := x.Key
@@ -54,35 +54,10 @@ func (e *Engine) memoryReadBinding() luft.ToolBinding {
 
 // buildChatToolset assembles the tools available in chat.
 func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected ...connectors.Tool) luft.Toolset {
-
-	type memAppendIn struct {
-		Key  string `json:"key"`
-		Note string `json:"note"`
-	}
-	memAppendTool, memAppendFn := luft.NewTypedTool(
-		"memory_append",
-		"Append an enduring user preference or standing fact to Profile & Preferences (key: profile). Put tasks, decisions and project notes in the Notebook via notebook_propose instead.",
-		luft.Object(
-			luft.String("key", "Memory document key (profile)", luft.Enum("profile")),
-			luft.String("note", "Concise bullet text to append to profile", luft.Required()),
-		),
-		func(_ context.Context, in memAppendIn) (string, error) {
-			key := in.Key
-			if key == "" {
-				key = "profile"
-			}
-			doc, err := e.Memory.AppendLine(key, in.Note)
-			if err != nil {
-				return "", err
-			}
-			e.publish(WireEvent{Type: "state_changed"})
-			return fmt.Sprintf("Appended to %s (%d bytes total).", doc.Key, len(doc.Content)), nil
-		},
-	)
-
-	bindings := []luft.ToolBinding{
-		e.memoryReadBinding(),
-		{Tool: memAppendTool, Func: memAppendFn, Meta: luft.ToolMetadata{Source: "memory", Filesystem: true}},
+	bindings := []luft.ToolBinding{e.rememberBinding(sessionID)}
+	hosted, search := e.webSearch(s)
+	if search != nil {
+		bindings = append(bindings, *search)
 	}
 	if isGeneralChat(sessionID) {
 		bindings = append(bindings, e.libraryBindings()...)
@@ -196,7 +171,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 			toolsets = append(toolsets, ws.Toolset())
 		}
 	}
-	ts := luft.MustJoin(toolsets...)
+	ts := luft.MustJoin(toolsets...).WithProviderTools(hosted...)
 
 	return ts.Wrap(
 		luft.WithPanicRecovery(),
@@ -204,7 +179,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 		luft.WithConfirmation(func(ctx context.Context, b luft.ToolBinding, input json.RawMessage) (bool, error) {
 			review := false
 			switch b.Tool.Name {
-			case "memory_append", "goal_create", "goal_update", "goal_answer", "goal_run", "artifact_read", "artifact_write", "artifact_data_write":
+			case "goal_create", "goal_update", "goal_answer", "goal_run", "artifact_read", "artifact_write", "artifact_data_write":
 				review = s.Provider != config.ProviderMock || b.Tool.Name == "goal_create" && hasNoteLink(input)
 			}
 			// Worker review runs inside the typed handler so edits can

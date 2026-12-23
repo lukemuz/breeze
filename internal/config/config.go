@@ -72,6 +72,29 @@ type Settings struct {
 	CompanionName    string                  `json:"companion_name"`
 	Notify           NotifySettings          `json:"notify"`
 	Voice            VoiceSettings           `json:"voice"`
+	Search           SearchSettings          `json:"search"`
+}
+
+// SearchMode chooses who searches the web for a chat.
+type SearchMode string
+
+const (
+	// SearchAuto uses the model provider's own search when it has one, then
+	// Brave if a key is saved, then Exa.
+	SearchAuto  SearchMode = ""
+	SearchExa   SearchMode = "exa"
+	SearchBrave SearchMode = "brave"
+	SearchOff   SearchMode = "off"
+)
+
+type SearchSettings struct {
+	Mode        SearchMode `json:"mode,omitempty"`
+	BraveAPIKey string     `json:"brave_api_key,omitempty"`
+}
+
+type PublicSearch struct {
+	Mode        SearchMode `json:"mode"`
+	HasBraveKey bool       `json:"has_brave_key"`
 }
 
 // VoiceSettings configures optional local or hosted speech-to-text (OpenAI-compatible /v1/audio/transcriptions).
@@ -170,6 +193,7 @@ type PublicSettings struct {
 	CompanionName       string                  `json:"companion_name"`
 	Notify              PublicNotify            `json:"notify"`
 	Voice               PublicVoice             `json:"voice"`
+	Search              PublicSearch            `json:"search"`
 }
 
 // Default returns sensible defaults (OpenRouter primary, local Ollama/llama.cpp ready).
@@ -262,6 +286,7 @@ func (s Settings) Public() PublicSettings {
 			HasSTTAPIKey: s.Voice.STTAPIKey != "",
 			AutoSend:     s.Voice.AutoSend,
 		},
+		Search: PublicSearch{Mode: s.Search.Mode, HasBraveKey: s.Search.BraveAPIKey != ""},
 	}
 }
 
@@ -281,10 +306,10 @@ type diskSettings struct {
 	Sealed []byte `json:"sealed,omitempty"`
 }
 
-type secrets struct{ OpenRouter, Local, Ntfy, STT string }
+type secrets struct{ OpenRouter, Local, Ntfy, STT, Brave string }
 
 func (s Settings) secrets() secrets {
-	return secrets{s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken, s.Voice.STTAPIKey}
+	return secrets{s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken, s.Voice.STTAPIKey, s.Search.BraveAPIKey}
 }
 
 func unlock(id string, create bool) (cipher.AEAD, error) {
@@ -337,7 +362,7 @@ func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
 		if err != nil || json.Unmarshal(raw, &keys) != nil {
 			return nil, errors.New("could not unlock saved settings credentials")
 		}
-		s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken, s.Voice.STTAPIKey = keys.OpenRouter, keys.Local, keys.Ntfy, keys.STT
+		s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken, s.Voice.STTAPIKey, s.Search.BraveAPIKey = keys.OpenRouter, keys.Local, keys.Ntfy, keys.STT, keys.Brave
 	}
 	s.Notify.disablePublicTopic()
 	if s.Workers == nil {
@@ -393,7 +418,7 @@ func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 func (s *Store) saveLocked() error {
 	disk := diskSettings{Settings: s.settings}
 	keys := disk.secrets()
-	disk.OpenRouterAPIKey, disk.LocalAPIKey, disk.Notify.NtfyToken, disk.Voice.STTAPIKey = "", "", "", ""
+	disk.OpenRouterAPIKey, disk.LocalAPIKey, disk.Notify.NtfyToken, disk.Voice.STTAPIKey, disk.Search.BraveAPIKey = "", "", "", "", ""
 	if keys != (secrets{}) {
 		if s.cipher == nil {
 			id := rand.Text()

@@ -178,7 +178,7 @@ func (p *Provider) Stream(parent context.Context, r luft.ProviderRequest, onDelt
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
 	defer func() {
-		if err == nil || (!errors.Is(err, context.Canceled) && !errors.Is(err, ErrChanged)) {
+		if err == nil || (!errors.Is(err, context.Canceled) && !errors.Is(err, ErrChanged) && !errors.Is(err, ErrNoSearch)) {
 			p.m.problemFor(p.revision, err)
 		}
 	}()
@@ -208,7 +208,11 @@ func (p *Provider) Stream(parent context.Context, r luft.ProviderRequest, onDelt
 	if res.StatusCode != http.StatusOK {
 		var failure struct{ Error apiError }
 		_ = json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&failure)
-		return out, failure.Error.problem(res.StatusCode)
+		err := failure.Error.problem(res.StatusCode)
+		if errors.Is(err, errUnsupported) && len(r.ProviderTools) > 0 {
+			err = ErrNoSearch
+		}
+		return out, err
 	}
 	out, err = p.readStream(res.Body, r.Tools, onDelta)
 	if ctx.Err() != nil {
@@ -282,22 +286,44 @@ messages:
 			}
 		}
 	}
-	data := map[string]any{"model": r.Model, "instructions": r.System, "input": input, "store": false, "stream": true}
-	if len(r.ProviderTools) > 0 {
-		return nil, errors.New("hosted tools are unavailable with ChatGPT plan access")
-	}
-	if len(r.Tools) > 0 {
-		var tools []any
-		for _, t := range r.Tools {
-			tools = append(tools, map[string]any{"type": "function", "name": t.Name, "description": t.Description, "parameters": t.InputSchema, "strict": false})
+	var tools []any
+	for _, t := range r.ProviderTools {
+		if t.Provider != providerTag || string(t.Raw) != webSearchTool {
+			return nil, errors.New("only web search is available with ChatGPT plan access")
 		}
-		data["tools"] = []any{map[string]any{"type": "namespace", "name": "breeze", "description": "Breeze tools available for this request. Use only the granted operations.", "tools": tools}}
+		tools = append(tools, json.RawMessage(t.Raw))
+	}
+	data := map[string]any{"model": r.Model, "instructions": r.System, "input": input, "store": false, "stream": true}
+	if len(r.Tools) > 0 {
+		var local []any
+		for _, t := range r.Tools {
+			local = append(local, map[string]any{"type": "function", "name": t.Name, "description": t.Description, "parameters": t.InputSchema, "strict": false})
+		}
+		tools = append(tools, map[string]any{"type": "namespace", "name": "breeze", "description": "Breeze tools available for this request. Use only the granted operations.", "tools": local})
+	}
+	if len(tools) > 0 {
+		data["tools"] = tools
 	}
 	b, err := json.Marshal(data)
 	if err != nil {
 		return nil, errors.New("could not format ChatGPT request")
 	}
 	return b, nil
+}
+
+const (
+	providerTag   = "chatgpt"
+	webSearchTool = `{"type":"web_search"}`
+)
+
+var errUnsupported = errors.New("this ChatGPT plan or model does not support something Breeze requested")
+
+// ErrNoSearch means this model or workspace does not allow hosted search.
+var ErrNoSearch = errors.New("web search is unavailable for this ChatGPT model")
+
+// WebSearch is OpenAI's hosted search. Model and workspace policy apply.
+func WebSearch() luft.ProviderTool {
+	return luft.ProviderTool{Provider: providerTag, Raw: json.RawMessage(webSearchTool)}
 }
 
 type apiError struct{ Code, Type string }
@@ -308,6 +334,8 @@ func (e apiError) problem(status int) error {
 		return ErrLimit
 	case "subscription_sharing_usage_unavailable":
 		return errors.New("ChatGPT plan usage unavailable. Check your plan access in Manage usage")
+	case "subscription_sharing_unsupported_capability":
+		return errUnsupported
 	case "model_not_found", "model_not_available":
 		return errors.New("refresh your models in Settings and select an available ChatGPT model")
 	}
@@ -415,7 +443,7 @@ func (p *Provider) complete(res response, tools []luft.Tool) (luft.ProviderRespo
 			}
 			out.StopReason = "tool_use"
 			out.Content = append(out.Content, luft.ContentBlock{Type: luft.TypeToolUse, Name: item.Name, ID: item.Call, Input: json.RawMessage(item.Arguments)})
-		case "reasoning":
+		case "reasoning", "web_search_call":
 		default:
 			return luft.ProviderResponse{}, errors.New("unsupported ChatGPT response item")
 		}

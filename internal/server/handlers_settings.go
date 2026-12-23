@@ -43,6 +43,11 @@ type settingsPatch struct {
 		QuietStart     *string `json:"quiet_start"`
 		QuietEnd       *string `json:"quiet_end"`
 	} `json:"notify"`
+	Search *struct {
+		Mode       *config.SearchMode `json:"mode"`
+		BraveKey   *string            `json:"brave_api_key"`
+		ClearBrave bool               `json:"clear_brave_api_key"`
+	} `json:"search"`
 	Voice *struct {
 		STTBaseURL  *string `json:"stt_base_url"`
 		STTModel    *string `json:"stt_model"`
@@ -162,6 +167,23 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if v := req.Search; v != nil {
+		saved := s.engine.Settings.Get().Search.BraveAPIKey != "" && !v.ClearBrave
+		if v.Mode != nil {
+			switch *v.Mode {
+			case config.SearchAuto, config.SearchExa, config.SearchOff:
+			case config.SearchBrave:
+				if !saved && (v.BraveKey == nil || strings.TrimSpace(*v.BraveKey) == "") {
+					writeError(w, http.StatusBadRequest, "add a Brave Search API key first")
+					return
+				}
+			default:
+				writeError(w, http.StatusBadRequest, "choose automatic, exa, brave or off")
+				return
+			}
+		}
+	}
+
 	set := func(dst *string, v *string) {
 		if v != nil && strings.TrimSpace(*v) != "" {
 			*dst = strings.TrimSpace(*v)
@@ -251,6 +273,18 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			if n.QuietEnd != nil {
 				cfg.Notify.QuietEnd = strings.TrimSpace(*n.QuietEnd)
+			}
+		}
+		if v := req.Search; v != nil {
+			if v.Mode != nil {
+				cfg.Search.Mode = *v.Mode
+			}
+			set(&cfg.Search.BraveAPIKey, v.BraveKey)
+			if v.ClearBrave {
+				cfg.Search.BraveAPIKey = ""
+				if cfg.Search.Mode == config.SearchBrave {
+					cfg.Search.Mode = config.SearchAuto
+				}
 			}
 		}
 		if v := req.Voice; v != nil {

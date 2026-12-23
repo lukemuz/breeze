@@ -178,7 +178,7 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 			}
 		}
 		if strings.Contains(lower, "remember") {
-			return toolUse("call_demo_mem", "memory_append", map[string]string{"key": "profile", "note": lastUser})
+			return toolUse("call_demo_mem", "remember", map[string]string{"text": demoFact(lastUser)})
 		}
 	}
 
@@ -226,4 +226,13 @@ func demoTitle(text string) string {
 	}
 	out := strings.Join(words, " ")
 	return strings.ToUpper(out[:1]) + out[1:]
+}
+
+// demoFact keeps the part after "remember", as a real model would.
+func demoFact(text string) string {
+	if i := strings.Index(strings.ToLower(text), "remember"); i >= 0 {
+		text = strings.TrimSpace(text[i+len("remember"):])
+		text = strings.TrimPrefix(text, "that ")
+	}
+	return oneLine(text, 200)
 }

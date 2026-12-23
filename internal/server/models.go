@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/lukemuz/breeze/internal/engine"
+	"github.com/lukemuz/breeze/internal/memory"
 )
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
@@ -55,4 +56,57 @@ func turnError(w http.ResponseWriter, err error, ok int) {
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())
 	}
+}
+
+func (s *Server) handleChatEdit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string   `json:"session_id"`
+		MessageID string   `json:"message_id"`
+		Text      string   `json:"text"`
+		MCP       []string `json:"mcp"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.MessageID == "" {
+		writeError(w, http.StatusBadRequest, "choose a message to edit")
+		return
+	}
+	turnError(w, s.engine.StartChatRequest(context.Background(), engine.ChatRequest{
+		SessionID: req.SessionID, Tools: req.MCP, Edit: req.MessageID, Text: req.Text,
+	}), http.StatusAccepted)
+}
+
+func (s *Server) handleChatNotes(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string   `json:"session_id"`
+		NoteIDs   []string `json:"note_ids"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	turnError(w, s.engine.SetChatNotes(r.Context(), req.SessionID, req.NoteIDs), http.StatusOK)
+}
+
+func (s *Server) handleMemoryChanges(w http.ResponseWriter, _ *http.Request) {
+	list, err := s.engine.Memory.Changes()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if list == nil {
+		list = []memory.Change{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleMemoryUndo(w http.ResponseWriter, r *http.Request) {
+	err := s.engine.UndoMemory(r.PathValue("id"))
+	if errors.Is(err, memory.ErrUndo) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	turnError(w, err, http.StatusOK)
 }

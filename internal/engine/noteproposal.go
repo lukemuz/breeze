@@ -39,7 +39,7 @@ func (e *Engine) noteProposalBinding(sessionID string) luft.ToolBinding {
 
 func (e *Engine) chatNote(id string) (notebook.Note, error) {
 	n, err := e.Notebook.Get(id)
-	if err != nil || n.Archived || n.Access != "general" {
+	if err != nil || !n.InChat() {
 		return notebook.Note{}, errLibrary
 	}
 	return n, nil
