@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Check, Copy, RefreshCw, Shuffle } from 'lucide-react';
-import type { ChatMessage, ModelChoice } from '../lib/api';
+import type { ChatMessage, MessageVersions, ModelChoice } from '../lib/api';
 import { modelName } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
-import { Markdown } from './Markdown';
 import { ModelPicker } from './ModelPicker';
+import { VersionSwitch } from './VersionSwitch';
 
 const action = 'inline-flex min-h-8 items-center gap-1 rounded-lg hover:text-amber-300 disabled:opacity-40';
 
@@ -23,12 +23,14 @@ export function RetryButtons({ busy, onRetry }: { busy: boolean; onRetry: (m?: M
 
 export function ReplyActions({
   message,
+  versions,
   latest,
   busy,
   onRetry,
   children,
 }: {
   message: ChatMessage;
+  versions?: MessageVersions;
   latest: boolean;
   busy: boolean;
   onRetry: (m?: ModelChoice) => void;
@@ -46,34 +48,17 @@ export function ReplyActions({
       w.notify('Copying needs HTTPS or this computer. Select the text instead.');
     }
   };
-  const past = message.past ?? [];
   return (
-    <>
-      <div className="mt-2 flex flex-wrap items-start gap-x-4 text-xs text-zinc-400">
-        {message.model && <span className="inline-flex min-h-8 items-center text-zinc-500">{modelName(message.model)}</span>}
-        <button type="button" className={action} onClick={() => void copy()}>
-          {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
-        </button>
-        {latest && <RetryButtons busy={busy} onRetry={onRetry} />}
-        {children}
-      </div>
-      {past.length > 0 && (
-        <details className="mt-1 text-xs text-zinc-400">
-          <summary className="w-fit cursor-pointer py-1 hover:text-amber-300">
-            {past.length === 1 ? (past[0].prompt ? 'Before your edit' : 'Earlier answer') : `${past.length} earlier answers`}
-            {past.some((p) => p.model) && ' · ' + [...new Set(past.map((p) => modelName(p.model)).filter(Boolean))].join(', ')}
-          </summary>
-          <div className="mt-2 space-y-4 border-l border-white/10 pl-4">
-            {past.map((p, i) => (
-              <div key={i}>
-                {p.prompt && <p className="mb-2 whitespace-pre-wrap text-zinc-300">You: {p.prompt}</p>}
-                {p.model && <p className="mb-1 text-zinc-500">{modelName(p.model)}</p>}
-                <Markdown content={p.body} />
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-    </>
+    <div className="mt-2 flex flex-wrap items-start gap-x-4 text-xs text-zinc-400">
+      <span className="-ml-2 empty:hidden">
+        <VersionSwitch versions={versions} what="answer" busy={busy} />
+      </span>
+      {message.model && <span className="inline-flex min-h-8 items-center text-zinc-500">{modelName(message.model)}</span>}
+      <button type="button" className={action} onClick={() => void copy()}>
+        {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
+      </button>
+      {latest && <RetryButtons busy={busy} onRetry={onRetry} />}
+      {children}
+    </div>
   );
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,7 +222,7 @@ func TestNotesInChat(t *testing.T) {
 	if err := e.SetChatNotes(ctx, MainSession, nil); err != nil || len(e.ChatNotes(ctx, MainSession)) != 0 {
 		t.Fatal(err)
 	}
-	if got := e.noteContext(MainSession, nil, 5); !strings.Contains(got, "\nNever\n[This note is longer") {
+	if got := e.noteContext(nil, 5); !strings.Contains(got, "\nNever\n[This note is longer") {
 		t.Fatal(got)
 	}
 }
@@ -241,45 +242,69 @@ func TestEditMessage(t *testing.T) {
 		_, err := e.SendChatRequest(ctx, ChatRequest{SessionID: MainSession, Edit: id, Text: text})
 		return err
 	}
-	// The latest message keeps its old wording and answer alongside.
-	if err := edit("msg-3", "second, better"); err != nil {
+	rows := func(want ...string) []ChatMessage {
+		t.Helper()
+		msgs, _, _, _ := e.Messages(ctx, MainSession)
+		var got []string
+		for _, m := range msgs {
+			got = append(got, m.Body)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+		return msgs
+	}
+	msgs := rows("first", "one", "second", "two")
+	first, second := msgs[0].ID, msgs[2].ID
+	if err := edit(second, "second, better"); err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, _, _ := e.Messages(ctx, MainSession)
-	last := msgs[len(msgs)-1]
-	if len(msgs) != 4 || msgs[2].Body != "second, better" || last.Body != "two again" || len(last.Past) != 1 || last.Past[0] != (PastReply{Prompt: "second", Body: "two", Model: last.Past[0].Model}) {
-		t.Fatalf("%+v", msgs)
+	msgs = rows("first", "one", "second, better", "two again")
+	better := msgs[2]
+	if v := better.Versions; v == nil || !slices.Equal(v.IDs, []string{second, better.ID}) || v.Current != 1 || msgs[0].Versions != nil {
+		t.Fatalf("versions %+v", v)
 	}
-	if all, _ := e.Archives(ctx, MainSession, ""); len(all) != 0 {
-		t.Fatal("needless copy")
-	}
-	// An earlier message drops what followed, after keeping a copy.
-	if err := edit("msg-1", "first, better"); err != nil {
+	// Switching back shows the old wording with its answer.
+	if err := e.ShowVersion(ctx, MainSession, second); err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, _, _ = e.Messages(ctx, MainSession)
-	if len(msgs) != 2 || msgs[0].Body != "first, better" || len(msgs[0].Attachments) != 1 || msgs[1].Body != "fresh" || msgs[1].Past != nil || msgs[0].CreatedAt == "" {
+	if v := rows("first", "one", "second", "two")[2].Versions; v.Current != 0 {
+		t.Fatalf("versions %+v", v)
+	}
+	// Editing an earlier message starts over from there and keeps the rest.
+	if err := edit(first, "first, better"); err != nil {
+		t.Fatal(err)
+	}
+	msgs = rows("first, better", "fresh")
+	if len(msgs[0].Attachments) != 1 || msgs[0].CreatedAt == "" {
 		t.Fatalf("%+v", msgs)
 	}
 	if sent := p.seen[len(p.seen)-1].Messages; len(sent) != 1 {
 		t.Fatal("sent dropped messages", len(sent))
 	}
-	all, _ := e.Archives(ctx, MainSession, "second, better")
-	if len(all) != 1 || all[0].Title != "first" {
-		t.Fatalf("copy %+v", all)
+	if err := e.ShowVersion(ctx, MainSession, first); err != nil {
+		t.Fatal(err)
 	}
-	for _, id := range []string{"msg-2", "msg-9", "nope"} {
+	rows("first", "one", "second, better", "two again")
+	if err := e.ShowVersion(ctx, MainSession, msgs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// A message in another version, a reply and an unknown ID.
+	for _, id := range []string{second, msgs[1].ID, "nope"} {
 		if err := edit(id, "x"); !errors.Is(err, errEditGone) {
 			t.Error(id, err)
 		}
 	}
+	if err := e.ShowVersion(ctx, MainSession, "nope"); !errors.Is(err, ErrSession) {
+		t.Error(err)
+	}
 	// A failed answer keeps the new wording, ready to retry.
 	p.err = errors.New("offline")
-	if err := edit("msg-1", "third try"); err == nil {
+	if err := edit(msgs[0].ID, "third try"); err == nil {
 		t.Fatal("no error")
 	}
-	if msgs, _, _, _ = e.Messages(ctx, MainSession); len(msgs) != 1 || msgs[0].Body != "third try" {
-		t.Fatalf("%+v", msgs)
+	if v := rows("third try")[0].Versions; len(v.IDs) != 3 {
+		t.Fatalf("%+v", v)
 	}
 }
 
@@ -297,7 +322,7 @@ func TestEditRefusesToUndoActions(t *testing.T) {
 	if _, err := e.SendMessage(ctx, MainSession, "make a goal"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.SendChatRequest(ctx, ChatRequest{SessionID: MainSession, Edit: "msg-1", Text: "never mind"}); !errors.Is(err, errEditActed) {
+	if _, err := e.SendChatRequest(ctx, ChatRequest{SessionID: MainSession, Edit: storedMessages(t, e, MainSession)[0].ID, Text: "never mind"}); !errors.Is(err, errEditActed) {
 		t.Fatal(err)
 	}
 }
@@ -315,64 +340,28 @@ func TestRenameAndRestoreChats(t *testing.T) {
 	if err := e.RenameThread(ctx, th.ID, " Trip \n plan "); err != nil {
 		t.Fatal(err)
 	}
-	if e.RenameThread(ctx, th.ID, " ") == nil || e.RenameThread(ctx, "note-x", "x") == nil || e.RenameThread(ctx, "chat-gone", "x") == nil {
+	if e.RenameThread(ctx, th.ID, " ") == nil || e.RenameThread(ctx, "other", "x") == nil || e.RenameThread(ctx, "chat-gone", "x") == nil {
 		t.Fatal("bad rename accepted")
 	}
-	if err := e.DeleteThread(ctx, th.ID); err != nil {
+	if err := e.ArchiveThread(ctx, th.ID); err != nil {
 		t.Fatal(err)
 	}
-	all, _ := e.Archives(ctx, MainSession, "")
+	all, _ := e.Archives(ctx, "")
 	if len(all) != 1 || all[0].Title != "Trip plan" {
 		t.Fatalf("%+v", all)
 	}
-	back, err := e.RestoreArchive(ctx, all[0].ID)
-	if err != nil || back.Title != "Trip plan" {
+	back, err := e.RestoreThread(ctx, all[0].ID)
+	if err != nil || back.Title != "Trip plan" || back.ID != th.ID {
 		t.Fatal(back, err)
 	}
-	if all, _ = e.Archives(ctx, MainSession, ""); len(all) != 0 {
-		t.Fatal("duplicate left behind")
+	if all, _ = e.Archives(ctx, ""); len(all) != 0 {
+		t.Fatal("still archived")
 	}
 	if msgs, _, _, _ := e.Messages(ctx, back.ID); len(msgs) != 2 {
 		t.Fatal(msgs)
 	}
-	if _, err := e.RestoreArchive(ctx, MainSession); err == nil {
+	if _, err := e.RestoreThread(ctx, MainSession); err == nil {
 		t.Fatal("restored a live chat")
-	}
-}
-
-func TestNoteChatsJoinTheChatList(t *testing.T) {
-	e, ctx := newTestEngine(t), t.Context()
-	e.SetCustomProvider(&replyProvider{})
-	open := func(access string) notebook.Note {
-		t.Helper()
-		n, err := e.Notebook.Save(notebook.Note{Metadata: notebook.Metadata{Title: "Trip " + access, Access: "general"}, Body: "body"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := e.SendMessage(ctx, "note-"+n.ID, "about it"); err != nil {
-			t.Fatal(err)
-		}
-		n.Access = access
-		if n, err = e.Notebook.Save(n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	shared, private := open("general"), open("private")
-	for range 2 {
-		if err := e.moveNoteChats(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	threads := e.Threads(ctx)
-	if len(threads) != 2 || threads[0].Title != "Trip general" || threads[0].Preview != "reply 1" {
-		t.Fatalf("%+v", threads)
-	}
-	if refs := e.ChatNotes(ctx, threads[0].ID); len(refs) != 1 || refs[0].ID != shared.ID {
-		t.Fatal(refs)
-	}
-	if _, err := e.Sessions.Get(ctx, "note-"+private.ID); err != nil {
-		t.Fatal("moved a chat about a note that is no longer shared")
 	}
 }
 
@@ -389,14 +378,14 @@ func TestEditedFirstMessageRenamesChat(t *testing.T) {
 		}
 	}
 	send(ChatRequest{Text: "go news"})
-	send(ChatRequest{Edit: "msg-1", Text: "rust news"})
+	send(ChatRequest{Edit: storedMessages(t, e, MainSession)[0].ID, Text: "rust news"})
 	if title() != "rust news" {
 		t.Fatal(title())
 	}
 	if err := e.RenameThread(ctx, MainSession, "Mine"); err != nil {
 		t.Fatal(err)
 	}
-	send(ChatRequest{Edit: "msg-1", Text: "zig news"})
+	send(ChatRequest{Edit: storedMessages(t, e, MainSession)[0].ID, Text: "zig news"})
 	if title() != "Mine" {
 		t.Fatal(title())
 	}

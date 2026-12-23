@@ -3,7 +3,7 @@
 // Every /api/* route except /api/health requires the bearer token. The token
 // may be passed as a query parameter only on the WebSocket endpoint, because
 // browsers cannot set headers on WebSocket upgrades. CORS is answered only for
-// known origins (the Tauri shell, the Vite dev server, same-origin, and any
+// known origins (the Vite dev server, same-origin, and any
 // configured extras); there is no wildcard.
 package server
 
@@ -21,9 +21,6 @@ import (
 
 // DefaultAllowedOrigins are the browser origins allowed to call the API.
 var DefaultAllowedOrigins = []string{
-	"tauri://localhost",
-	"http://tauri.localhost",
-	"https://tauri.localhost",
 	"http://localhost:5173",
 	"http://127.0.0.1:5173",
 }
@@ -150,14 +147,13 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/chat/suggestions/{id}", s.handleSuggestion)
 	m.HandleFunc("POST /api/voice/transcribe", s.handleVoiceTranscribe)
 	m.HandleFunc("POST /api/chat/cancel", s.handleChatCancel)
-	m.HandleFunc("POST /api/chat/clear", s.handleChatClear)
+	m.HandleFunc("POST /api/chat/version", s.handleChatVersion)
 	m.HandleFunc("GET /api/chat/threads", s.handleThreads)
 	m.HandleFunc("POST /api/chat/threads", s.handleThreads)
 	m.HandleFunc("PATCH /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("DELETE /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("GET /api/chat/archives", s.handleArchives)
 	m.HandleFunc("GET /api/chat/archives/{id}", s.handleArchives)
-	m.HandleFunc("POST /api/chat/archives/{id}/resume", s.handleArchives)
 	m.HandleFunc("POST /api/chat/archives/{id}/restore", s.handleRestore)
 
 	m.HandleFunc("POST /api/approvals/{id}", s.handleApprovalAction)
@@ -231,7 +227,7 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusOK, map[string]string{
 				"service": "breezed",
 				"status":  "ok",
-				"hint":    "Open the desktop app, or run breezed with -static ui/dist to serve the web UI.",
+				"hint":    "Run breezed with -static ui/dist to serve the web UI.",
 			})
 		})
 	}

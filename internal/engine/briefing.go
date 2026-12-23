@@ -115,7 +115,7 @@ func (e *Engine) sharedBriefing(rep briefing.Report, includeReviewed bool) chatB
 			})
 		case "decision", "blocked", "delay", "failure", "update":
 			g, ok := goalsByID[it.Goal]
-			if !ok || !e.chatGoalVisible(MainSession, g) {
+			if !ok || !e.chatGoalVisible(g) {
 				out.HiddenCount++
 				if it.Kind == "decision" {
 					out.HiddenDecisions++

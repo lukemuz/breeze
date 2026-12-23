@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/briefing"
 	"github.com/lukemuz/breeze/internal/chatgpt"
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/goals"
@@ -26,18 +28,17 @@ import (
 	"github.com/lukemuz/breeze/internal/projects"
 	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
-	"github.com/lukemuz/luft/stores"
 )
-
-// MainSession is the default chat. Attached notes use separate sessions.
-const MainSession = "main"
 
 // ChatMessage is the UI-friendly flattened transcript row.
 type ChatMessage struct {
-	Suggestion  *Suggestion      `json:"suggestion,omitempty"`
-	Remembered  []memory.Change  `json:"remembered,omitempty"`
-	Model       *ModelChoice     `json:"model,omitempty"`
-	Past        []PastReply      `json:"past,omitempty"`
+	Suggestion *Suggestion     `json:"suggestion,omitempty"`
+	Remembered []memory.Change `json:"remembered,omitempty"`
+	Model      *ModelChoice    `json:"model,omitempty"`
+	// Versions are the wordings of this user message, oldest first. Replies
+	// are the answers to it, each named by its first message.
+	Versions    *Versions        `json:"versions,omitempty"`
+	Replies     *Versions        `json:"replies,omitempty"`
 	ID          string           `json:"id"`
 	Role        string           `json:"role"` // "user" | "assistant" | "activity"
 	Body        string           `json:"body"`
@@ -46,6 +47,12 @@ type ChatMessage struct {
 	Target      string           `json:"target,omitempty"`
 	ToolError   bool             `json:"tool_error,omitempty"`
 	CreatedAt   string           `json:"created_at"`
+}
+
+// Versions lets the user flip between an edited or retried message's versions.
+type Versions struct {
+	IDs     []string `json:"ids"`
+	Current int      `json:"current"`
 }
 
 // WireEvent is pushed over WebSocket /api/events to connected clients.
@@ -62,11 +69,6 @@ type WireEvent struct {
 	Detail    string `json:"detail,omitempty"`
 	Seq       int64  `json:"seq"`
 	Time      string `json:"time"`
-}
-
-type sessionStore interface {
-	luft.Store
-	ListIDs(context.Context, string, int) ([]string, error)
 }
 
 // Engine ties together all subsystems.
@@ -89,7 +91,7 @@ type Engine struct {
 	catalog     modelCatalog
 	Inbox       *inbox.Store
 	Notify      *notify.Service
-	Sessions    sessionStore
+	Chats       *chats.Store
 
 	// WebTransport is used by the model's web_fetch tool. It refuses
 	// non-public addresses by default; tests may replace it.
@@ -105,7 +107,7 @@ type Engine struct {
 	subs           map[chan WireEvent]struct{}
 	jobPublished   map[string]jobPublishState
 
-	// sessionMu serializes read-modify-write of stored chat sessions.
+	// sessionMu serializes changes to what a chat contains.
 	sessionMu sync.Mutex
 }
 
@@ -132,10 +134,6 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	sessStore, err := stores.NewFileStore(filepath.Join(dataDir, "sessions"))
-	if err != nil {
-		return nil, err
-	}
 	goalStore, err := goals.OpenStore(dataDir)
 	if err != nil {
 		return nil, err
@@ -153,7 +151,6 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 		Memory:       memStore,
 		Notebook:     book,
 		Artifacts:    artStore,
-		Sessions:     sessStore,
 		Goals:        goalStore,
 		WebTransport: netguard.PublicOnlyTransport(),
 		subs:         make(map[chan WireEvent]struct{}),
@@ -186,8 +183,11 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 			}
 		}
 	}
-	if err := e.moveNoteChats(context.Background()); err != nil {
+	if e.Chats, err = chats.Open(filepath.Join(dataDir, "chats.db"), describeMessage); err != nil {
 		return nil, err
+	}
+	if err := e.importSessions(context.Background()); err != nil {
+		return nil, fmt.Errorf("import chats: %w", err)
 	}
 	if err := e.seedWelcome(); err != nil {
 		return nil, err
@@ -272,7 +272,7 @@ func (e *Engine) seedWelcome() error {
 		_, _ = e.Inbox.Add(inbox.Item{
 			Kind:  "notice",
 			Title: "Breeze is ready",
-			Body:  "Give Breeze a **goal**, something to keep working on while you're away, like *\"watch the Tauri changelog and tell me when v3 ships\"*. Pick a model under Settings. Check Today for updates.",
+			Body:  "Give Breeze a **goal**, something to keep working on while you're away, like *\"watch the Godot changelog and tell me when a new version ships\"*. Pick a model under Settings. Check Today for updates.",
 		})
 	}
 	return nil

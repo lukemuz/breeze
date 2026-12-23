@@ -2,17 +2,23 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"sort"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/luft"
 )
 
-// Thread describes one active general chat conversation (main or chat-*).
+// MainSession is the chat used when a caller names none. Other chats have
+// IDs that start with chat-. They all work the same way.
+const MainSession = "main"
+
+var ErrSession = chats.ErrNotFound
+
+// Thread describes one chat in the list.
 type Thread struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
@@ -23,141 +29,96 @@ type Thread struct {
 	Empty bool `json:"empty,omitempty"`
 }
 
-// isGeneralChat reports whether sessionID is a full-capability chat thread
-// (main or chat-*), as opposed to a single-note session (note-*).
-func isGeneralChat(sessionID string) bool {
-	return sessionID == "" || sessionID == MainSession || strings.HasPrefix(sessionID, "chat-")
+type Archive struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title,omitempty"`
+	Preview   string    `json:"preview"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-func threadTitleFromMessage(msg luft.Message) string {
-	body, atts := splitUserMessage(msg)
-	if body != "" {
-		return oneLine(body, 64)
+// describeMessage gives the chat store the text people see and a chat name.
+func describeMessage(m luft.Message) (text, name string) {
+	if m.Role != luft.RoleUser {
+		return strings.TrimSpace(luft.TextContent(m)), ""
 	}
-	if len(atts) > 0 {
-		return oneLine(atts[0].Name, 64)
+	text, atts := splitUserMessage(m)
+	switch {
+	case text != "":
+		name = oneLine(text, 64)
+	case len(atts) > 0:
+		name = oneLine(atts[0].Name, 64)
 	}
-	return ""
+	return text, name
 }
 
-func (e *Engine) summarizeThread(s *luft.Session) Thread {
-	title, _ := luft.GetState[string](s, "title")
-	updated, _ := luft.GetState[string](s, "updated_at")
-	notes, _ := luft.GetState[[]string](s, "notes")
-	var preview string
-	for _, msg := range s.History {
-		if title == "" && msg.Role == luft.RoleUser {
-			title = threadTitleFromMessage(msg)
-		}
-		if msg.Role == luft.RoleUser {
-			if body, _ := splitUserMessage(msg); body != "" {
-				preview = oneLine(body, 90)
-			}
-		} else if txt := strings.TrimSpace(luft.TextContent(msg)); txt != "" {
-			preview = oneLine(txt, 90)
-		}
+// chat loads one active chat. The main chat always exists.
+func (e *Engine) chat(ctx context.Context, id string) (chats.Chat, error) {
+	if id == "" {
+		id = MainSession
 	}
-	if title == "" {
-		if s.ID == MainSession {
-			title = "Main chat"
-		} else {
-			title = "New chat"
-		}
+	c, err := e.Chats.Get(ctx, id)
+	if errors.Is(err, ErrSession) && id == MainSession {
+		c = chats.Chat{ID: id}
+		err = e.Chats.Create(ctx, c)
 	}
-	return Thread{
-		ID:        s.ID,
-		Title:     title,
-		Preview:   preview,
-		UpdatedAt: updated,
-		Busy:      e.SessionBusy(s.ID),
-		Empty:     len(s.History) == 0 && len(notes) == 0,
+	if err == nil && !c.Archived.IsZero() {
+		err = ErrSession
 	}
+	return c, err
 }
 
-// Threads returns Main Chat plus any active chat-* threads, newest first.
+// changeChat edits a chat's settings and tells open clients.
+func (e *Engine) changeChat(ctx context.Context, id string, change func(*chats.Chat) error) error {
+	c, err := e.chat(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := e.Chats.Update(ctx, c.ID, change); err != nil {
+		return err
+	}
+	e.publish(WireEvent{Type: "state_changed", SessionID: c.ID})
+	return nil
+}
+
+func (e *Engine) thread(c chats.Chat) Thread {
+	t := Thread{
+		ID: c.ID, Title: c.Name(), Preview: oneLine(c.Preview, 90), Busy: e.SessionBusy(c.ID),
+		Empty: c.Head == "" && len(c.Notes) == 0,
+	}
+	if t.Title == "" {
+		t.Title = "New chat"
+	}
+	if !c.Updated.IsZero() {
+		t.UpdatedAt = c.Updated.Format(time.RFC3339Nano)
+	}
+	return t
+}
+
+// Threads returns the active chats, newest first.
 func (e *Engine) Threads(ctx context.Context) []Thread {
-	ids, _ := e.Sessions.ListIDs(ctx, "chat-", 0)
-	seen := map[string]bool{MainSession: true}
-	out := make([]Thread, 0, len(ids)+1)
-
-	if mainSess, err := luft.Load(ctx, e.Sessions, MainSession); err == nil {
-		out = append(out, e.summarizeThread(mainSess))
-	} else {
-		out = append(out, Thread{ID: MainSession, Title: "Main chat", Busy: e.SessionBusy(MainSession), Empty: true})
+	out := []Thread{}
+	_, _ = e.chat(ctx, MainSession)
+	list, _ := e.Chats.List(ctx, false)
+	for _, c := range list {
+		out = append(out, e.thread(c))
 	}
-	for _, id := range ids {
-		if seen[id] || !strings.HasPrefix(id, "chat-") {
-			continue
-		}
-		seen[id] = true
-		s, err := e.Sessions.Get(ctx, id)
-		if err != nil {
-			continue
-		}
-		out = append(out, e.summarizeThread(s))
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].UpdatedAt != out[j].UpdatedAt {
-			return out[i].UpdatedAt > out[j].UpdatedAt
-		}
-		if out[i].ID == MainSession {
-			return true
-		}
-		if out[j].ID == MainSession {
-			return false
-		}
-		return out[i].ID > out[j].ID
-	})
 	return out
 }
 
-// CreateThread creates a fresh chat-* thread without clearing existing chats.
+// CreateThread starts an empty chat, optionally with notes attached.
 func (e *Engine) CreateThread(ctx context.Context, title string, notes ...string) (Thread, error) {
-	var raw [6]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return Thread{}, err
-	}
-	id := "chat-" + hex.EncodeToString(raw[:])
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	sess := &luft.Session{ID: id}
-	if clean := oneLine(title, 64); clean != "" {
-		_ = luft.SetState(sess, "title", clean)
-	}
-	_ = luft.SetState(sess, "updated_at", now)
 	for _, id := range notes {
 		if _, err := e.attachable(id); err != nil {
 			return Thread{}, err
 		}
 	}
-	if len(notes) > 0 {
-		_ = luft.SetState(sess, "notes", notes)
-	}
-	e.sessionMu.Lock()
-	err := e.Sessions.Create(ctx, sess)
-	e.sessionMu.Unlock()
-	if err != nil {
+	c := chats.Chat{ID: chats.NewChatID(), Title: oneLine(title, 64), Updated: time.Now()}
+	c.Notes = notes
+	if err := e.Chats.Create(ctx, c); err != nil {
 		return Thread{}, err
 	}
-	e.publish(WireEvent{Type: "state_changed", SessionID: id})
-	return e.summarizeThread(sess), nil
-}
-
-// keepCopy saves a conversation to History. Extra chats share the main
-// chat's History, so a copy outlives the chat it came from.
-func (e *Engine) keepCopy(ctx context.Context, s *luft.Session) error {
-	if len(s.History) == 0 {
-		return nil
-	}
-	saved := &luft.Session{ID: "archive-" + time.Now().UTC().Format(archiveTime+".000000000")}
-	copyConversation(saved, s)
-	source := s.ID
-	if isGeneralChat(source) {
-		source = MainSession
-	}
-	if err := luft.SetState(saved, "source", source); err != nil {
-		return err
-	}
-	return e.Sessions.Create(ctx, saved)
+	e.publish(WireEvent{Type: "state_changed", SessionID: c.ID})
+	return e.thread(c), nil
 }
 
 // RenameThread sets a chat's title.
@@ -166,96 +127,161 @@ func (e *Engine) RenameThread(ctx context.Context, id, title string) error {
 	if title == "" {
 		return errors.New("enter a name")
 	}
-	if !isGeneralChat(id) || !validChatID(id) {
-		return ErrSession
-	}
+	return e.changeChat(ctx, id, func(c *chats.Chat) error {
+		c.Title = title
+		return nil
+	})
+}
+
+// ArchiveThread moves a chat out of the list. An empty one stays put.
+func (e *Engine) ArchiveThread(ctx context.Context, id string) error {
 	e.sessionMu.Lock()
 	defer e.sessionMu.Unlock()
-	s, err := e.Sessions.Get(ctx, id)
+	c, err := e.chat(ctx, id)
 	if err != nil {
-		return ErrSession
-	}
-	_ = luft.SetState(s, "title", title)
-	if err := luft.Save(ctx, e.Sessions, s); err != nil {
 		return err
 	}
-	e.publish(WireEvent{Type: "state_changed", SessionID: id})
-	return nil
-}
-
-// RestoreArchive moves an archived chat back into the chat list.
-func (e *Engine) RestoreArchive(ctx context.Context, id string) (Thread, error) {
-	e.sessionMu.Lock()
-	defer e.sessionMu.Unlock()
-	saved, err := e.archive(ctx, MainSession, id)
-	if err != nil {
-		return Thread{}, err
-	}
-	s := &luft.Session{ID: "chat-" + strings.ToLower(rand.Text())}
-	copyConversation(s, saved)
-	if err := e.Sessions.Create(ctx, s); err != nil {
-		return Thread{}, err
-	}
-	if err := e.Sessions.Delete(ctx, id); err != nil {
-		return Thread{}, err
-	}
-	e.publish(WireEvent{Type: "state_changed", SessionID: s.ID})
-	return e.summarizeThread(s), nil
-}
-
-// DeleteThread archives a chat-* thread's messages (if non-empty) and removes it.
-func (e *Engine) DeleteThread(ctx context.Context, id string) error {
-	if !strings.HasPrefix(id, "chat-") {
-		return errors.New("only extra chat threads can be deleted; use Clear chat on Main chat")
-	}
-	e.sessionMu.Lock()
-	defer e.sessionMu.Unlock()
-	if e.SessionBusy(id) {
+	if e.SessionBusy(c.ID) {
 		return ErrBusy
 	}
-	cur, err := e.Sessions.Get(ctx, id)
+	if c.Head == "" {
+		return nil
+	}
+	if c.ID == MainSession {
+		// Free the ID, so the next message starts a new main chat.
+		c.ID = chats.NewChatID()
+		if err := e.Chats.Rekey(ctx, MainSession, c.ID); err != nil {
+			return err
+		}
+	}
+	return e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
+		c.Archived = time.Now()
+		return nil
+	})
+}
+
+// RestoreThread puts an archived chat back in the list.
+func (e *Engine) RestoreThread(ctx context.Context, id string) (Thread, error) {
+	c, err := e.archived(ctx, id)
 	if err != nil {
-		return ErrSession
+		return Thread{}, err
 	}
-	if err := e.keepCopy(ctx, cur); err != nil {
+	c.Archived = time.Time{}
+	if err := e.Chats.Update(ctx, id, func(c *chats.Chat) error {
+		c.Archived = time.Time{}
+		return nil
+	}); err != nil {
+		return Thread{}, err
+	}
+	e.publish(WireEvent{Type: "state_changed", SessionID: id})
+	return e.thread(c), nil
+}
+
+func (e *Engine) archived(ctx context.Context, id string) (chats.Chat, error) {
+	c, err := e.Chats.Get(ctx, id)
+	if err == nil && c.Archived.IsZero() {
+		err = ErrSession
+	}
+	return c, err
+}
+
+// Archives lists archived chats whose text or title contains query.
+func (e *Engine) Archives(ctx context.Context, query string) ([]Archive, error) {
+	query = strings.ToLower(strings.TrimSpace(query))
+	found := map[string]string{}
+	if query != "" {
+		if err := e.Chats.Transcripts(ctx, func(c chats.Chat, lines []chats.Line) bool {
+			for _, l := range lines {
+				if strings.Contains(strings.ToLower(l.Text), query) {
+					found[c.ID] = l.Text
+					break
+				}
+			}
+			return true
+		}); err != nil {
+			return nil, err
+		}
+	}
+	list, err := e.Chats.List(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	out := []Archive{}
+	for _, c := range list {
+		preview := c.Preview
+		if hit, ok := found[c.ID]; ok {
+			preview = hit
+		} else if query != "" && !strings.Contains(strings.ToLower(c.Name()), query) {
+			continue
+		}
+		out = append(out, Archive{ID: c.ID, Title: c.Name(), Preview: oneLine(preview, 150), CreatedAt: c.Archived})
+	}
+	return out, nil
+}
+
+func (e *Engine) ArchiveMessages(ctx context.Context, id string) ([]ChatMessage, error) {
+	c, err := e.archived(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	path, err := e.Chats.Messages(ctx, c.Head)
+	if err != nil {
+		return nil, err
+	}
+	return e.flatten(path, nil), nil
+}
+
+// ShowVersion switches a chat to another version of an edited message or a
+// retried reply.
+func (e *Engine) ShowVersion(ctx context.Context, session, id string) error {
+	e.sessionMu.Lock()
+	defer e.sessionMu.Unlock()
+	c, err := e.chat(ctx, session)
+	if err != nil {
 		return err
 	}
-	if err := e.Sessions.Delete(ctx, id); err != nil {
+	if e.SessionBusy(c.ID) {
+		return ErrBusy
+	}
+	if err := e.Chats.ShowVersion(ctx, c.ID, id); err != nil {
 		return err
 	}
-	e.publish(WireEvent{Type: "state_changed", SessionID: MainSession})
+	e.publish(WireEvent{Type: "state_changed", SessionID: c.ID})
 	return nil
 }
 
-// moveNoteChats turns conversations that used to live inside a note into
-// ordinary chats with that note attached. A note the user has since made
-// private keeps its conversation hidden.
-func (e *Engine) moveNoteChats(ctx context.Context) error {
-	ids, err := e.Sessions.ListIDs(ctx, "note-", 0)
-	if err != nil {
-		return err
-	}
+// appendToChat adds a message that is not part of a model turn.
+func (e *Engine) appendToChat(ctx context.Context, session string, msg luft.Message) error {
 	e.sessionMu.Lock()
 	defer e.sessionMu.Unlock()
-	for _, id := range ids {
-		n, err := e.chatNote(strings.TrimPrefix(id, "note-"))
-		if err != nil {
-			continue
-		}
-		old, err := e.Sessions.Get(ctx, id)
-		if err != nil || len(old.History) == 0 {
-			continue
-		}
-		s := &luft.Session{ID: "chat-" + strings.ToLower(rand.Text())}
-		copyConversation(s, old)
-		_ = luft.SetState(s, "title", n.Title)
-		_ = luft.SetState(s, "notes", []string{n.ID})
-		if err := e.Sessions.Create(ctx, s); err != nil {
-			return err
-		}
-		if err := e.Sessions.Delete(ctx, id); err != nil {
+	c, err := e.Chats.Get(ctx, session)
+	if err != nil {
+		// Also makes the main chat. A report for an archived chat stays with it.
+		if c, err = e.chat(ctx, session); err != nil {
 			return err
 		}
 	}
-	return nil
+	_, err = e.Chats.Append(ctx, c.ID, c.Head, c.Head, chats.Message{Message: msg})
+	return err
+}
+
+const maxChatNotes = 10
+
+// SetChatNotes chooses the notes a chat reads in full on every message.
+func (e *Engine) SetChatNotes(ctx context.Context, session string, ids []string) error {
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) > maxChatNotes {
+		return fmt.Errorf("attach at most %d notes to a chat", maxChatNotes)
+	}
+	return e.changeChat(ctx, session, func(c *chats.Chat) error {
+		for _, id := range ids {
+			// A note that became unavailable must not block removing another one.
+			if _, err := e.attachable(id); err != nil && !slices.Contains(c.Notes, id) {
+				return err
+			}
+		}
+		c.Notes = ids
+		return nil
+	})
 }

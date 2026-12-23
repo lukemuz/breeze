@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationRows, activityTargets, inlineSurfaces } from '../src/lib/chat.ts';
+import { answerVersions, conversationRows, activityTargets, inlineSurfaces } from '../src/lib/chat.ts';
 
 test('keep a single activity row per group and one link per saved result', () => {
   const first = { role: 'activity', tool_name: 'artifact_write', target: 'week' };
@@ -33,4 +33,21 @@ test('inline surfaces attach to the latest turn per item without stacking duplic
   assert.deepEqual(surfaces.get(2), { notes: [], goals: ['g1'], dashboards: [], briefing: true });
   // Row 5 is second assistant reply: gets latest n1 + focus-board; errored g2 is omitted.
   assert.deepEqual(surfaces.get(5), { notes: ['n1'], goals: [], dashboards: ['focus-board'], briefing: false });
+});
+
+test('the last reply to a question carries its versions', () => {
+  const replies = { ids: ['a', 'c'], current: 1 };
+  const found = answerVersions(
+    [
+      { id: 'q1', role: 'user', replies },
+      { id: 'c', role: 'assistant' },
+      { id: 'tool', role: 'activity' },
+      { id: 'd', role: 'assistant' },
+      { id: 'job', role: 'assistant' },
+      { id: 'q2', role: 'user' },
+      { id: 'e', role: 'assistant' },
+    ],
+    new Set(['job']),
+  );
+  assert.deepEqual([...found], [['d', replies]]);
 });

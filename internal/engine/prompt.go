@@ -30,10 +30,10 @@ func (e *Engine) basePrompt(includeMemory bool) string {
 const delegationBrief = "Give the worker a concise, self-contained brief. State the desired outcome and include only essential context and constraints. Match detail to the task. A sentence or two often suffices for simple work. Let the worker choose the implementation. By default, ask for a brief report of the result, key evidence and any blockers."
 
 func (e *Engine) chatPrompt() string {
-	return e.chatPromptFor(MainSession, e.Settings.Get())
+	return e.chatPromptFor(e.Settings.Get())
 }
 
-func (e *Engine) chatPromptFor(sessionID string, cfg config.Settings) string {
+func (e *Engine) chatPromptFor(cfg config.Settings) string {
 	var b strings.Builder
 	b.WriteString(e.basePrompt(true))
 	b.WriteString("\nWhen helping with a decision, separate the user's constraints from assumptions. Explain the strongest counterargument, what evidence could reverse the choice, any open question and one reversible next step. Invite correction. Ask permission before saving a decision or acting on it.\n")
@@ -73,7 +73,7 @@ func (e *Engine) chatPromptFor(sessionID string, cfg config.Settings) string {
 	if gs := e.Goals.List(); len(gs) > 0 {
 		b.WriteString("\nThe user's goals (id: title [status]):\n")
 		for _, g := range gs {
-			if g.Status == goals.StatusDone || !e.chatGoalVisible(sessionID, g) {
+			if g.Status == goals.StatusDone || !e.chatGoalVisible(g) {
 				continue
 			}
 			fmt.Fprintf(&b, "- %s: %s [%s]\n", g.ID, g.Title, g.Status)

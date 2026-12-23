@@ -1,8 +1,5 @@
 # Build outputs
 /bin/
-/src-tauri/target/
-/src-tauri/binaries/
-/src-tauri/gen/schemas/
 /ui/dist/
 /ui/node_modules/
 *.tsbuildinfo

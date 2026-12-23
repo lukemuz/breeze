@@ -59,11 +59,9 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	if search != nil {
 		bindings = append(bindings, *search)
 	}
-	if isGeneralChat(sessionID) {
-		bindings = append(bindings, e.libraryBindings()...)
-		bindings = append(bindings, e.briefingBinding())
-		bindings = append(bindings, e.noteProposalBinding(sessionID), e.conversationBinding(sessionID), e.suggestionBinding(sessionID))
-	}
+	bindings = append(bindings, e.libraryBindings()...)
+	bindings = append(bindings, e.briefingBinding())
+	bindings = append(bindings, e.noteProposalBinding(sessionID), e.conversationBinding(sessionID), e.suggestionBinding(sessionID))
 	bindings = append(bindings, e.chatMCP(sessionID, s, selected)...)
 	bindings = append(bindings, e.skillBinding())
 	bindings = append(bindings, e.goalChatBindings(sessionID, selected)...)
@@ -136,9 +134,6 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 				if err := ctx.Err(); err != nil {
 					return "", err
 				}
-				if !e.sessionAllowed(sessionID) {
-					return "", ErrSession
-				}
 				current := e.Settings.Get()
 				if current.WorkspaceRoot != s.WorkspaceRoot || current.Workers[workerInfo.ID] != s.Workers[workerInfo.ID] || e.providerChanged(s) {
 					return "", errors.New("worker settings changed. Request a new approval")
@@ -208,7 +203,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 					title = "Check daily at " + request.DailyAt + " (" + time.Local.String() + ")?"
 				}
 				if request.NoteID != "" {
-					n, err := e.goalChatNote(sessionID, request.NoteID)
+					n, err := e.goalChatNote(request.NoteID)
 					if err != nil {
 						return false, err
 					}
@@ -232,7 +227,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 					ID string `json:"id"`
 				}
 				if json.Unmarshal(input, &req) == nil && req.ID != "" {
-					if g, err := e.Goals.Get(req.ID); err == nil && e.chatGoalVisible(sessionID, g) {
+					if g, err := e.Goals.Get(req.ID); err == nil && e.chatGoalVisible(g) {
 						if b.Tool.Name == "goal_answer" {
 							title = fmt.Sprintf("Answer %q?", g.Title)
 						} else {
@@ -296,7 +291,7 @@ func (e *Engine) goalChatBindings(sessionID string, selected []connectors.Tool) 
 				}
 			}
 			if in.NoteID != "" {
-				n, err := e.goalChatNote(sessionID, in.NoteID)
+				n, err := e.goalChatNote(in.NoteID)
 				if err != nil {
 					return "", err
 				}
@@ -350,7 +345,7 @@ func (e *Engine) goalChatBindings(sessionID string, selected []connectors.Tool) 
 			}
 			var rows []row
 			for _, g := range e.Goals.List() {
-				if !e.chatGoalVisible(sessionID, g) {
+				if !e.chatGoalVisible(g) {
 					continue
 				}
 				r := row{
@@ -395,7 +390,7 @@ func (e *Engine) goalChatBindings(sessionID string, selected []connectors.Tool) 
 		),
 		func(_ context.Context, in readGoalIn) (string, error) {
 			g, err := e.Goals.Get(in.ID)
-			if err != nil || !e.chatGoalVisible(sessionID, g) {
+			if err != nil || !e.chatGoalVisible(g) {
 				return "", errors.New("goal unavailable")
 			}
 			type runBrief struct {
@@ -498,7 +493,7 @@ func (e *Engine) goalChatBindings(sessionID string, selected []connectors.Tool) 
 		),
 		func(_ context.Context, in answerGoalIn) (string, error) {
 			g, err := e.Goals.Get(in.ID)
-			if err != nil || !e.chatGoalVisible(sessionID, g) {
+			if err != nil || !e.chatGoalVisible(g) {
 				return "", errors.New("goal unavailable")
 			}
 			if err := e.Runner.Answer(g.ID, in.Answer); err != nil {
@@ -520,7 +515,7 @@ func (e *Engine) goalChatBindings(sessionID string, selected []connectors.Tool) 
 		),
 		func(_ context.Context, in runGoalIn) (string, error) {
 			g, err := e.Goals.Get(in.ID)
-			if err != nil || !e.chatGoalVisible(sessionID, g) {
+			if err != nil || !e.chatGoalVisible(g) {
 				return "", errors.New("goal unavailable")
 			}
 			if err := e.Runner.RunNow(g.ID, "chat"); err != nil {
@@ -565,7 +560,7 @@ func (e *Engine) goalChatBindings(sessionID string, selected []connectors.Tool) 
 				every = d
 			}
 			g, err := e.Goals.Update(in.ID, func(g *goals.Goal) error {
-				if g.Locked() || !e.chatGoalVisible(sessionID, *g) || e.Runner.IsRunning(g.ID) {
+				if g.Locked() || !e.chatGoalVisible(*g) || e.Runner.IsRunning(g.ID) {
 					return errors.New("edit this goal in Goals after its run finishes")
 				}
 				if in.Status != "" && in.Status != "active" && in.Status != "paused" && in.Status != "done" {
@@ -844,7 +839,7 @@ func (e *Engine) onWorkerJobDone(sessionID, workerName string, job workers.Job, 
 	if sessionID != "" {
 		// Recorded as a clearly labeled report, not as the assistant's own words.
 		text := fmt.Sprintf(jobReportMark+"%s, %s]\n\n%s", title, job.ID, body)
-		_ = e.appendToSession(context.Background(), sessionID, luft.Message{
+		_ = e.appendToChat(context.Background(), sessionID, luft.Message{
 			Role:    luft.RoleAssistant,
 			Content: []luft.ContentBlock{{Type: luft.TypeText, Text: text}},
 		})

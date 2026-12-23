@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
@@ -67,6 +68,19 @@ func newTestEngine(t *testing.T) *Engine {
 	return e
 }
 
+func storedMessages(t *testing.T, e *Engine, session string) []chats.Message {
+	t.Helper()
+	c, err := e.Chats.Get(t.Context(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := e.Chats.Messages(t.Context(), c.Head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestJobReportDuringTurnIsNotLost(t *testing.T) {
 	e := newTestEngine(t)
 	p := &gatedProvider{entered: make(chan struct{}), release: make(chan struct{})}
@@ -91,7 +105,7 @@ func TestJobReportDuringTurnIsNotLost(t *testing.T) {
 		bodies = append(bodies, m.Body)
 	}
 	joined := strings.Join(bodies, "|")
-	if !strings.Contains(joined, "hello") || !strings.Contains(joined, "reply") || !strings.Contains(joined, "the report") {
+	if len(bodies) != 3 || bodies[0] != "hello" || !strings.Contains(bodies[1], "reply") || !strings.Contains(bodies[2], "the report") {
 		t.Fatalf("expected user message, reply and job report to survive, got %q", joined)
 	}
 }
@@ -105,36 +119,24 @@ func TestFullHistoryIsPersistedDespiteContextTrimming(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sess, err := luft.Load(context.Background(), e.Sessions, MainSession)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sess.History) != 12 {
-		t.Fatalf("expected all 12 messages persisted (6 user + 6 assistant), got %d", len(sess.History))
+	if n := len(storedMessages(t, e, MainSession)); n != 12 {
+		t.Fatalf("expected all 12 messages persisted (6 user + 6 assistant), got %d", n)
 	}
 }
 
-func TestClearSessionArchives(t *testing.T) {
+func TestArchivingTheMainChatStartsAnother(t *testing.T) {
 	e := newTestEngine(t)
 	_, _ = e.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderMock })
-	if _, err := e.SendMessage(context.Background(), MainSession, "keep me"); err != nil {
+	if _, err := e.SendMessage(t.Context(), MainSession, "keep me"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.ClearSession(context.Background(), MainSession); err != nil {
+	if err := e.ArchiveThread(t.Context(), MainSession); err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, _, _ := e.Messages(context.Background(), MainSession)
-	if len(msgs) != 0 {
-		t.Fatalf("expected empty main session, got %d", len(msgs))
+	if msgs, _, _, _ := e.Messages(t.Context(), MainSession); len(msgs) != 0 {
+		t.Fatalf("expected empty main chat, got %d", len(msgs))
 	}
-	entries, _ := os.ReadDir(filepath.Join(e.DataDir, "sessions"))
-	archived := false
-	for _, en := range entries {
-		if strings.HasPrefix(en.Name(), "archive-") {
-			archived = true
-		}
-	}
-	if !archived {
-		t.Fatalf("expected an archived session file, got %v", entries)
+	if all, err := e.Archives(t.Context(), "keep me"); err != nil || len(all) != 1 || all[0].ID == MainSession {
+		t.Fatalf("expected an archived chat, got %v %v", all, err)
 	}
 }

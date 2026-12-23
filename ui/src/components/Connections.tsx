@@ -60,9 +60,6 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
       if (result.authorize) {
         setLink(result.authorize);
         setClient(undefined);
-        if (window.__BREEZE_CONNECTION__) {
-          await launch(result.authorize);
-        }
       } else {
         w.notify(connected ? 'Disconnected ' + item.name : pending ? 'Sign-in cancelled' : item.name + ' connected');
         close();
@@ -148,12 +145,6 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
                   href={googleSetup}
                   target="_blank"
                   rel="noreferrer"
-                  onClick={(event) => {
-                    if (window.__BREEZE_CONNECTION__) {
-                      event.preventDefault();
-                      void launch(googleSetup);
-                    }
-                  }}
                 >
                   create a Google desktop OAuth client
                 </a>{' '}

@@ -6,19 +6,12 @@ import { inputClass, primaryButton, secondaryButton } from './Cards';
 import type { BreezeClient, ChatGPTState } from '../lib/api';
 
 export function ManageUsage() {
-  const w = useWorkspace();
   return (
     <a
       href={manageUsage}
       target="_blank"
       rel="noreferrer"
       className="text-amber-300 hover:underline"
-      onClick={(event) => {
-        if (window.__BREEZE_CONNECTION__) {
-          event.preventDefault();
-          void Promise.resolve(openSignIn(manageUsage)).catch(() => w.notify('Open chatgpt.com/settings/usage in your browser.'));
-        }
-      }}
     >
       Manage usage ↗
     </a>
@@ -63,7 +56,6 @@ export function ChatGPTSettings({ plan, selected }: { plan: ChatGPTState; select
     try {
       const response = await w.client.chatGPT(action, plan.revision, fields);
       setLink(response.authorize || '');
-      if (response.authorize && window.__BREEZE_CONNECTION__) await openSignIn(response.authorize);
       if (action === 'signout') {
         setRegistration(plan.active || '');
         w.notify('Signed out of ChatGPT');

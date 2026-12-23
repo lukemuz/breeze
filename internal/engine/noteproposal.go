@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/approvals"
@@ -97,9 +98,7 @@ func (e *Engine) proposeNote(ctx context.Context, sessionID string, in notePropo
 	switch {
 	case n.ID == "":
 		n.Body = approved.Text
-		if sess, err := e.Sessions.Get(ctx, sessionID); err == nil {
-			n.SourceChat = sourceRef(sess)
-		}
+		n.SourceChat = e.askedIn(ctx, sessionID)
 	case in.Before != "":
 		n.Body = strings.Replace(n.Body, in.Before, approved.Text, 1)
 	default:
@@ -125,13 +124,26 @@ func hasNoteLink(input json.RawMessage) bool {
 	return json.Unmarshal(input, &req) == nil && req.NoteID != ""
 }
 
-func (e *Engine) goalChatNote(sessionID, id string) (notebook.Note, error) {
-	if !isGeneralChat(sessionID) && sessionID != "note-"+id {
-		return notebook.Note{}, errLibrary
-	}
+func (e *Engine) goalChatNote(id string) (notebook.Note, error) {
 	n, err := e.chatNote(id)
 	if err == nil && len(n.Body) > 32000 {
 		return notebook.Note{}, errors.New("linked notes must be at most 32 KB")
 	}
 	return n, err
+}
+
+// askedIn returns the user's latest message in a chat, for linking a saved
+// note back to it.
+func (e *Engine) askedIn(ctx context.Context, session string) string {
+	c, err := e.chat(ctx, session)
+	if err != nil {
+		return ""
+	}
+	path, _ := e.Chats.Messages(ctx, c.Head)
+	for _, m := range slices.Backward(path) {
+		if m.Role == luft.RoleUser && m.Text != "" {
+			return m.ID
+		}
+	}
+	return ""
 }

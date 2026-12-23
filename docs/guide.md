@@ -25,9 +25,9 @@ In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, 
 
 **Settings → Model** sets the default. To use a different model in one chat, choose its name below the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. Goals and the daily briefing keep their own model settings.
 
-Under the latest answer, choose **Retry** to ask again or **Retry with…** to compare another model once. The previous answer stays under **Earlier answer** and is not sent to the model. If an answer already changed something, such as saving a note or starting a goal, send a follow-up instead. Each new answer shows which model wrote it.
+Under the latest answer, choose **Retry** to ask again or **Retry with…** to compare another model once. Use **‹ 1/2 ›** under the answer to switch between them. The chat continues from the one you can see, and the others are not sent to the model. If an answer already changed something, such as saving a note or starting a goal, send a follow-up instead. Each new answer shows which model wrote it.
 
-Choose **Edit** under any message you sent to reword it and get a new answer. Editing the latest message keeps the old wording and answer under **Before your edit**. Editing an earlier one continues the chat from there and puts the full original in **Archived chats**.
+Choose **Edit** under any message you sent to reword it and get a new answer. The chat continues from there. Use **‹ 1/2 ›** under the message to go back to the earlier wording and everything that followed it.
 
 When a chat outgrows what a model can read, Breeze asks that model to condense the oldest messages and sends the notes in their place. This uses a little of your allowance. You still see and can search every original message.
 

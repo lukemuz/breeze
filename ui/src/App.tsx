@@ -275,7 +275,7 @@ export default function App() {
     [refreshState, showToast],
   );
 
-  // Support deep links from ntfy pushes (/?view=today or /?goal=<id>) and Tauri tray events.
+  // Support deep links from ntfy pushes (/?view=today or /?goal=<id>).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const goal = params.get('goal');
@@ -289,17 +289,6 @@ export default function App() {
     if (goal || view) {
       history.replaceState(null, '', window.location.pathname);
     }
-    const tauri = (window as unknown as { __TAURI__?: { event?: { listen?: (ev: string, fn: (e: { payload: unknown }) => void) => Promise<() => void> } } }).__TAURI__;
-    let unlisten: (() => void) | undefined;
-    void tauri?.event?.listen?.('breeze:navigate', (e) => {
-      if (e.payload === 'today') setTab('today');
-      else if (e.payload === 'chat') setTab('chat');
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      unlisten?.();
-    };
   }, []);
 
   const sendChat = useCallback(
@@ -354,8 +343,7 @@ export default function App() {
   };
 
   const archiveChat = async (id: string) => {
-    const action = () => (id === MAIN_SESSION ? client.clearChat(id) : client.deleteThread(id));
-    if (!(await attempt(action, 'Chat archived'))) return;
+    if (!(await attempt(() => client.archiveThread(id), 'Chat archived'))) return;
     setComposers(({ [id]: _, ...rest }) => rest);
     if (id === session && id !== MAIN_SESSION) await newChat();
   };
@@ -434,7 +422,7 @@ export default function App() {
     setActivity('');
     setSelectedSlug('');
     saveConnection(clean, token);
-    setConnection({ url: clean, token: token.trim(), managed: false });
+    setConnection({ url: clean, token: token.trim() });
     showToast(`Connecting to ${clean}`);
   };
 
@@ -479,6 +467,7 @@ export default function App() {
         openGoal,
         refresh: refreshState,
         settings: () => setTab('settings'),
+        showVersion: (message) => void attempt(() => client.showVersion(session, message)),
         discuss: (n) => void discuss(n),
         newGoal: (g) => {
           setSeed(g);

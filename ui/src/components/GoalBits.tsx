@@ -51,7 +51,7 @@ export function OutcomeLabel({ outcome }: { outcome: GoalOutcome }) {
 }
 
 export const EXAMPLE_GOALS = [
-  'Watch the Tauri changelog and tell me when v3 ships',
+  'Watch the Godot changelog and tell me when a new version ships',
   'Check https://go.dev/blog/ for new Go releases and summarize changes',
   'Watch the Breeze project notes for new follow-ups',
   'Track new posts on simonwillison.net and send me the ones about local models',

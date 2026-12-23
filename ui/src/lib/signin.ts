@@ -14,8 +14,5 @@ export function openSignIn(link: string) {
     u.password
   )
     throw new Error('Invalid sign-in destination');
-  const desktop = (window as Window & { __TAURI_INTERNALS__?: { invoke: (command: string, args: { url: string }) => Promise<void> } })
-    .__TAURI_INTERNALS__;
-  if (desktop) return desktop.invoke('open_sign_in', { url: link });
   window.open(link, '_blank', 'noopener,noreferrer');
 }

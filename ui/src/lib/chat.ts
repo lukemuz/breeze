@@ -1,4 +1,4 @@
-import type { ChatMessage, JobItem } from './api';
+import type { ChatMessage, JobItem, MessageVersions } from './api';
 
 export function nearLatest(view: Pick<HTMLElement, 'scrollHeight' | 'clientHeight' | 'scrollTop'>) {
   return view.scrollHeight - view.clientHeight - view.scrollTop <= 80;
@@ -130,5 +130,23 @@ export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<numbe
   for (const [id, idx] of lastGoal) slot(idx).goals.push(id);
   for (const [slug, idx] of lastDash) slot(idx).dashboards.push(slug);
   if (lastBriefing >= 0) slot(lastBriefing).briefing = true;
+  return out;
+}
+
+/** Finds the reply that shows how many answers its question has. */
+export function answerVersions(messages: ChatMessage[], reports: Set<string>): Map<string, MessageVersions> {
+  const out = new Map<string, MessageVersions>();
+  let question: MessageVersions | undefined;
+  let holder = '';
+  for (const m of messages) {
+    if (m.role === 'user') {
+      question = m.replies;
+      holder = '';
+    } else if (question && m.role === 'assistant' && !reports.has(m.id)) {
+      out.delete(holder);
+      out.set(m.id, question);
+      holder = m.id;
+    }
+  }
   return out;
 }

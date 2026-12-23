@@ -71,7 +71,6 @@ func TestNoteToApprovedTask(t *testing.T) {
 	if len(ps) != 1 || ps[0].ID != key || ps[0].Title != "Breeze app" || ps[0].Name != "Breeze" {
 		t.Fatal(ps)
 	}
-	call("/api/chat", map[string]string{"session_id": "note-" + note.ID, "message": "read this"}, 400, nil)
 	input := map[string]any{"title": "Plan", "objective": "Make a checklist", "project": "Breeze", "note_id": note.ID, "tools": []string{}}
 	call("/api/goals", input, 400, nil)
 	note.Access = "selected"

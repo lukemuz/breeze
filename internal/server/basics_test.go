@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/memory"
@@ -47,7 +48,19 @@ func TestChatAndMemoryEndpoints(t *testing.T) {
 
 	want(400, "POST", "/api/chat/edit", map[string]string{"text": "x"})
 	want(400, "POST", "/api/chat/edit", map[string]string{"message_id": "msg-9", "text": "x"})
-	want(202, "POST", "/api/chat/edit", map[string]string{"message_id": "msg-1", "text": "hello"})
+	asked := st.Messages[0].ID
+	want(202, "POST", "/api/chat/edit", map[string]string{"message_id": asked, "text": "hello"})
+	for e.state(t).ChatBusy {
+		time.Sleep(time.Millisecond)
+	}
+	if v := e.state(t).Messages[0].Versions; v == nil || len(v.IDs) != 2 {
+		t.Fatalf("%+v", v)
+	}
+	want(200, "POST", "/api/chat/version", map[string]string{"message_id": asked})
+	want(404, "POST", "/api/chat/version", map[string]string{"message_id": "nope"})
+	if got := e.state(t).Messages[0].Body; got != "remember I prefer trains" {
+		t.Fatal(got)
+	}
 
 	var made struct{ Thread engine.Thread }
 	decode(want(201, "POST", "/api/chat/threads", map[string]any{"note_ids": []string{note.ID}}), &made)

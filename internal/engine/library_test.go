@@ -31,9 +31,8 @@ func TestLibraryGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := e.buildChatToolset(MainSession, e.Settings.Get()).Dispatch()
-	limited := e.buildChatToolset("note-"+visible.ID, e.Settings.Get()).Dispatch()
 	for _, b := range e.libraryBindings() {
-		if !b.Meta.ReadOnly || ts[b.Tool.Name] == nil || limited[b.Tool.Name] != nil {
+		if !b.Meta.ReadOnly || ts[b.Tool.Name] == nil {
 			t.Fatal(b.Tool.Name)
 		}
 	}
@@ -81,9 +80,6 @@ func TestReviewDecisionAndFollowUp(t *testing.T) {
 	e := newTestEngine(t)
 	ctx := t.Context()
 	ts := e.buildChatToolset(MainSession, e.Settings.Get()).Dispatch()
-	if e.buildChatToolset("note-other", e.Settings.Get()).Dispatch()["notebook_propose"] != nil {
-		t.Fatal("note session can change unrelated notes")
-	}
 	approved := false
 	var edit *string
 	var beforeApprove func()

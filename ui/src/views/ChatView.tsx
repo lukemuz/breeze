@@ -34,7 +34,7 @@ import { UserMessage } from '../components/UserMessage';
 import { modelName } from '../lib/models';
 import { inChat } from '../lib/notes';
 import { VoiceButton } from '../components/VoiceButton';
-import { conversationJobs, conversationRows, activityTargets, inlineSurfaces, nearLatest } from '../lib/chat';
+import { conversationJobs, answerVersions, conversationRows, activityTargets, inlineSurfaces, nearLatest } from '../lib/chat';
 
 type PendingAttachment = AttachmentInput & { previewUrl?: string };
 
@@ -294,6 +294,7 @@ export function ChatView({
   const { cards, reports, visible } = conversationJobs(messages, w.state?.jobs ?? []);
   const rows = conversationRows(visible);
   const surfaces = inlineSurfaces(rows);
+  const answers = answerVersions(visible, new Set(reports.keys()));
   const retry = (m?: ModelChoice) => {
     setSent((n) => n + 1);
     onRetry(provider === 'mock' ? [] : tools, m);
@@ -384,6 +385,7 @@ export function ChatView({
                   <Markdown content={report?.body ?? m.body} />
                   <ReplyActions
                     message={m}
+                    versions={answers.get(m.id)}
                     latest={!report && idx === rows.length - 1}
                     busy={busy || unconfigured}
                     onRetry={retry}

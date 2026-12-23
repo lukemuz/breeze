@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 )
@@ -29,7 +30,7 @@ func TestChatJobLiveAndSavedReceipt(t *testing.T) {
 		{Type: luft.TypeToolUse, ID: "call", Name: "delegate_codex"},
 	}}, []luft.ToolResult{{ToolUseID: "call", Content: receipt}})
 	for _, msg := range []luft.Message{call, result} {
-		if err := e.appendToSession(ctx, MainSession, msg); err != nil {
+		if err := e.appendToChat(ctx, MainSession, msg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,7 +63,7 @@ func TestChatJobRequiresSuccessfulDispatch(t *testing.T) {
 			{Type: luft.TypeToolUse, Name: tc.name, ID: "call"},
 		}}
 		result := luft.NewToolResultMessage([]luft.ToolResult{{ToolUseID: "call", Content: tc.output, IsError: tc.failed}})
-		ms := e.flatten(&luft.Session{History: []luft.Message{call, result}})
+		ms := e.flatten([]chats.Message{{Message: call}, {Message: result}}, nil)
 		if len(ms) != 1 || ms[0].Target != "" {
 			t.Fatalf("linked unrelated or unsuccessful tool: %+v", ms)
 		}

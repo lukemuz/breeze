@@ -8,7 +8,6 @@ The agent can use [tools you select](docs/connectors.md) in conversations and sc
 
 - `breezed` is the Go service built on [luft](https://github.com/lukemuz/luft). It owns the data, scheduling, approvals and HTTP and WebSocket APIs.
 - `ui/` is the React and TypeScript interface for Chat, Today and Library.
-- `src-tauri/` is the Tauri desktop shell with a bundled copy of breezed.
 
 Start with the [five-minute walkthrough](docs/guide.md), [local account setup](docs/guide.md#calendar-and-mail) or [connector setup](docs/connectors.md).
 
@@ -28,19 +27,9 @@ With a real model, chats can already [search the web](docs/guide.md#web-search).
 
 > Every day at 8 AM, check Google Calendar and Gmail. Tell me what to prepare for, which messages need a reply and what you couldn’t check.
 
-### Desktop app
+### Keep Breeze running
 
-```bash
-make desktop    # needs Rust; copies breezed to src-tauri/binaries/breezed-<target-triple>
-./src-tauri/target/release/breeze-desktop
-```
-
-The desktop app creates the token if needed, starts its bundled `breezed` on `127.0.0.1:8787`
-(unless one is already running) and stops it on exit. You don't need to copy a token.
-
-### Run checks while the desktop app is closed
-
-On Linux with systemd, close the desktop app and stop any standalone copy of breezed first. To opt into an API-only user service, run the following from the repository.
+Scheduled checks need the computer awake and `breezed` running. On Linux with systemd, stop any other copy and install it as a service that starts when you log in.
 
 ```bash
 make install-service
@@ -48,7 +37,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now breezed.service
 ```
 
-Reopen the desktop app and it will use the service on port 8787. The unit uses the default data directory and inherits your systemd user environment. On a fresh setup it starts with a dedicated workspace. Check Settings for worker paths and model credentials. Restart the service after installing an updated binary. Run `systemctl --user disable --now breezed.service` to return to the desktop-managed daemon. Checks require the machine and service to be awake and running. An overdue goal is checked on startup.
+Then open `http://127.0.0.1:8787`. If it asks for a token, find it in `~/.breeze/token`. The service uses the default data directory and inherits your systemd user environment. On a fresh setup it starts with a dedicated workspace. Check Settings for worker paths and model credentials. After an update, run `make install-service` again and restart the service. An overdue goal is checked on startup.
+
+To use Breeze as an app on a desktop, open it in Chrome or Edge and choose **Install**, or in Safari choose **File → Add to Dock**.
 
 ### Models
 
@@ -111,8 +102,8 @@ Three consecutive errors stop a goal. Each goal has a daily run allowance and an
 ## Access and storage
 
 - Treat the API token as access to the entire notebook, configured accounts and approvals. Routes under `/api/` except health require the bearer token. It is generated in `~/.breeze/token` on first use. Keep the printed browser link private.
-- The desktop, Vite and same-origin clients are allowed by default. Configure additional origins with `-allow-origin`. Use a trusted encrypted connection for remote access.
-- Chats cannot look up notes set to **Only when I attach it**, local-only notes or archived notes. Project membership preserves each item’s permissions. Notes, conversation archives and worker summaries are local plaintext. Anyone with data directory access or the API token can read them.
+- The Vite dev server and same-origin clients are allowed by default. Configure additional origins with `-allow-origin`. Use a trusted encrypted connection for remote access.
+- Chats cannot look up notes set to **Only when I attach it**, local-only notes or archived notes. Project membership preserves each item’s permissions. Chats are in `~/.breeze/chats.db`. Chats, notes and worker summaries are not encrypted. The first start after an update from an older version moves chats into that file and keeps the old files in `~/.breeze/sessions-imported`. To back up, stop Breeze and copy `~/.breeze`. Anyone with data directory access or the API token can read them.
 - The built-in web fetcher rejects private and loopback network destinations. Local MCP programs run with the daemon’s account permissions. Only a numeric loopback model URL is accepted for local-only goals. Choose a model server you trust.
 - HTML dashboards run in a sandboxed iframe with a restricted content policy. They can access their own JSON. Reading shared memory or a task list requires explicit user consent. An app could retain a copy or navigate its own frame to an external URL. Share only with apps you trust.
 - Real-model chat updates **About me** without asking, with a receipt and Undo. It asks first if the reply used a web page, search result, connected service or attachment that Breeze read. Real-model chat asks for approval before saving notes, creating or editing goals, or reading or writing app content. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. Goal workers and external actions need a decision. Connected service reads and custom MCP tools explicitly listed in `read_only` can run unattended within their grants. Demo chat simulates delegation. Manually starting a CLI job in Goals runs the installed worker.
@@ -123,7 +114,7 @@ Three consecutive errors stop a goal. Each goal has a daily run allowance and an
 
 ```bash
 make test       # gofmt check, go vet, go test -race
-make check      # test + UI build + cargo check
+make check      # test + UI build
 npm --prefix ui test       # calendar file tests with Node 22.6 or newer
 npm --prefix ui run dev   # Vite on :5173, proxied to breezed on :8787
 ```

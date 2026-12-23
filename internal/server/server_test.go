@@ -154,12 +154,11 @@ func TestAuthIsAlwaysRequired(t *testing.T) {
 func TestCORSAllowlist(t *testing.T) {
 	e := newEnv(t)
 	cases := map[string]bool{
-		"https://evil.example":   false,
-		"tauri://localhost":      true,
-		"http://tauri.localhost": true,
-		"http://localhost:5173":  true,
-		e.ts.URL:                 true, // same-origin
-		"http://127.0.0.1:1":     false,
+		"https://evil.example":  false,
+		"tauri://localhost":     false,
+		"http://localhost:5173": true,
+		e.ts.URL:                true, // same-origin
+		"http://127.0.0.1:1":    false,
 	}
 	spoofed := e.do(t, http.MethodOptions, "/api/state", nil, "Origin", "https://evil.example", "X-Forwarded-Host", "evil.example")
 	if spoofed.Header.Get("Access-Control-Allow-Origin") != "" {
@@ -219,7 +218,7 @@ func TestWebSocketAuthAndOrigin(t *testing.T) {
 		t.Fatalf("foreign origin: expected 403, got %q", status)
 	}
 
-	status, br, conn := wsHandshake(t, e.ts, "/api/events?token="+testToken, "tauri://localhost")
+	status, br, conn := wsHandshake(t, e.ts, "/api/events?token="+testToken, "http://localhost:5173")
 	defer conn.Close()
 	if !strings.Contains(status, "101") {
 		t.Fatalf("expected 101, got %q", status)
@@ -665,7 +664,9 @@ func TestArchiveAPI(t *testing.T) {
 		}
 	}
 	post("/api/chat", map[string]any{"message": "test archive needle", "sync": true})
-	post("/api/chat/clear", map[string]string{"session_id": "main"})
+	if r := e.do(t, "DELETE", "/api/chat/threads/main", nil); r.StatusCode != 200 {
+		t.Fatal("archive", r.StatusCode)
+	}
 	path := "/api/chat/archives"
 	var archives []engine.Archive
 	if err := json.NewDecoder(e.do(t, "GET", path+"?q=NEEDLE", nil).Body).Decode(&archives); err != nil || len(archives) != 1 {
@@ -679,8 +680,8 @@ func TestArchiveAPI(t *testing.T) {
 	if r := e.do(t, "GET", path+"/main", nil); r.StatusCode != 404 {
 		t.Fatal("read non-archive")
 	}
-	post(path+"/"+id+"/resume", nil)
-	if len(e.state(t).Messages) != len(msgs) {
-		t.Fatal("resume lost messages")
+	post(path+"/"+id+"/restore", nil)
+	if r := e.do(t, "GET", path+"/"+id, nil); r.StatusCode != 404 {
+		t.Fatal("still archived")
 	}
 }

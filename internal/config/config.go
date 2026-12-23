@@ -442,7 +442,7 @@ func (s *Store) saveLocked() error {
 const TokenFile = "token"
 
 // LoadOrCreateToken returns the API bearer token stored in dataDir/token,
-// creating a random one (0600) on first use. The Tauri shell reads the same file.
+// creating a random one (0600) on first use.
 func LoadOrCreateToken(dataDir string) (string, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return "", err
@@ -463,7 +463,7 @@ func LoadOrCreateToken(dataDir string) (string, error) {
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
-			// Lost a race with another process (e.g. the Tauri shell); use its token.
+			// Lost a race with another process; use its token.
 			b, rerr := os.ReadFile(p)
 			if rerr != nil {
 				return "", rerr
@@ -477,4 +477,26 @@ func LoadOrCreateToken(dataDir string) (string, error) {
 		return "", err
 	}
 	return tok, nil
+}
+
+// ModelChoice names one model at one provider. A chat without a choice
+// follows the default in Settings.
+type ModelChoice struct {
+	Provider ProviderKind `json:"provider"`
+	Model    string       `json:"model"`
+}
+
+// Apply redirects one conversation. Saved settings never change here.
+func (c ModelChoice) Apply(cfg Settings) Settings {
+	if c.Provider == "" {
+		return cfg
+	}
+	cfg.DefaultProvider, cfg.Provider = cfg.Provider, c.Provider
+	switch c.Provider {
+	case ProviderOpenRouter:
+		cfg.OpenRouterModel = c.Model
+	case ProviderChatGPT:
+		cfg.ChatGPTModel = c.Model
+	}
+	return cfg
 }

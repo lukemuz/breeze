@@ -446,39 +446,31 @@ function ConnectionSettings({ connection, onApply }: { connection: Connection; o
         <Globe className="h-4 w-4 text-amber-400" />
         <h2 className="text-base font-semibold text-zinc-100">Breeze server</h2>
       </div>
-      {connection.managed ? (
         <p className="text-xs text-zinc-400">
-          The desktop app manages this connection to <code className="font-mono text-zinc-300">{connection.url}</code>.
+          The address of your Breeze server and its token. The token is in{' '}
+          <code className="font-mono text-zinc-300">~/.breeze/token</code> on the machine running breezed, and breezed prints a sign-in
+          link when it starts.
         </p>
-      ) : (
-        <>
-          <p className="text-xs text-zinc-400">
-            The address of your Breeze server and its token. The token is in{' '}
-            <code className="font-mono text-zinc-300">~/.breeze/token</code> on the machine running breezed, and breezed prints a sign-in
-            link when it starts.
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8787"
-              className={`${inputClass} font-mono text-xs`}
-            />
-            <input
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="Token"
-              className={`${inputClass} font-mono text-xs`}
-            />
-          </div>
-          <div className="flex justify-end">
-            <button type="button" onClick={() => onApply(url, token)} className={secondaryButton}>
-              Save and reconnect
-            </button>
-          </div>
-        </>
-      )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="http://127.0.0.1:8787"
+            className={`${inputClass} font-mono text-xs`}
+          />
+          <input
+            type="password"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder="Token"
+            className={`${inputClass} font-mono text-xs`}
+          />
+        </div>
+        <div className="flex justify-end">
+          <button type="button" onClick={() => onApply(url, token)} className={secondaryButton}>
+            Save and reconnect
+          </button>
+        </div>
     </section>
   );
 }

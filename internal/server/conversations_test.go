@@ -31,7 +31,7 @@ func TestConversationSearchAPI(t *testing.T) {
 	if !ok {
 		t.Fatal(page.Hits[0].Link)
 	}
-	if r := e.do(t, "POST", "/api/chat/clear", map[string]string{"session_id": "main"}); r.StatusCode != 200 {
+	if r := e.do(t, "DELETE", "/api/chat/threads/main", nil); r.StatusCode != 200 {
 		t.Fatalf("archive: %d", r.StatusCode)
 	}
 	var view engine.ConversationView

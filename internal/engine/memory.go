@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lukemuz/breeze/internal/memory"
 	"github.com/lukemuz/luft"
 )
 
@@ -58,7 +57,7 @@ func (e *Engine) rememberBinding(session string) luft.ToolBinding {
 				if e.Memory.Known(in.Text) {
 					return "Already known.", nil
 				}
-				if strings.TrimSpace(in.Text) == "" || !isGeneralChat(session) {
+				if strings.TrimSpace(in.Text) == "" {
 					return "", errors.New("this reply used outside sources, so memory is locked. Ask the user to repeat the request in their next message")
 				}
 				if err := e.offer(ctx, session, Suggestion{Kind: "memory", Text: in.Text, Replaces: in.Replaces}); err != nil {
@@ -84,12 +83,11 @@ func (e *Engine) rememberBinding(session string) luft.ToolBinding {
 
 // offer prepares the one suggestion card a reply may carry.
 func (e *Engine) offer(ctx context.Context, session string, s Suggestion) error {
-	sess, err := e.Sessions.Get(ctx, session)
+	c, err := e.chat(ctx, session)
 	if err != nil {
-		return ErrSession
+		return err
 	}
-	previous, _ := luft.GetState[[]string](sess, "offered")
-	if slices.Contains(previous, s.fingerprint()) {
+	if slices.Contains(c.Offered, fingerprint(s)) {
 		return errors.New("already suggested here. Do not repeat it")
 	}
 	s.ID, s.Text = rand.Text(), strings.TrimSpace(s.Text)
@@ -106,23 +104,14 @@ func (e *Engine) offer(ctx context.Context, session string, s Suggestion) error 
 	return nil
 }
 
-// memoryReceipts reads what each user message in a chat led Breeze to change.
-func (e *Engine) memoryReceipts(s *luft.Session) map[string][]memory.Change {
-	saved, _ := luft.GetState[map[string][]memory.Change](s, "remembered")
-	if len(saved) == 0 {
-		return nil
-	}
+// undoneChanges lists the automatic changes to About me the user reversed.
+func (e *Engine) undoneChanges() map[string]bool {
 	undone := map[string]bool{}
 	list, _ := e.Memory.Changes()
 	for _, c := range list {
 		undone[c.ID] = c.Undone
 	}
-	for _, changes := range saved {
-		for i := range changes {
-			changes[i].Undone = undone[changes[i].ID]
-		}
-	}
-	return saved
+	return undone
 }
 
 // UndoMemory reverses one automatic change to About me.

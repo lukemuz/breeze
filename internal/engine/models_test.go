@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/luft"
 )
@@ -112,11 +113,11 @@ func TestChatModelIsPerChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	small := ModelChoice{config.ProviderOpenRouter, "small/text-only"}
+	small := ModelChoice{Provider: config.ProviderOpenRouter, Model: "small/text-only"}
 	if err := e.SetChatModel(ctx, other.ID, small); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []ModelChoice{{"mock", ""}, {"openrouter", "../x"}, {"chatgpt", "gpt"}} {
+	for _, bad := range []ModelChoice{{Provider: "mock"}, {Provider: "openrouter", Model: "../x"}, {Provider: "chatgpt", Model: "gpt"}} {
 		if err := e.SetChatModel(ctx, other.ID, bad); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
@@ -161,7 +162,7 @@ func TestRetryKeepsTheOldReply(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	small := ModelChoice{config.ProviderOpenRouter, "small/text-only"}
+	small := ModelChoice{Provider: config.ProviderOpenRouter, Model: "small/text-only"}
 	if err := retry(small); err != nil {
 		t.Fatal(err)
 	}
@@ -169,29 +170,33 @@ func TestRetryKeepsTheOldReply(t *testing.T) {
 	if len(last) != 3 || luft.TextContent(last[2]) != "second" {
 		t.Fatalf("the old reply reached the model %+v", last)
 	}
-	check := func(body string, past ...string) {
+	check := func(body string, versions, current int) []ChatMessage {
 		t.Helper()
 		msgs, _, _, _ := e.Messages(ctx, MainSession)
-		if len(msgs) != 4 || msgs[2].Body != "second" || msgs[3].Body != body || len(msgs[1].Past) != 0 || len(msgs[3].Past) != len(past) {
+		if len(msgs) != 4 || msgs[2].Body != "second" || msgs[3].Body != body || msgs[0].Replies != nil || msgs[2].Versions != nil {
 			t.Fatalf("messages %+v", msgs)
 		}
-		for i, want := range past {
-			if msgs[3].Past[i].Body != want {
-				t.Fatalf("past %+v", msgs[3].Past)
-			}
+		if v := msgs[2].Replies; v == nil || len(v.IDs) != versions || v.Current != current {
+			t.Fatalf("replies %+v", v)
 		}
+		return msgs
 	}
-	check("reply 3", "reply 2")
-	msgs, _, _, _ := e.Messages(ctx, MainSession)
-	if *msgs[3].Model != small || msgs[3].Past[0].Model.Model != "anthropic/claude-x" || !e.ChatModel(ctx, MainSession).Default {
+	msgs := check("reply 3", 2, 1)
+	if *msgs[3].Model != small || !e.ChatModel(ctx, MainSession).Default {
 		t.Fatalf("a one-off model was mislabeled or kept %+v", msgs[3])
+	}
+	if err := e.ShowVersion(ctx, MainSession, msgs[2].Replies.IDs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if msgs = check("reply 2", 2, 0); msgs[3].Model.Model != "anthropic/claude-x" {
+		t.Fatalf("wrong model %+v", msgs[3])
 	}
 	// A failed retry leaves the current answer alone.
 	p.err = errors.New("offline")
 	if err := retry(ModelChoice{}); err == nil {
 		t.Fatal("expected failure")
 	}
-	check("reply 3", "reply 2")
+	check("reply 2", 2, 0)
 	// A message that never got a reply can be retried.
 	if _, err := e.SendMessage(ctx, MainSession, "third"); err == nil {
 		t.Fatal("expected failure")
@@ -201,23 +206,20 @@ func TestRetryKeepsTheOldReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs, _, _, _ = e.Messages(ctx, MainSession)
-	if len(msgs) != 6 || msgs[4].Body != "third" || !strings.HasPrefix(msgs[5].Body, "reply") || len(msgs[5].Past) != 0 {
+	if len(msgs) != 6 || msgs[4].Body != "third" || !strings.HasPrefix(msgs[5].Body, "reply") || msgs[4].Replies != nil {
 		t.Fatalf("stranded message %+v", msgs)
 	}
-	sess, _ := luft.Load(ctx, e.Sessions, MainSession)
-	if times, _ := luft.GetState[[]string](sess, "message_times"); len(times) != len(sess.History) {
-		t.Fatalf("%d times for %d messages", len(times), len(sess.History))
-	}
-	// Archiving and resuming keeps labels and earlier answers.
-	if err := e.ClearSession(ctx, MainSession); err != nil {
+	// Archiving and restoring keeps labels and earlier answers.
+	if err := e.ArchiveThread(ctx, MainSession); err != nil {
 		t.Fatal(err)
 	}
-	all, _ := e.Archives(ctx, MainSession, "")
-	if err := e.ResumeArchive(ctx, MainSession, all[0].ID); err != nil {
+	all, _ := e.Archives(ctx, "")
+	back, err := e.RestoreThread(ctx, all[0].ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, _, _, _ = e.Messages(ctx, MainSession)
-	if len(msgs) != 6 || len(msgs[3].Past) != 1 || msgs[3].Model == nil {
+	msgs, _, _, _ = e.Messages(ctx, back.ID)
+	if len(msgs) != 6 || msgs[2].Replies == nil || msgs[3].Model == nil {
 		t.Fatalf("lost history %+v", msgs)
 	}
 }
@@ -225,8 +227,8 @@ func TestRetryKeepsTheOldReply(t *testing.T) {
 func TestRetryNeverRepeatsAnAction(t *testing.T) {
 	e := newTestEngine(t)
 	tools := e.buildChatToolset(MainSession, e.Settings.Get())
-	call := func(name string) []luft.Message {
-		return []luft.Message{{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeToolUse, ID: "1", Name: name}}}}
+	call := func(name string) []chats.Message {
+		return []chats.Message{{Message: luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeToolUse, ID: "1", Name: name}}}}}
 	}
 	for _, name := range []string{"web_fetch", "conversation_search", "notebook_read", "goal_list", "remember"} {
 		if err := retryable(call(name), tools); err != nil {
@@ -239,7 +241,7 @@ func TestRetryNeverRepeatsAnAction(t *testing.T) {
 		}
 	}
 	report := luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: jobReportMark + "Claude Code finished, job_1]\n\nDone"}}}
-	if retryable([]luft.Message{report}, tools) == nil {
+	if retryable([]chats.Message{{Message: report}}, tools) == nil {
 		t.Error("retry would delete a job report")
 	}
 }
@@ -251,7 +253,7 @@ func TestLongChatsAreCondensedOnce(t *testing.T) {
 	p := &replyProvider{}
 	e.SetCustomProvider(p)
 	ctx := t.Context()
-	if err := e.SetChatModel(ctx, MainSession, ModelChoice{config.ProviderOpenRouter, "small/text-only"}); err != nil {
+	if err := e.SetChatModel(ctx, MainSession, ModelChoice{Provider: config.ProviderOpenRouter, Model: "small/text-only"}); err != nil {
 		t.Fatal(err)
 	}
 	condensing := func() (n int) {
@@ -335,7 +337,7 @@ func TestChatModelKeepsToolApprovals(t *testing.T) {
 		if _, err := e.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderLocal }); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.SetChatModel(t.Context(), MainSession, ModelChoice{config.ProviderOpenRouter, "a/b"}); err != nil {
+		if err := e.SetChatModel(t.Context(), MainSession, ModelChoice{Provider: config.ProviderOpenRouter, Model: "a/b"}); err != nil {
 			t.Fatal(err)
 		}
 		e.WebTransport = roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline") })

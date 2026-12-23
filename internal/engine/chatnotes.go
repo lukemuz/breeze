@@ -5,14 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/notebook"
-	"github.com/lukemuz/luft"
 )
-
-const maxChatNotes = 10
 
 // NoteRef is a note the user attached to a chat.
 type NoteRef struct {
@@ -33,51 +29,11 @@ func (e *Engine) attachable(id string) (notebook.Note, error) {
 	return n, nil
 }
 
-// SetChatNotes chooses the notes a chat reads in full on every message.
-func (e *Engine) SetChatNotes(ctx context.Context, session string, ids []string) error {
-	if session == "" {
-		session = MainSession
-	}
-	if !isGeneralChat(session) || !validChatID(session) {
-		return ErrSession
-	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	if len(ids) > maxChatNotes {
-		return fmt.Errorf("attach at most %d notes to a chat", maxChatNotes)
-	}
-	e.sessionMu.Lock()
-	defer e.sessionMu.Unlock()
-	s, err := luft.Load(ctx, e.Sessions, session)
-	if err != nil {
-		return err
-	}
-	current, _ := luft.GetState[[]string](s, "notes")
-	for _, id := range ids {
-		// A note that became unavailable must not block removing another one.
-		if _, err := e.attachable(id); err != nil && !slices.Contains(current, id) {
-			return err
-		}
-	}
-	if err := luft.SetState(s, "notes", ids); err != nil {
-		return err
-	}
-	if err := luft.Save(ctx, e.Sessions, s); err != nil {
-		return err
-	}
-	e.publish(WireEvent{Type: "state_changed", SessionID: session})
-	return nil
-}
-
 // ChatNotes lists the notes attached to a chat.
 func (e *Engine) ChatNotes(ctx context.Context, session string) []NoteRef {
 	out := []NoteRef{}
-	s, err := e.Sessions.Get(ctx, session)
-	if err != nil {
-		return out
-	}
-	ids, _ := luft.GetState[[]string](s, "notes")
-	for _, id := range ids {
+	c, _ := e.chat(ctx, session)
+	for _, id := range c.Notes {
 		ref := NoteRef{ID: id, Title: "Unavailable note"}
 		if n, err := e.attachable(id); err == nil {
 			ref.Title = n.Title
@@ -89,7 +45,7 @@ func (e *Engine) ChatNotes(ctx context.Context, session string) []NoteRef {
 
 // noteContext gives the model the current text of attached notes, then of
 // notes marked for every chat, within budget characters.
-func (e *Engine) noteContext(session string, attached []string, budget int) string {
+func (e *Engine) noteContext(attached []string, budget int) string {
 	var b strings.Builder
 	add := func(n notebook.Note, why string) {
 		text := strings.TrimSpace(n.Body)
@@ -99,7 +55,7 @@ func (e *Engine) noteContext(session string, attached []string, budget int) stri
 		budget -= len(text)
 		fmt.Fprintf(&b, "\n<note title=%q id=%q shared=%q>\n%s\n</note>\n", n.Title, n.ID, why, text)
 	}
-	seen := map[string]bool{strings.TrimPrefix(session, "note-"): true}
+	seen := map[string]bool{}
 	for _, id := range attached {
 		if n, err := e.attachable(id); err == nil && !seen[id] {
 			seen[id] = true

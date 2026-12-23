@@ -63,6 +63,7 @@ export interface Workspace extends ReturnType<typeof useNotebook> {
   newGoal: (seed: GoalCreate) => void;
   settings: () => void;
   discuss: (note: Note) => void;
+  showVersion: (message: string) => void;
   refresh: () => void;
 }
 export const WorkspaceContext = createContext<Workspace | null>(null);

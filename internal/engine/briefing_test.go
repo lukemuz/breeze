@@ -100,9 +100,6 @@ func TestBriefingReadPrivacyAndFiltering(t *testing.T) {
 	if ts["briefing_read"] == nil {
 		t.Fatal("briefing_read missing from MainSession")
 	}
-	if e.buildChatToolset("note-"+shared.ID, e.Settings.Get()).Dispatch()["briefing_read"] != nil {
-		t.Fatal("briefing_read leaked into note session")
-	}
 
 	raw, err := ts["briefing_read"](t.Context(), []byte(`{}`))
 	if err != nil {
@@ -258,11 +255,11 @@ func TestGoalReadAnswerRunAndSurfaces(t *testing.T) {
 	}
 
 	// Verify stored History remained redacted (no raw note ID or body persisted).
-	sess, err := luft.Load(context.Background(), e.Sessions, MainSession)
-	if err != nil {
-		t.Fatal(err)
+	var stored []luft.Message
+	for _, m := range storedMessages(t, e, MainSession) {
+		stored = append(stored, m.Message)
 	}
-	histJSON, _ := json.Marshal(sess.History)
+	histJSON, _ := json.Marshal(stored)
 	if strings.Contains(string(histJSON), note.ID) || strings.Contains(string(histJSON), "Book truck") {
 		t.Fatalf("stored chat history leaked notebook_read input/body: %s", string(histJSON))
 	}

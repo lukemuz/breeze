@@ -13,16 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/luft"
 )
 
-// ModelChoice names one model at one provider. A chat without a choice
-// follows the default in Settings.
-type ModelChoice struct {
-	Provider config.ProviderKind `json:"provider"`
-	Model    string              `json:"model"`
-}
+type ModelChoice = config.ModelChoice
 
 // ChatModel is the model the next message in a chat will use.
 type ChatModel struct {
@@ -120,7 +116,7 @@ func (e *Engine) fetchCatalog(ctx context.Context) ([]ModelOption, error) {
 			m.Name = m.ID
 		}
 		out = append(out, ModelOption{
-			ModelChoice: ModelChoice{config.ProviderOpenRouter, m.ID},
+			ModelChoice: ModelChoice{Provider: config.ProviderOpenRouter, Model: m.ID},
 			Name:        oneLine(m.Name, 120), Context: m.Context, Created: m.Created,
 			InputPrice: perMillion(m.Pricing.Prompt), OutputPrice: perMillion(m.Pricing.Completion),
 			Images: slices.Contains(m.Architecture.Input, "image"),
@@ -140,11 +136,11 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 	out := []ModelOption{}
 	if plan := e.ChatGPT.State(); plan.Active != "" {
 		for _, m := range plan.Models {
-			out = append(out, ModelOption{ModelChoice: ModelChoice{config.ProviderChatGPT, m.Slug}, Name: m.Name, Images: true})
+			out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderChatGPT, Model: m.Slug}, Name: m.Name, Images: true})
 		}
 	}
 	if cfg.LocalBaseURL != "" && cfg.LocalModel != "" {
-		out = append(out, ModelOption{ModelChoice: ModelChoice{config.ProviderLocal, cfg.LocalModel}, Name: cfg.LocalModel, Images: true})
+		out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderLocal, Model: cfg.LocalModel}, Name: cfg.LocalModel, Images: true})
 	}
 	if cfg.EffectiveOpenRouterKey() == "" {
 		return out, nil
@@ -175,21 +171,6 @@ func (e *Engine) checkChoice(c ModelChoice) error {
 	return nil
 }
 
-// apply redirects one conversation. Saved settings never change here.
-func (c ModelChoice) apply(cfg config.Settings) config.Settings {
-	if c.Provider == "" {
-		return cfg
-	}
-	cfg.DefaultProvider, cfg.Provider = cfg.Provider, c.Provider
-	switch c.Provider {
-	case config.ProviderOpenRouter:
-		cfg.OpenRouterModel = c.Model
-	case config.ProviderChatGPT:
-		cfg.ChatGPTModel = c.Model
-	}
-	return cfg
-}
-
 // providerChanged reports whether Settings switched providers since cfg was
 // taken. A chat's own model is not a change.
 func (e *Engine) providerChanged(cfg config.Settings) bool {
@@ -200,19 +181,8 @@ func (e *Engine) providerChanged(cfg config.Settings) bool {
 	return e.Settings.Get().Provider != was
 }
 
-func sessionModel(s *luft.Session) ModelChoice {
-	c, _ := luft.GetState[ModelChoice](s, "model")
-	return c
-}
-
 // SetChatModel picks the model for one chat. An empty provider restores the default.
 func (e *Engine) SetChatModel(ctx context.Context, session string, c ModelChoice) error {
-	if session == "" {
-		session = MainSession
-	}
-	if !e.sessionAllowed(session) {
-		return ErrSession
-	}
 	if c.Provider == "" {
 		c = ModelChoice{}
 	} else if err := e.checkChoice(c); err != nil {
@@ -221,36 +191,15 @@ func (e *Engine) SetChatModel(ctx context.Context, session string, c ModelChoice
 	if c.Provider == config.ProviderLocal {
 		c.Model = "" // Always the local model in Settings.
 	}
-	e.sessionMu.Lock()
-	defer e.sessionMu.Unlock()
-	s, err := luft.Load(ctx, e.Sessions, session)
-	if err != nil {
-		return err
-	}
-	if c.Provider == "" {
-		delete(s.State, "model")
-	} else if err := luft.SetState(s, "model", c); err != nil {
-		return err
-	}
-	if err := luft.Save(ctx, e.Sessions, s); err != nil {
-		return err
-	}
-	e.publish(WireEvent{Type: "state_changed", SessionID: session})
-	return nil
+	return e.changeChat(ctx, session, func(chat *chats.Chat) error {
+		chat.Model = c
+		return nil
+	})
 }
 
 func (e *Engine) ChatModel(ctx context.Context, session string) ChatModel {
-	cfg := e.Settings.Get()
-	var c ModelChoice
-	if session == "" {
-		session = MainSession
-	}
-	if e.sessionAllowed(session) {
-		if s, err := luft.Load(ctx, e.Sessions, session); err == nil {
-			c = sessionModel(s)
-		}
-	}
-	return ChatModel{e.resolved(c.apply(cfg)), c.Provider == ""}
+	chat, _ := e.chat(ctx, session)
+	return ChatModel{e.resolved(chat.Model.Apply(e.Settings.Get())), chat.Model.Provider == ""}
 }
 
 // modelProblem turns a provider failure into something the user can act on.

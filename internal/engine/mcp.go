@@ -68,12 +68,6 @@ func (e *Engine) chatMCP(session string, cfg config.Settings, tools []connectors
 			if e.providerChanged(cfg) {
 				return "", errors.New("model settings changed")
 			}
-			if id, ok := strings.CutPrefix(session, "note-"); ok {
-				n, err := e.Notebook.Get(id)
-				if err != nil || !n.InChat() {
-					return "", errors.New("note access revoked")
-				}
-			}
 			text, err := t.Call(ctx, e.DataDir, args)
 			if err != nil && !t.ReadOnly {
 				return "", fmt.Errorf("outcome uncertain. Check the destination before retrying. %w", err)

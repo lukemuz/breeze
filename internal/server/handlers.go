@@ -240,7 +240,7 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 		}
 		turnError(w, s.engine.RenameThread(r.Context(), r.PathValue("id"), req.Title), http.StatusOK)
 	case http.MethodDelete:
-		err := s.engine.DeleteThread(r.Context(), r.PathValue("id"))
+		err := s.engine.ArchiveThread(r.Context(), r.PathValue("id"))
 		if err != nil {
 			code := http.StatusBadRequest
 			if errors.Is(err, engine.ErrBusy) {
@@ -266,35 +266,31 @@ func (s *Server) handleChatCancel(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, 200, map[string]any{"stopped": s.engine.CancelChat(req.SessionID)})
 }
 
-func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		SessionID string `json:"session_id"`
-	}
-	if r.ContentLength != 0 && decodeJSON(r, &req) != nil {
-		writeError(w, 400, "invalid session")
+func (s *Server) handleArchives(w http.ResponseWriter, r *http.Request) {
+	if id := r.PathValue("id"); id != "" {
+		messages, err := s.engine.ArchiveMessages(r.Context(), id)
+		chatResponse(w, messages, err)
 		return
 	}
-	chatResponse(w, map[string]bool{"ok": true}, s.engine.ClearSession(r.Context(), req.SessionID))
-}
-
-func (s *Server) handleArchives(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	id, session := r.PathValue("id"), q.Get("session")
-	switch {
-	case r.Method == "POST":
-		chatResponse(w, map[string]bool{"ok": true}, s.engine.ResumeArchive(r.Context(), session, id))
-	case id != "":
-		messages, err := s.engine.ArchiveMessages(r.Context(), session, id)
-		chatResponse(w, messages, err)
-	default:
-		list, err := s.engine.Archives(r.Context(), session, q.Get("q"))
-		chatResponse(w, list, err)
-	}
+	list, err := s.engine.Archives(r.Context(), r.URL.Query().Get("q"))
+	chatResponse(w, list, err)
 }
 
 func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
-	t, err := s.engine.RestoreArchive(r.Context(), r.PathValue("id"))
+	t, err := s.engine.RestoreThread(r.Context(), r.PathValue("id"))
 	chatResponse(w, map[string]any{"thread": t}, err)
+}
+
+func (s *Server) handleChatVersion(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		MessageID string `json:"message_id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	turnError(w, s.engine.ShowVersion(r.Context(), req.SessionID, req.MessageID), http.StatusOK)
 }
 
 func chatResponse(w http.ResponseWriter, body any, err error) {

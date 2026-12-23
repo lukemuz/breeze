@@ -46,7 +46,7 @@
   background: rgba(161, 161, 170, 0.38);
 }
 
-/* Safe-area utility for iOS / Tauri mobile */
+/* Safe-area utility for iOS */
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }

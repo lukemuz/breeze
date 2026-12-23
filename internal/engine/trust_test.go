@@ -127,8 +127,8 @@ func TestScopedAccessAndAsyncChat(t *testing.T) {
 	e.SetCustomProvider(p)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err = e.StartChat(ctx, "note-"+n.ID, "hello"); err == nil || e.IsBusy() {
-		t.Fatal("accepted private chat")
+	if err = e.StartChat(ctx, "chat-missing", "hello"); err != ErrSession || e.IsBusy() {
+		t.Fatal("started a chat that does not exist", err)
 	}
 	n.Access = "local"
 	n, err = e.Notebook.Save(n)
@@ -137,6 +137,9 @@ func TestScopedAccessAndAsyncChat(t *testing.T) {
 	}
 	if e.ValidateGoal(g) == nil {
 		t.Fatal("allowed general profile")
+	}
+	if _, err = e.CreateThread(ctx, "", n.ID); err == nil {
+		t.Fatal("attached a local-only note")
 	}
 	g.Profile = "local"
 	if err = e.ValidateGoal(g); err != nil {
@@ -156,7 +159,11 @@ func TestScopedAccessAndAsyncChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := "note-" + n.ID
+	th, err := e.CreateThread(ctx, "", n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := th.ID
 	if err = e.StartChat(ctx, id, "hello"); err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +183,8 @@ func TestScopedAccessAndAsyncChat(t *testing.T) {
 	if err = e.StartChat(ctx, MainSession, "parallel"); err != nil || !e.SessionBusy(id) || !e.SessionBusy(MainSession) {
 		t.Fatalf("parallel chat: %v", err)
 	}
-	if err = e.ClearSession(ctx, id); err != ErrBusy {
-		t.Fatal("cleared running chat")
+	if err = e.ArchiveThread(ctx, id); err != ErrBusy {
+		t.Fatal("archived running chat")
 	}
 	if !e.CancelChat(MainSession) {
 		t.Fatal("main was not running")

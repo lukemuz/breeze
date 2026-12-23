@@ -182,7 +182,7 @@ func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest,
 		}
 	}
 
-	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `what needs me today?`, `remember I prefer direct trains`, `watch the Tauri changelog for v3` (creates a goal), or `ask claude to summarize this repo` (approval card).", lastUser)
+	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `what needs me today?`, `remember I prefer direct trains`, `watch the Godot changelog for v3` (creates a goal), or `ask claude to summarize this repo` (approval card).", lastUser)
 	if hasToolResult {
 		switch {
 		case strings.Contains(lastResult, "was not approved"):

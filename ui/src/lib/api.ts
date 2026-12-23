@@ -74,9 +74,16 @@ export interface ModelOption extends ModelChoice {
   created?: number;
 }
 
+export interface MessageVersions {
+  ids: string[];
+  current: number;
+}
+
 export interface ChatMessage {
   model?: ModelChoice;
-  past?: { prompt?: string; body: string; model?: ModelChoice }[];
+  /** Wordings of this user message, and the answers it received. */
+  versions?: MessageVersions;
+  replies?: MessageVersions;
   remembered?: MemoryChange[];
   suggestion?: SaveSuggestion;
   id: string;
@@ -553,8 +560,8 @@ export class BreezeClient {
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });
   }
-  clearChat(session = MAIN_SESSION): Promise<{ ok: boolean }> {
-    return this.post('/api/chat/clear', { session_id: session });
+  showVersion(session: string, message: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/version', { session_id: session, message_id: message });
   }
   createThread(title = '', note_ids: string[] = []): Promise<{ ok: boolean; thread: ChatThread }> {
     return this.post('/api/chat/threads', { title, note_ids });
@@ -568,7 +575,7 @@ export class BreezeClient {
   setChatNotes(session: string, note_ids: string[]): Promise<{ ok: boolean }> {
     return this.post('/api/chat/notes', { session_id: session, note_ids });
   }
-  deleteThread(id: string): Promise<{ ok: boolean }> {
+  archiveThread(id: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
   async transcribeAudio(blob: Blob, filename = 'recording.webm'): Promise<{ text: string }> {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/luft"
 )
 
@@ -22,7 +21,7 @@ func TestConversationLinksOnlySuccessfulChanges(t *testing.T) {
 		{ToolUseID: "create", Content: `Created goal g_123 "Review" (checks every 1h).`},
 	})
 	for _, m := range []luft.Message{use, result} {
-		if err := e.appendToSession(ctx, MainSession, m); err != nil {
+		if err := e.appendToChat(ctx, MainSession, m); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -32,63 +31,42 @@ func TestConversationLinksOnlySuccessfulChanges(t *testing.T) {
 	}
 }
 
-func TestArchiveScopeSearchAndResume(t *testing.T) {
+func TestArchivesAreReadOnlyAndSearchable(t *testing.T) {
 	e := newTestEngine(t)
 	ctx := t.Context()
-	n, err := e.Notebook.Save(notebook.Note{Metadata: notebook.Metadata{Title: "Meeting", Access: "general"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	session := "note-" + n.ID
 	for _, msg := range []string{"First decision", "Another choice"} {
-		if err = e.appendToSession(ctx, session, luft.NewUserMessage(msg)); err != nil {
+		if err := e.appendToChat(ctx, MainSession, luft.NewUserMessage(msg)); err != nil {
 			t.Fatal(err)
 		}
-		if err = e.ClearSession(ctx, session); err != nil {
+		if err := e.ArchiveThread(ctx, MainSession); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if all, err := e.Archives(ctx, session, ""); err != nil || len(all) != 2 {
+	if err := e.ArchiveThread(ctx, MainSession); err != nil {
+		t.Fatal("archiving an empty chat", err)
+	}
+	if all, err := e.Archives(ctx, ""); err != nil || len(all) != 2 || all[0].Preview != "Another choice" {
 		t.Fatalf("archives %v %v", all, err)
 	}
-	if all, err := e.Archives(ctx, MainSession, ""); err != nil || len(all) != 0 {
-		t.Fatalf("cross-session search %v %v", all, err)
-	}
-	a, err := e.Archives(ctx, session, "DECISION")
+	a, err := e.Archives(ctx, "DECISION")
 	if err != nil || len(a) != 1 {
 		t.Fatal(a, err)
 	}
 	id := a[0].ID
-	if _, err := e.ArchiveMessages(ctx, MainSession, id); err == nil {
-		t.Fatal("cross-session view")
+	if msgs, err := e.ArchiveMessages(ctx, id); err != nil || len(msgs) != 1 || msgs[0].Body != "First decision" {
+		t.Fatal(msgs, err)
 	}
-	if err = e.StartChat(ctx, id, "edit"); err == nil {
-		t.Fatal("mutated archive directly")
+	if _, err := e.ArchiveMessages(ctx, MainSession); err == nil {
+		t.Fatal("read an active chat as an archive")
 	}
-	if err = e.appendToSession(ctx, session, luft.NewUserMessage("displaced")); err != nil {
+	if e.StartChat(ctx, id, "edit") == nil || e.RenameThread(ctx, id, "x") == nil || e.ArchiveThread(ctx, id) == nil {
+		t.Fatal("changed an archived chat")
+	}
+	// A report that arrives late stays with its chat.
+	if err := e.appendToChat(ctx, id, luft.NewUserMessage("late report")); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.ResumeArchive(ctx, session, id); err != nil {
-		t.Fatal(err)
-	}
-	msgs, _, _, _ := e.Messages(ctx, session)
-	if len(msgs) != 1 || msgs[0].Body != "First decision" {
-		t.Fatal(msgs)
-	}
-	if all, err := e.Archives(ctx, session, "displaced"); err != nil || len(all) != 1 {
-		t.Fatal("lost active session")
-	}
-	n.Access = "private"
-	if _, err = e.Notebook.Save(n); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.ResumeArchive(ctx, session, id); err == nil {
-		t.Fatal("resumed revoked note")
-	}
-	if _, err = e.ArchiveMessages(ctx, session, id); err == nil {
-		t.Fatal("read revoked note")
-	}
-	if err = e.ClearSession(ctx, id); err == nil {
-		t.Fatal("archive mutated directly")
+	if msgs, err := e.ArchiveMessages(ctx, id); err != nil || len(msgs) != 2 {
+		t.Fatal(msgs, err)
 	}
 }

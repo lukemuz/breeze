@@ -37,11 +37,11 @@ func (e *Engine) projectList(notes []notebook.Note, gs []goals.Goal, includeEmpt
 
 // Main Chat can manage a follow-up it created against a still-shared note.
 // A project never unlocks scoped sources, working notes or run summaries.
-func (e *Engine) chatGoalVisible(session string, g goals.Goal) bool {
+func (e *Engine) chatGoalVisible(g goals.Goal) bool {
 	if !g.PrivateContext() {
 		return true
 	}
-	if !isGeneralChat(session) || g.CreatedBy != "assistant" || g.NoteID == "" || g.PassageHash != "" || g.HasRestrictedSources() {
+	if g.CreatedBy != "assistant" || g.NoteID == "" || g.PassageHash != "" || g.HasRestrictedSources() {
 		return false
 	}
 	n, err := e.chatNote(g.NoteID)
@@ -134,7 +134,7 @@ func (e *Engine) libraryLookup(tool string, in lookup) (string, error) {
 	if tool != "notebook_search" {
 		var gs []goals.Goal
 		for _, g := range e.Goals.List() {
-			if e.chatGoalVisible(MainSession, g) {
+			if e.chatGoalVisible(g) {
 				gs = append(gs, g)
 			}
 		}

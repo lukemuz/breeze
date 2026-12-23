@@ -16,7 +16,7 @@ func TestModelEndpoints(t *testing.T) {
 		{"GET", "/api/models", nil, 200},
 		{"POST", "/api/chat/retry", map[string]any{"session_id": "main"}, 400},
 		{"POST", "/api/chat/model", map[string]any{"provider": "openrouter", "model": "not a model"}, 400},
-		{"POST", "/api/chat/model", map[string]any{"session_id": "note-missing", "provider": "local"}, 404},
+		{"POST", "/api/chat/model", map[string]any{"session_id": "chat-missing", "provider": "local"}, 404},
 		{"POST", "/api/chat/model", map[string]any{"provider": "local"}, 200},
 		{"POST", "/api/settings", map[string]any{"favorite_models": []string{"openrouter:a/b"}}, 200},
 		{"POST", "/api/settings", map[string]any{"favorite_models": []string{""}}, 400},
