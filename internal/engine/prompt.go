@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/goals"
 )
 
@@ -30,10 +31,10 @@ func (e *Engine) basePrompt(includeMemory bool) string {
 const delegationBrief = "Give the worker a concise, self-contained brief. State the desired outcome and include only essential context and constraints. Match detail to the task. A sentence or two often suffices for simple work. Let the worker choose the implementation. By default, ask for a brief report of the result, key evidence and any blockers."
 
 func (e *Engine) chatPrompt() string {
-	return e.chatPromptFor(MainSession)
+	return e.chatPromptFor(MainSession, e.Settings.Get())
 }
 
-func (e *Engine) chatPromptFor(sessionID string) string {
+func (e *Engine) chatPromptFor(sessionID string, cfg config.Settings) string {
 	var b strings.Builder
 	b.WriteString(e.basePrompt(true))
 	b.WriteString("\nWhen helping with a decision, separate the user's constraints from assumptions. Explain the strongest counterargument, what evidence could reverse the choice, any open question and one reversible next step. Invite correction. Ask permission before saving a decision or acting on it.\n")
@@ -43,7 +44,6 @@ func (e *Engine) chatPromptFor(sessionID string) string {
 	b.WriteString("- Goals: when the user wants something watched, followed up or worked on over time, create a goal with goal_create (be specific in the objective and done_when). Only create a goal when the user asks for ongoing work; answer one-off questions directly. Use goal_list, goal_read, goal_update, goal_answer and goal_run to inspect runs/gaps, pause, finish, adjust, answer open questions or trigger an immediate check.\n")
 	b.WriteString("- If the user requests a reusable interactive view, build a self-contained HTML dashboard via artifact_list, artifact_read, artifact_write and artifact_data_write. Prefer artifact_data_write when only data changes. Dashboards you read or update appear inline in Chat. For ordinary research, answer in chat with a concise comparison and sources.\n")
 	b.WriteString("- web_fetch for public web pages, and read-only access to the workspace.\n")
-	cfg := e.Settings.Get()
 	b.WriteString("- Use only available delegate tools. " + delegationBrief + "\n")
 	b.WriteString("- Never include credentials. Share the minimum necessary context and request only essential read IDs via mcp when available. The worker has its own permissions. A dispatched job is not a completed result. Never delegate another copy while one is running.\n")
 	preferred := false

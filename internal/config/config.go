@@ -53,9 +53,15 @@ type WorkerConfig struct {
 // Settings is the persistent runtime configuration for breezed.
 // API keys can come from environment variables or be saved here for BYOK use.
 type Settings struct {
-	BriefingProvider ProviderKind            `json:"briefing_provider,omitempty"`
-	Provider         ProviderKind            `json:"provider"`
-	OpenRouterModel  string                  `json:"openrouter_model"`
+	BriefingProvider ProviderKind `json:"briefing_provider,omitempty"`
+	Provider         ProviderKind `json:"provider"`
+	OpenRouterModel  string       `json:"openrouter_model"`
+	// ChatGPTModel redirects one conversation. The default lives with the account.
+	ChatGPTModel string `json:"-"`
+	// DefaultProvider is the saved provider that a chat's own model replaced.
+	DefaultProvider ProviderKind `json:"-"`
+	// FavoriteModels are "provider:model" keys shown first in the picker.
+	FavoriteModels   []string                `json:"favorite_models,omitempty"`
 	OpenRouterAPIKey string                  `json:"openrouter_api_key,omitempty"`
 	LocalBaseURL     string                  `json:"local_base_url"`
 	LocalModel       string                  `json:"local_model"`
@@ -153,6 +159,7 @@ type PublicSettings struct {
 	AIBriefing          bool                    `json:"ai_briefing"`
 	Provider            ProviderKind            `json:"provider"`
 	OpenRouterModel     string                  `json:"openrouter_model"`
+	FavoriteModels      []string                `json:"favorite_models"`
 	HasLocalAPIKey      bool                    `json:"has_local_api_key"`
 	HasOpenRouterAPIKey bool                    `json:"has_openrouter_api_key"`
 	LocalBaseURL        string                  `json:"local_base_url"`
@@ -232,6 +239,7 @@ func (s Settings) Public() PublicSettings {
 		AIBriefing:          s.BriefingProvider != "" && s.Provider == s.BriefingProvider,
 		Provider:            s.Provider,
 		OpenRouterModel:     s.OpenRouterModel,
+		FavoriteModels:      append([]string{}, s.FavoriteModels...),
 		HasLocalAPIKey:      s.LocalAPIKey != "",
 		HasOpenRouterAPIKey: s.EffectiveOpenRouterKey() != "",
 		LocalBaseURL:        s.LocalBaseURL,

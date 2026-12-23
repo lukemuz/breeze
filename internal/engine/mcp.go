@@ -65,7 +65,7 @@ func (e *Engine) chatMCP(session string, cfg config.Settings, tools []connectors
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			if e.Settings.Get().Provider != cfg.Provider {
+			if e.providerChanged(cfg) {
 				return "", errors.New("model settings changed")
 			}
 			if id, ok := strings.CutPrefix(session, "note-"); ok {

@@ -53,23 +53,38 @@ func (m *Manager) models(ctx context.Context, access string) ([]Model, error) {
 type Provider struct {
 	m          *Manager
 	revision   string
+	model      string
 	background bool
 	// Preserve stateless reasoning and tool calls in this turn only.
 	replay map[string][]json.RawMessage
 }
 
 func (m *Manager) Provider(background bool) (*Provider, string, error) {
+	return m.ProviderFor("", background)
+}
+
+// ProviderFor uses one of the account's listed models, or its default.
+func (m *Manager) ProviderFor(model string, background bool) (*Provider, string, error) {
 	db, err := m.load()
 	if err != nil {
 		return nil, "", err
 	}
-	if db.Active == "" || !db.supports(db.Model) {
+	if db.Active == "" {
+		return nil, "", ErrSignIn
+	}
+	if model != "" && !db.supports(model) {
+		return nil, "", errors.New("your ChatGPT account no longer lists this model. Pick another for this chat")
+	}
+	if model == "" {
+		model = db.Model
+	}
+	if !db.supports(model) {
 		return nil, "", ErrSignIn
 	}
 	if background && !db.Background {
 		return nil, "", ErrBackground
 	}
-	return &Provider{m: m, revision: db.Revision, background: background}, db.Model, nil
+	return &Provider{m: m, revision: db.Revision, model: model, background: background}, model, nil
 }
 
 func (m *Manager) access(ctx context.Context, db record) (string, error) {
@@ -138,7 +153,7 @@ func (p *Provider) start(ctx context.Context, model string, cancel context.Cance
 	if err != nil {
 		return "", nil, err
 	}
-	if db.Revision != p.revision || db.Active == "" || model != db.Model || p.background && !db.Background {
+	if db.Revision != p.revision || db.Active == "" || model != p.model || !db.supports(model) || p.background && !db.Background {
 		return "", nil, ErrChanged
 	}
 	token, err := m.access(ctx, db)

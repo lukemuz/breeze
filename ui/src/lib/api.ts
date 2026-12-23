@@ -46,7 +46,23 @@ export interface ConversationView {
   messages: ChatMessage[];
 }
 
+export interface ModelChoice {
+  provider: string;
+  model: string;
+}
+
+export interface ModelOption extends ModelChoice {
+  name: string;
+  context?: number;
+  input_price?: number;
+  output_price?: number;
+  images: boolean;
+  created?: number;
+}
+
 export interface ChatMessage {
+  model?: ModelChoice;
+  past?: { body: string; model?: ModelChoice }[];
   suggestion?: SaveSuggestion;
   id: string;
   role: 'user' | 'assistant' | 'activity' | string;
@@ -350,6 +366,7 @@ export interface PublicSettings {
   provider: 'chatgpt' | 'openrouter' | 'local' | 'mock' | string;
   preferred_worker?: string;
   openrouter_model: string;
+  favorite_models?: string[];
   has_openrouter_api_key: boolean;
   has_local_api_key: boolean;
   local_base_url: string;
@@ -380,6 +397,7 @@ export interface BreezeState {
   companion_name: string;
   session_id: string;
   threads?: ChatThread[];
+  chat_model?: ModelChoice & { default: boolean };
   messages: ChatMessage[];
   chat_busy: boolean;
   live_draft: string;
@@ -503,6 +521,15 @@ export class BreezeClient {
       attachments: attachments.length ? attachments : undefined,
       sync: false,
     });
+  }
+  retryChat(session: string, mcp: string[], model?: ModelChoice): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/retry', { session_id: session, mcp, ...model });
+  }
+  setChatModel(session: string, model?: ModelChoice): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/model', { session_id: session, ...model });
+  }
+  models(): Promise<{ models: ModelOption[]; problem?: string }> {
+    return this.request('/api/models');
   }
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });

@@ -36,6 +36,7 @@ type StateResponse struct {
 	CompanionName  string                  `json:"companion_name"`
 	SessionID      string                  `json:"session_id"`
 	Threads        []engine.Thread         `json:"threads"`
+	ChatModel      engine.ChatModel        `json:"chat_model"`
 	Messages       []engine.ChatMessage    `json:"messages"`
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
@@ -78,6 +79,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		CompanionName: settings.CompanionName,
 		SessionID:     sessionID,
 		Threads:       s.engine.Threads(r.Context()),
+		ChatModel:     s.engine.ChatModel(r.Context(), sessionID),
 		Messages:      msgs,
 		ChatBusy:      busy,
 		LiveDraft:     draft,

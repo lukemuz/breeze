@@ -165,7 +165,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 					return "", ErrSession
 				}
 				current := e.Settings.Get()
-				if current.WorkspaceRoot != s.WorkspaceRoot || current.Workers[workerInfo.ID] != s.Workers[workerInfo.ID] || current.Provider != s.Provider {
+				if current.WorkspaceRoot != s.WorkspaceRoot || current.Workers[workerInfo.ID] != s.Workers[workerInfo.ID] || e.providerChanged(s) {
 					return "", errors.New("worker settings changed. Request a new approval")
 				}
 				job, err := e.startWorkerJob(s, workerInfo.ID, in.Prompt, in.WorkDir, sessionID, s.Provider == config.ProviderMock, in.MCP...)
@@ -868,7 +868,7 @@ func (e *Engine) onWorkerJobDone(sessionID, workerName string, job workers.Job, 
 
 	if sessionID != "" {
 		// Recorded as a clearly labeled report, not as the assistant's own words.
-		text := fmt.Sprintf("[Background job report: %s, %s]\n\n%s", title, job.ID, body)
+		text := fmt.Sprintf(jobReportMark+"%s, %s]\n\n%s", title, job.ID, body)
 		_ = e.appendToSession(context.Background(), sessionID, luft.Message{
 			Role:    luft.RoleAssistant,
 			Content: []luft.ContentBlock{{Type: luft.TypeText, Text: text}},

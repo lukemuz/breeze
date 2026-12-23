@@ -115,6 +115,12 @@ func (d record) account(id string) registration {
 func (d record) supports(model string) bool {
 	return slices.ContainsFunc(d.Models, func(x Model) bool { return x.Slug == model })
 }
+
+// Supports reports whether the signed-in account lists model.
+func (m *Manager) Supports(model string) bool {
+	db, err := m.load()
+	return err == nil && db.Active != "" && db.supports(model)
+}
 func (m *Manager) State() State {
 	m.mu.Lock()
 	defer m.mu.Unlock()

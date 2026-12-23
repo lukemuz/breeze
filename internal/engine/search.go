@@ -37,7 +37,7 @@ func stampMessages(s *luft.Session, start, count int) {
 
 func copyConversation(dst, src *luft.Session) {
 	dst.History = src.History
-	for _, key := range []string{"message_times", "legacy_date", "updated_at", "title"} {
+	for _, key := range []string{"message_times", "legacy_date", "updated_at", "title", "model", "models", "past_replies", "condensed"} {
 		if value, ok := src.State[key]; ok {
 			_ = luft.SetState(dst, key, value)
 		}

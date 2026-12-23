@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ type settingsPatch struct {
 	ClearLocalAPIKey      bool                 `json:"clear_local_api_key"`
 	Provider              *config.ProviderKind `json:"provider"`
 	OpenRouterModel       *string              `json:"openrouter_model"`
+	FavoriteModels        *[]string            `json:"favorite_models"`
 	OpenRouterAPIKey      *string              `json:"openrouter_api_key"`
 	ClearOpenRouterAPIKey bool                 `json:"clear_openrouter_api_key"`
 	LocalBaseURL          *string              `json:"local_base_url"`
@@ -127,6 +129,12 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if f := req.FavoriteModels; f != nil {
+		if len(*f) > 40 || slices.ContainsFunc(*f, func(v string) bool { return v == "" || len(v) > 200 }) {
+			writeError(w, http.StatusBadRequest, "keep up to 40 favorite models")
+			return
+		}
+	}
 	if n := req.Notify; n != nil {
 		if (n.QuietStart != nil && !validClock(strings.TrimSpace(*n.QuietStart))) || (n.QuietEnd != nil && !validClock(strings.TrimSpace(*n.QuietEnd))) {
 			writeError(w, http.StatusBadRequest, "quiet hours must be HH:MM (24h)")
@@ -173,6 +181,9 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			cfg.PreferredWorker = *req.PreferredWorker
 		}
 		set(&cfg.OpenRouterModel, req.OpenRouterModel)
+		if req.FavoriteModels != nil {
+			cfg.FavoriteModels = *req.FavoriteModels
+		}
 		set(&cfg.OpenRouterAPIKey, req.OpenRouterAPIKey)
 		if req.ClearOpenRouterAPIKey {
 			cfg.OpenRouterAPIKey = ""

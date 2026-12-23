@@ -73,3 +73,22 @@ func TestRefreshRotatesOnceForConcurrentTurns(t *testing.T) {
 		t.Fatalf("rotation failed with %d calls: %v", hits.Load(), err)
 	}
 }
+
+func TestProviderForUsesOnlyListedModels(t *testing.T) {
+	m := New(t.TempDir())
+	db := record{Vault: "test", Host: "device", Active: "user", Revision: "r", Model: "a", Models: []Model{{Slug: "a"}, {Slug: "b"}}}
+	if err := m.save(db); err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{"": "a", "a": "a", "b": "b"} {
+		if _, got, err := m.ProviderFor(in, false); err != nil || got != want {
+			t.Errorf("%q = %q, %v", in, got, err)
+		}
+	}
+	if _, _, err := m.ProviderFor("gone", false); err == nil || m.Supports("gone") {
+		t.Error("used an unlisted model")
+	}
+	if _, _, err := m.ProviderFor("b", true); err != ErrBackground {
+		t.Error("background access must stay separate", err)
+	}
+}

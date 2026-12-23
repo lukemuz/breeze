@@ -22,6 +22,8 @@ type chatTurn struct {
 	cancel          context.CancelFunc
 	draft, activity string
 	dispatches      []ChatMessage
+	// A retry hides the reply it will replace. The old one returns on failure.
+	retryUser, retryEnd int
 }
 
 // Only Breeze's successful delegate receipt can link a job to this chat.
@@ -138,12 +140,23 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		sessionID = MainSession
 	}
 	ids := req.Tools
-	userMsg, err := buildUserMessage(ctx, req.Text, req.Attachments)
-	if err != nil {
-		return ChatMessage{}, err
+	var userMsg luft.Message
+	var err error
+	if !req.Retry {
+		if userMsg, err = buildUserMessage(ctx, req.Text, req.Attachments); err != nil {
+			return ChatMessage{}, err
+		}
+	}
+	if req.Model.Provider != "" {
+		if err := e.checkChoice(req.Model); err != nil {
+			return ChatMessage{}, err
+		}
 	}
 
 	if !validChatID(sessionID) {
+		return ChatMessage{}, ErrSession
+	}
+	if req.Retry && !e.sessionAllowed(sessionID) {
 		return ChatMessage{}, ErrSession
 	}
 	turnCtx, cancel := context.WithCancel(ctx)
@@ -166,7 +179,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}()
 
 	fail := func(err error) (ChatMessage, error) {
-		msg := err.Error()
+		msg := modelProblem(err)
 		if errors.Is(err, context.Canceled) {
 			msg = "Stopped."
 		}
@@ -175,9 +188,17 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 
 	// Fail before saving anything so the user's text isn't silently consumed.
-	cfg := e.Settings.Get()
+	choice := req.Model
+	if choice.Provider == "" {
+		stored, err := luft.Load(turnCtx, e.Sessions, sessionID)
+		if err != nil {
+			return fail(err)
+		}
+		choice = sessionModel(stored)
+	}
+	cfg := choice.apply(e.Settings.Get())
 	recorder := &chatRecorder{engine: e, sessionID: sessionID, turn: turn}
-	client, _, err := e.clientFor(cfg, recorder, 8192, false)
+	client, _, err := e.clientFor(cfg, recorder, chatReply, false)
 	if err != nil {
 		return fail(err)
 	}
@@ -189,7 +210,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if err != nil {
 		return fail(err)
 	}
-	system := e.chatPromptFor(sessionID)
+	system := e.chatPromptFor(sessionID, cfg)
 	if isGeneralChat(sessionID) {
 		system += libraryPrompt
 	}
@@ -209,31 +230,67 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		e.sessionMu.Unlock()
 		return fail(err)
 	}
-	stampMessages(sess, len(sess.History), 1)
-	sess.History = append(sess.History, userMsg)
+	tools := e.buildChatToolset(sessionID, cfg, selected...)
+	if req.Retry {
+		user, end := lastUserTurn(sess.History), len(sess.History)
+		err := ErrRetry
+		if user >= 0 {
+			err = retryable(sess.History[user+1:], tools)
+		}
+		if err != nil {
+			e.sessionMu.Unlock()
+			return fail(err)
+		}
+		e.mu.Lock()
+		turn.retryUser, turn.retryEnd = user, end
+		e.mu.Unlock()
+		sess.History = sess.History[:user+1]
+	} else {
+		stampMessages(sess, len(sess.History), 1)
+		sess.History = append(sess.History, userMsg)
+	}
 	if existingTitle, _ := luft.GetState[string](sess, "title"); existingTitle == "" {
 		if title := threadTitleFromMessage(userMsg); title != "" {
 			_ = luft.SetState(sess, "title", title)
 		}
 	}
-	if err := luft.Save(turnCtx, e.Sessions, sess); err != nil {
-		e.sessionMu.Unlock()
-		return fail(err)
+	// A retry changes nothing on disk until there is a new reply.
+	if !req.Retry {
+		if err := luft.Save(turnCtx, e.Sessions, sess); err != nil {
+			e.sessionMu.Unlock()
+			return fail(err)
+		}
 	}
 	if accepted != nil {
 		accepted <- nil
 		accepted = nil
 	}
 	baseLen := len(sess.History)
+	storedLen := max(baseLen, turn.retryEnd)
 	history := append([]luft.Message(nil), sess.History...)
+	prior, _ := luft.GetState[condensed](sess, "condensed")
 	e.sessionMu.Unlock()
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
+
+	limit, images := e.chatLimit(turnCtx, cfg)
+	if !images {
+		history = withoutImages(history)
+	}
+	history, shortened := e.fitHistory(turnCtx, cfg, history, prior, limit, func() {
+		e.mu.Lock()
+		turn.activity = "Condensing earlier messages…"
+		e.mu.Unlock()
+		e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
+	})
+	if err := turnCtx.Err(); err != nil {
+		return fail(err)
+	}
 
 	agent := luft.Agent{
 		Client:  client,
 		System:  system,
-		Tools:   e.buildChatToolset(sessionID, cfg, selected...),
-		Context: luft.ContextManager{MaxTokens: 24000, KeepRecent: 20},
+		Tools:   tools,
+		Context: luft.ContextManager{MaxTokens: limit, KeepRecent: 20, TokenCounter: countTokens},
 		MaxIter: 10,
 	}
 
@@ -286,7 +343,23 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	// Keep anything appended meanwhile (e.g. job reports).
 	e.sessionMu.Lock()
 	cur, err := luft.Load(context.Background(), e.Sessions, sessionID)
-	if err == nil && len(cur.History) >= baseLen {
+	if err == nil && len(cur.History) >= storedLen {
+		if req.Retry {
+			replaceReply(cur, baseLen-1, storedLen)
+		}
+		if shortened != prior {
+			_ = luft.SetState(cur, "condensed", shortened)
+		}
+		models, _ := luft.GetState[map[string]ModelChoice](cur, "models")
+		if models == nil {
+			models = map[string]ModelChoice{}
+		}
+		for i, m := range newTurns {
+			if m.Role == luft.RoleAssistant {
+				models[messageID(baseLen+i)] = e.resolved(cfg)
+			}
+		}
+		_ = luft.SetState(cur, "models", models)
 		extra := append([]luft.Message(nil), cur.History[baseLen:]...)
 		merged := append(append(cur.History[:baseLen:baseLen], newTurns...), extra...)
 		stampMessages(cur, baseLen, len(newTurns))
@@ -360,6 +433,11 @@ func (e *Engine) Messages(ctx context.Context, sessionID string) ([]ChatMessage,
 	if err != nil {
 		return []ChatMessage{}, false, "", ""
 	}
+	e.mu.Lock()
+	if turn := e.turns[sessionID]; turn != nil && turn.retryEnd > 0 && turn.retryEnd <= len(sess.History) {
+		dropReply(sess, turn.retryUser+1, turn.retryEnd)
+	}
+	e.mu.Unlock()
 	out := e.flatten(sess)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -381,6 +459,9 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 	surfaces, _ := luft.GetState[map[string]string](sess, "surfaces")
 	offers, _ := luft.GetState[map[string]Suggestion](sess, "suggestions")
 	times, _ := luft.GetState[[]string](sess, "message_times")
+	models, _ := luft.GetState[map[string]ModelChoice](sess, "models")
+	past, _ := luft.GetState[map[string][]PastReply](sess, "past_replies")
+	answering := "" // The user message the next replies belong to.
 	// Match results in message order. Call IDs need only be unique within a turn.
 	pending := map[string]int{}
 	var names map[string]string
@@ -389,6 +470,9 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 		at := ""
 		if idx < len(times) {
 			at = times[idx]
+		}
+		if isUserTurn(msg) {
+			answering = messageID(idx)
 		}
 		if msg.Role == luft.RoleUser {
 			body, atts := splitUserMessage(msg)
@@ -399,6 +483,16 @@ func (e *Engine) flatten(sess *luft.Session) []ChatMessage {
 			row := ChatMessage{ID: fmt.Sprintf("msg-%d", idx+1), Role: string(msg.Role), Body: txt, CreatedAt: at}
 			if offer, ok := offers[row.ID]; ok && e.suggestionCurrent(offer) {
 				row.Suggestion = &offer
+			}
+			if m, ok := models[row.ID]; ok {
+				row.Model = &m
+			}
+			// Earlier answers belong to the latest text in the same turn.
+			if replies := past[answering]; len(replies) > 0 {
+				for i := len(out) - 1; i >= 0 && out[i].ID != answering; i-- {
+					out[i].Past = nil
+				}
+				row.Past = replies
 			}
 			out = append(out, row)
 		}

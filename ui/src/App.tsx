@@ -6,7 +6,15 @@ import { QuickNote } from './components/QuickNote';
 import { ConversationSearch } from './components/ConversationSearch';
 import { ChatArchives } from './components/ChatArchives';
 import { Agenda } from './components/Agenda';
-import { BreezeClient, MAIN_SESSION, type AttachmentInput, type BreezeState, type GoalCreate, type WireEvent } from './lib/api';
+import {
+  BreezeClient,
+  MAIN_SESSION,
+  type AttachmentInput,
+  type BreezeState,
+  type GoalCreate,
+  type ModelChoice,
+  type WireEvent,
+} from './lib/api';
 import { type Connection, resolveConnection, saveConnection } from './lib/connection';
 import { errorMessage } from './lib/format';
 import { ChatView } from './views/ChatView';
@@ -324,6 +332,18 @@ export default function App() {
     [client, refreshState, showToast, session],
   );
 
+  const retryChat = async (tools: string[], model?: ModelChoice) => {
+    setBusy(true);
+    setBusySince(Date.now());
+    setDraft('');
+    setActivity('Thinking…');
+    if (!(await attempt(() => client.retryChat(session, tools, model))) && activeSession.current === session) {
+      setBusy(false);
+      setBusySince(null);
+      setActivity('');
+    }
+  };
+
   const newThread = async () => {
     try {
       const res = await client.createThread();
@@ -430,16 +450,6 @@ export default function App() {
     { id: 'today', label: 'Today', icon: Sunrise },
     { id: 'library', label: 'Library', icon: Library },
   ] as const;
-  const providerLabel =
-    state?.settings.provider === 'chatgpt'
-      ? 'ChatGPT' + (state.chatgpt?.model ? ' · ' + state.chatgpt.model : '')
-      : state?.settings.provider === 'local'
-        ? state.settings.local_model || 'local'
-        : state?.settings.provider === 'openrouter'
-          ? state.settings.openrouter_model.split('/').pop() || 'openrouter'
-          : state?.settings.provider === 'mock'
-            ? 'demo mode'
-            : 'connecting';
 
   return (
     <WorkspaceContext.Provider
@@ -498,7 +508,9 @@ export default function App() {
               })}
             </nav>
             <div className="flex min-w-0 items-center justify-end sm:gap-2">
-              <span className="hidden truncate text-xs text-zinc-500 md:inline">{wsConnected ? providerLabel : 'Reconnecting…'}</span>
+              <span className="hidden truncate text-xs text-zinc-500 md:inline">
+                {!wsConnected ? 'Reconnecting…' : state?.settings.provider === 'mock' ? 'Demo mode' : ''}
+              </span>
               <QuickNote key={connectionRevision} />
               <button
                 aria-label="Settings"
@@ -660,6 +672,8 @@ export default function App() {
               approvalBusy={approvalBusy}
               artifactRev={artifactRev}
               onSend={(text, tools, attachments) => sendChat(text, session, tools, attachments)}
+              onRetry={(tools, model) => void retryChat(tools, model)}
+              onModel={(model) => void attempt(() => client.setChatModel(session, model))}
               onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
               onCancelJob={todayActions.cancelJob}
               onResolveApproval={resolveApproval}

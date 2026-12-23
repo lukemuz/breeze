@@ -35,6 +35,8 @@ const MainSession = "main"
 // ChatMessage is the UI-friendly flattened transcript row.
 type ChatMessage struct {
 	Suggestion  *Suggestion      `json:"suggestion,omitempty"`
+	Model       *ModelChoice     `json:"model,omitempty"`
+	Past        []PastReply      `json:"past,omitempty"`
 	ID          string           `json:"id"`
 	Role        string           `json:"role"` // "user" | "assistant" | "activity"
 	Body        string           `json:"body"`
@@ -83,6 +85,7 @@ type Engine struct {
 	Runner      *goals.Runner
 	Briefing    *briefing.Store
 	summary     summaryCache
+	catalog     modelCatalog
 	Inbox       *inbox.Store
 	Notify      *notify.Service
 	Sessions    sessionStore

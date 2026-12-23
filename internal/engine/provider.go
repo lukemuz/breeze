@@ -31,7 +31,7 @@ func (e *Engine) providerFor(s config.Settings, background bool) (luft.Provider,
 		provider = custom
 		model = "custom"
 	case s.Provider == config.ProviderChatGPT:
-		provider, model, err = e.ChatGPT.Provider(background)
+		provider, model, err = e.ChatGPT.ProviderFor(s.ChatGPTModel, background)
 		if err != nil {
 			return nil, "", err
 		}
@@ -84,7 +84,7 @@ func (e *Engine) clientFor(s config.Settings, rec luft.Recorder, maxTokens int, 
 		return nil, "", err
 	}
 	if maxTokens <= 0 {
-		maxTokens = 8192
+		maxTokens = chatReply
 	}
 	client, err := luft.New(luft.Config{
 		Provider:  provider,

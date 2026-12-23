@@ -23,6 +23,12 @@ This guide covers the current build. See the [product vision](vision.md) for the
 
 In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, **Local** for an OpenAI-compatible server, or **OpenRouter** for a hosted model with your API key. [Local and OpenRouter examples](../README.md#models) show the startup settings. Demo simulates replies.
 
+**Settings → Model** sets the default. To use a different model in one chat, choose its name below the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. Goals and the daily briefing keep their own model settings.
+
+Under the latest answer, choose **Retry** to ask again or **Retry with…** to compare another model once. The previous answer stays under **Earlier answer** and is not sent to the model. If an answer already changed something, such as saving a note or starting a goal, send a follow-up instead. Each new answer shows which model wrote it.
+
+When a chat outgrows what a model can read, Breeze asks that model to condense the oldest messages and sends the notes in their place. This uses a little of your allowance. You still see and can search every original message.
+
 When you change providers, the next request can include earlier conversation text, shared memory and tool results. Review the conversation before switching from local to hosted inference. A failed request or plan limit never switches providers automatically.
 
 ### Credential storage

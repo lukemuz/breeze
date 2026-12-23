@@ -1,7 +1,7 @@
 import { useWorkspace } from '../lib/workspace';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Bot, FileText, Loader2, Paperclip, Sparkles, Square, X } from 'lucide-react';
-import type { ApprovalItem, AttachmentInput, ChatMessage } from '../lib/api';
+import { ArrowDown, ArrowUp, Bot, ChevronDown, FileText, Loader2, Paperclip, Sparkles, Square, X } from 'lucide-react';
+import type { ApprovalItem, AttachmentInput, ChatMessage, ModelChoice } from '../lib/api';
 import { ApprovalCard, JobCard, JobReportCard } from '../components/Cards';
 import { Markdown } from '../components/Markdown';
 
@@ -10,6 +10,9 @@ import { ManageUsage } from '../components/ChatGPT';
 import { SaveSuggestion } from '../components/SaveSuggestion';
 import { ChatSurfaces } from '../components/ChatSurfaces';
 import { ToolPicker } from '../components/ToolPicker';
+import { ModelPicker } from '../components/ModelPicker';
+import { ReplyActions, RetryButtons } from '../components/ReplyActions';
+import { modelName } from '../lib/models';
 import { VoiceButton } from '../components/VoiceButton';
 import { conversationJobs, conversationRows, activityTargets, inlineSurfaces, nearLatest } from '../lib/chat';
 
@@ -106,10 +109,11 @@ function Activity({ calls }: { calls: ChatMessage[] }) {
   );
 }
 
-function ChatTranscript({ empty, children }: { empty: boolean; children: React.ReactNode }) {
+function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: number; children: React.ReactNode }) {
   const transcript = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const lastTop = useRef(0);
   const [showJump, setShowJump] = useState(false);
 
   useLayoutEffect(() => {
@@ -126,6 +130,13 @@ function ChatTranscript({ empty, children }: { empty: boolean; children: React.R
     return () => observer.disconnect();
   }, []);
 
+  // Sending or retrying returns to the newest message.
+  useLayoutEffect(() => {
+    if (!sent) return;
+    following.current = true;
+    transcript.current!.scrollTop = transcript.current!.scrollHeight;
+  }, [sent]);
+
   return (
     <div className="relative min-h-0 flex-1">
       <div
@@ -134,7 +145,12 @@ function ChatTranscript({ empty, children }: { empty: boolean; children: React.R
         aria-label="Chat messages"
         tabIndex={0}
         onScroll={(event) => {
-          following.current = nearLatest(event.currentTarget);
+          // A reply can grow between our own scroll and its event. Only moving
+          // up means the user wants to read something earlier.
+          const view = event.currentTarget;
+          if (nearLatest(view)) following.current = true;
+          else if (view.scrollTop < lastTop.current) following.current = false;
+          lastTop.current = view.scrollTop;
           setShowJump(!following.current);
         }}
         className={empty ? 'flex h-full flex-col justify-end overflow-auto px-5 pb-6' : 'h-full overflow-y-auto px-4 py-6'}
@@ -175,6 +191,8 @@ export function ChatView({
   approvalBusy,
   artifactRev,
   onSend,
+  onRetry,
+  onModel,
   onStop,
   onCancelJob,
   onResolveApproval,
@@ -193,6 +211,8 @@ export function ChatView({
   approvalBusy: boolean;
   artifactRev: number;
   onSend: (text: string, tools: string[], attachments: AttachmentInput[]) => Promise<boolean>;
+  onRetry: (tools: string[], model?: ModelChoice) => void;
+  onModel: (model?: ModelChoice) => void;
   onStop: () => void;
   onCancelJob: (id: string) => void;
   onResolveApproval: (id: string, approved: boolean, edit?: string) => void;
@@ -200,9 +220,12 @@ export function ChatView({
   onOpenToday: () => void;
 }) {
   const w = useWorkspace();
-  const usingPlan = w.state?.settings.provider === 'chatgpt';
+  const [sent, setSent] = useState(0);
+  const model = w.state?.chat_model;
+  const provider = model?.provider ?? w.state?.settings.provider;
+  const usingPlan = provider === 'chatgpt';
   const unconfigured =
-    (usingPlan && !w.state?.chatgpt?.model) || (w.state?.settings.provider === 'openrouter' && !w.state.settings.has_openrouter_api_key);
+    (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) || (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
@@ -235,7 +258,8 @@ export function ChatView({
     setComposer('');
     setAttachments([]);
     const payload = pending.map(({ name, media_type, data }) => ({ name, media_type, data }));
-    if (!(await onSend(t, w.state?.settings.provider === 'mock' ? [] : tools, payload))) {
+    setSent((n) => n + 1);
+    if (!(await onSend(t, provider === 'mock' ? [] : tools, payload))) {
       setComposer(t);
       setAttachments(pending);
     }
@@ -245,6 +269,12 @@ export function ChatView({
   const { cards, reports, visible } = conversationJobs(messages, w.state?.jobs ?? []);
   const rows = conversationRows(visible);
   const surfaces = inlineSurfaces(rows);
+  const retry = (m?: ModelChoice) => {
+    setSent((n) => n + 1);
+    onRetry(provider === 'mock' ? [] : tools, m);
+  };
+  const last = rows.at(-1);
+  const unanswered = !busy && !!last && !Array.isArray(last) && last.role === 'user';
   return (
     <div
       className={'relative flex min-h-0 flex-1 ' + (dragging ? 'ring-2 ring-inset ring-amber-400/60' : '')}
@@ -271,7 +301,7 @@ export function ChatView({
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <ChatTranscript empty={empty}>
+        <ChatTranscript sent={sent} empty={empty}>
             {empty && (
               <div className="space-y-4 text-center">
                 <Sparkles size={26} className="mx-auto text-amber-300" />
@@ -282,7 +312,7 @@ export function ChatView({
                   </button>
                 ) : (
                   <p className="text-sm text-zinc-400">
-                    {w.state?.settings.provider === 'mock'
+                    {provider === 'mock'
                       ? 'Demo mode · replies and checks are simulated.'
                       : 'Think through a decision, look something up, or ask me to keep watch.'}
                   </p>
@@ -346,33 +376,40 @@ export function ChatView({
               const reply = (
                 <div className="min-w-0 flex-1">
                   <Markdown content={report?.body ?? m.body} />
-                  <details className="mt-2 text-xs text-zinc-500">
-                    <summary className="inline-block cursor-pointer hover:text-amber-300">Save…</summary>
-                    <div className="flex items-baseline gap-1">
-                      <button
-                        type="button"
-                        className="mt-2 text-xs text-zinc-400 hover:text-amber-300"
-                        onClick={async () => {
-                          const n = await w.save({
-                            body: m.body,
-                            title:
-                              m.body
-                                .split('\n')[0]
-                                .replace(/^#+\s*/, '')
-                                .slice(0, 60) || 'Chat note',
-                            origin: 'assistant',
-                            access: 'private',
-                          });
-                          if (n) w.openNote(n.id);
-                        }}
-                      >
-                        Private note
-                      </button>
-                      <button className="ml-4 text-xs text-amber-300" onClick={() => w.decision(m.body)}>
-                        Decision note
-                      </button>
-                    </div>
-                  </details>
+                  <ReplyActions
+                    message={m}
+                    latest={!report && idx === rows.length - 1}
+                    busy={busy || unconfigured}
+                    onRetry={retry}
+                  >
+                    <details>
+                      <summary className="inline-flex min-h-8 cursor-pointer items-center hover:text-amber-300">Save…</summary>
+                      <div className="flex items-baseline gap-1">
+                        <button
+                          type="button"
+                          className="text-xs text-zinc-400 hover:text-amber-300"
+                          onClick={async () => {
+                            const n = await w.save({
+                              body: m.body,
+                              title:
+                                m.body
+                                  .split('\n')[0]
+                                  .replace(/^#+\s*/, '')
+                                  .slice(0, 60) || 'Chat note',
+                              origin: 'assistant',
+                              access: 'private',
+                            });
+                            if (n) w.openNote(n.id);
+                          }}
+                        >
+                          Private note
+                        </button>
+                        <button className="ml-4 text-xs text-amber-300" onClick={() => w.decision(m.body)}>
+                          Decision note
+                        </button>
+                      </div>
+                    </details>
+                  </ReplyActions>
                   {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
                 </div>
               );
@@ -399,6 +436,13 @@ export function ChatView({
                 </div>
               );
             })}
+
+            {unanswered && (
+              <div className="flex flex-wrap items-center justify-end gap-x-4 text-xs text-zinc-400">
+                <span>No reply yet.</span>
+                <RetryButtons busy={busy || unconfigured} onRetry={retry} />
+              </div>
+            )}
 
             {(busy || draft || activity) && (
               <div className="flex gap-3">
@@ -504,7 +548,7 @@ export function ChatView({
                     void send();
                   }
                 }}
-                placeholder="Ask Breeze… (paste screenshots or press Alt+V to speak)"
+                placeholder="Ask Breeze…"
                 aria-label="Message Breeze"
                 className="min-w-0 max-h-36 min-h-[28px] flex-1 resize-none bg-transparent py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
               />
@@ -542,6 +586,22 @@ export function ChatView({
                 </button>
               )}
             </div>
+            <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
+              {provider !== 'mock' && (
+                <ModelPicker
+                  title="Model for this chat"
+                  label={'Change model. Now using ' + modelName(model)}
+                  current={model}
+                  className="inline-flex min-h-8 max-w-full items-center gap-1 text-xs text-zinc-300 hover:text-amber-200"
+                  onPick={onModel}
+                  onReset={model && !model.default ? () => onModel() : undefined}
+                >
+                  <span className="truncate">{modelName(model) || 'Choose a model'}</span>
+                  <ChevronDown size={13} className="shrink-0" />
+                </ModelPicker>
+              )}
+              {provider !== 'mock' && <ToolPicker disabled={busy} value={tools} change={setTools} />}
+            </div>
             {usingPlan && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
                 {unconfigured ? (
@@ -561,7 +621,6 @@ export function ChatView({
                 )}
               </div>
             )}
-            {w.state?.settings.provider !== 'mock' && <ToolPicker disabled={busy} value={tools} change={setTools} />}
           </div>
         </div>
       </div>

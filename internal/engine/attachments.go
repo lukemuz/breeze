@@ -46,6 +46,10 @@ type ChatRequest struct {
 	Text        string
 	Tools       []string
 	Attachments []Attachment
+	// Retry answers the last user message again and replaces its reply.
+	// Model applies to this turn only.
+	Retry bool
+	Model ModelChoice
 }
 
 func cleanAttachmentName(raw string) string {

@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { modelGroups, modelKey, modelName, priceLabel } from '../src/lib/models.ts';
+
+const or = (model, created = 0, extra = {}) => ({ provider: 'openrouter', model, name: model, images: false, created, ...extra });
+
+test('names stay readable with or without the catalog', () => {
+  const claude = { provider: 'openrouter', model: 'anthropic/claude-example-1.5' };
+  assert.equal(modelName(claude), 'Claude Example 1.5');
+  assert.equal(modelName({ provider: 'chatgpt', model: 'gpt-6-mini' }), 'GPT 6 Mini');
+  assert.equal(modelName(claude, [{ ...claude, name: 'Anthropic: Claude Example 1.5' }]), 'Claude Example 1.5');
+  assert.equal(modelName({ provider: 'local', model: 'qwen3:30b' }), 'qwen3:30b');
+  assert.equal(modelName({ provider: 'mock', model: '' }), 'Demo');
+  assert.equal(modelName(undefined), '');
+});
+
+test('prices are only shown when known', () => {
+  assert.equal(priceLabel(or('a/b', 0, { input_price: 4, output_price: 20 })), '$4 in · $20 out per 1M tokens');
+  assert.equal(priceLabel(or('a/b', 0, { input_price: 0.075, output_price: 0.3 })), '$0.075 in · $0.3 out per 1M tokens');
+  assert.equal(priceLabel(or('a/b')), '');
+  assert.equal(priceLabel(or('a/b:free')), 'Free');
+  assert.equal(priceLabel({ ...or('x'), provider: 'chatgpt' }), 'Included in your plan');
+});
+
+test('the short list leads with favorites and never repeats a model', () => {
+  const options = [
+    { ...or('gpt-x'), provider: 'chatgpt' },
+    ...[1, 2, 3, 4, 5, 6].map((n) => or('google/gemini-' + n, n)),
+    or('google/gemini-9:free', 9),
+    or('obscure/model', 10),
+  ];
+  const groups = modelGroups(options, ['openrouter:google/gemini-6', 'openrouter:gone/model'], '');
+  assert.deepEqual(groups.map((g) => g.title), ['Favorites', 'Your ChatGPT plan', 'Newest on OpenRouter']);
+  assert.deepEqual(groups[2].items.map((m) => m.model), ['google/gemini-5', 'google/gemini-4', 'google/gemini-3', 'google/gemini-2']);
+  const keys = groups.flatMap((g) => g.items.map(modelKey));
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test('search covers every model, in any word order', () => {
+  const options = [or('obscure/model', 1), or('google/gemini-pro', 2)];
+  assert.deepEqual(modelGroups(options, [], 'PRO gemini')[0].items, [options[1]]);
+  assert.deepEqual(modelGroups(options, [], 'obscure')[0].items, [options[0]]);
+  assert.deepEqual(modelGroups(options, [], 'nothing'), []);
+});
