@@ -4,6 +4,9 @@
 //     save it and strip it from the address bar.
 //  2. Whatever was saved in localStorage last time.
 
+/** A one-time code from another device, carried by the QR code. */
+export const phoneCode = () => new URLSearchParams(window.location.hash.slice(1)).get('phone') ?? '';
+
 const LS_SERVER_URL = 'breeze.server_url';
 const LS_TOKEN = 'breeze.token';
 const DEFAULT_URL = 'http://127.0.0.1:8787';

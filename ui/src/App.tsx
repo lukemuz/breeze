@@ -6,6 +6,7 @@ import { QuickNote } from './components/QuickNote';
 import { ConversationSearch } from './components/ConversationSearch';
 import { ChatDrawer, ChatList } from './components/ChatList';
 import { Agenda } from './components/Agenda';
+import { NotifyPrompt } from './components/Notifications';
 import {
   BreezeClient,
   MAIN_SESSION,
@@ -15,8 +16,9 @@ import {
   type ModelChoice,
   type WireEvent,
 } from './lib/api';
-import { type Connection, resolveConnection, saveConnection } from './lib/connection';
+import type { Connection } from './lib/connection';
 import { errorMessage } from './lib/format';
+import { openedPath, renewPush } from './lib/push';
 import { chatTitle } from './lib/notes';
 import { ChatView } from './views/ChatView';
 import { TodayView, type TodayActions } from './views/TodayView';
@@ -32,8 +34,7 @@ type Tab = 'tasks' | 'projects' | 'notes' | 'chat' | 'today' | 'goals' | 'artifa
 
 const LAST_CHAT = 'breeze.chat';
 
-export default function App() {
-  const [connection, setConnection] = useState<Connection>(resolveConnection);
+export default function App({ connection, setConnection }: { connection: Connection; setConnection: (c: Connection) => void }) {
   const client = useMemo(() => new BreezeClient(connection.url, connection.token), [connection]);
 
   const [tab, setTab] = useState<Tab>('chat');
@@ -201,16 +202,20 @@ export default function App() {
       }
     };
 
+    // Stay connected only while on screen. Breeze sends notifications when
+    // nobody is looking, and phones silently drop connections in the background.
     const connect = () => {
-      if (closed) return;
+      if (closed || document.hidden) return;
       try {
         ws = new WebSocket(client.wsUrl());
       } catch {
         retry = setTimeout(connect, 2500);
         return;
       }
+      const socket = ws;
       ws.onopen = () => {
         if (closed) return;
+        lastSeq = 0;
         setWsConnected(true);
         refreshState();
         void book.reload();
@@ -224,17 +229,25 @@ export default function App() {
         }
       };
       ws.onclose = () => {
-        if (closed) return;
+        if (closed || ws !== socket) return;
         setWsConnected(false);
         retry = setTimeout(connect, 2500);
       };
-      ws.onerror = () => ws?.close();
+      ws.onerror = () => socket.close();
     };
+    const onVisibility = () => {
+      if (retry) clearTimeout(retry);
+      const old = ws;
+      ws = null;
+      old?.close();
+      connect();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     refreshState();
     connect();
     const poll = setInterval(() => {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
+      if (!document.hidden && ws?.readyState !== WebSocket.OPEN) {
         refreshState();
         void book.reload();
         setGoalsVersion((n) => n + 1);
@@ -246,6 +259,7 @@ export default function App() {
       snapshot.current++;
       clearInterval(poll);
       if (retry) clearTimeout(retry);
+      document.removeEventListener('visibilitychange', onVisibility);
       ws?.close();
     };
   }, [client, loadState, refreshState, showToast, session, book.reload]);
@@ -275,21 +289,41 @@ export default function App() {
     [refreshState, showToast],
   );
 
-  // Support deep links from ntfy pushes (/?view=today or /?goal=<id>).
+  // Notifications lead to /?chat=<id>, /?goal=<id> or /?view=today.
+  const openPath = useCallback(
+    (path: string) => {
+      const params = new URL(path, window.location.origin).searchParams;
+      const chat = params.get('chat');
+      const goal = params.get('goal');
+      if (chat) openChat(chat);
+      else if (goal) {
+        setSelectedGoalId(goal);
+        setTab('goals');
+      } else if (params.get('view') === 'today') setTab('today');
+    },
+    [openChat],
+  );
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const goal = params.get('goal');
-    const view = params.get('view');
-    if (goal) {
-      setSelectedGoalId(goal);
-      setTab('goals');
-    } else if (view === 'today') {
-      setTab('today');
-    }
-    if (goal || view) {
+    if (window.location.search) {
+      openPath(window.location.search);
       history.replaceState(null, '', window.location.pathname);
     }
-  }, []);
+    const look = async () => {
+      if (document.hidden) return;
+      const path = await openedPath();
+      if (path) openPath(path);
+    };
+    void look();
+    document.addEventListener('visibilitychange', look);
+    navigator.serviceWorker?.addEventListener('message', look);
+    return () => {
+      document.removeEventListener('visibilitychange', look);
+      navigator.serviceWorker?.removeEventListener('message', look);
+    };
+  }, [openPath]);
+  useEffect(() => {
+    renewPush(client).catch(() => {});
+  }, [client]);
 
   const sendChat = useCallback(
     async (text: string, target = session, tools: string[] = [], attachments: AttachmentInput[] = []) => {
@@ -421,7 +455,6 @@ export default function App() {
     setDraft('');
     setActivity('');
     setSelectedSlug('');
-    saveConnection(clean, token);
     setConnection({ url: clean, token: token.trim() });
     showToast(`Connecting to ${clean}`);
   };
@@ -548,18 +581,20 @@ export default function App() {
             <div className="flex items-center justify-between gap-3 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
               <span>
                 {connError.unauthorized
-                  ? 'Breeze needs its token. Open the link breezed printed at startup, or paste the token from ~/.breeze/token.'
+                  ? 'This device is signed out.'
                   : `Can't reach ${connection.url}: ${connError.message}`}
               </span>
               <button
                 type="button"
-                onClick={() => setTab('settings')}
+                onClick={() => (connError.unauthorized ? setConnection({ ...connection, token: '' }) : setTab('settings'))}
                 className="shrink-0 rounded-lg border border-rose-400/30 px-2.5 py-1 text-[11px] font-medium hover:bg-rose-500/20"
               >
-                Connection
+                {connError.unauthorized ? 'Sign in' : 'Connection'}
               </button>
             </div>
           )}
+
+          <NotifyPrompt client={client} />
 
           {toast && (
             <div className="pointer-events-none fixed right-5 top-5 z-50 max-w-sm rounded-xl border border-zinc-700/80 bg-zinc-900/95 px-3.5 py-2 text-xs font-medium text-zinc-100 shadow-xl backdrop-blur">
@@ -673,7 +708,6 @@ export default function App() {
               state={state}
               connection={connection}
               save={(payload, message = 'Saved') => attempt(() => client.updateSettings(payload), message)}
-              testNotify={() => void attempt(() => client.testNotify(), 'Test notification sent')}
               applyConnection={applyConnection}
             />
           )}

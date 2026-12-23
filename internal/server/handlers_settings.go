@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,9 +36,6 @@ type settingsPatch struct {
 		TimeoutMinutes  *int               `json:"timeout_minutes"`
 	} `json:"toggle_worker"`
 	Notify *struct {
-		NtfyURL        *string `json:"ntfy_url"`
-		NtfyToken      *string `json:"ntfy_token"`
-		ClearNtfyToken bool    `json:"clear_ntfy_token"`
 		AppURL         *string `json:"app_url"`
 		IncludeDetails *bool   `json:"include_details"`
 		QuietStart     *string `json:"quiet_start"`
@@ -145,16 +143,10 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "quiet hours must be HH:MM (24h)")
 			return
 		}
-		if n.NtfyURL != nil {
-			if _, err := config.ParseNtfyTopic(*n.NtfyURL); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-		}
 		if n.AppURL != nil && strings.TrimSpace(*n.AppURL) != "" {
 			u := strings.TrimSpace(*n.AppURL)
-			if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-				writeError(w, http.StatusBadRequest, "app_url must start with https:// or http://")
+			if v, err := url.Parse(u); err != nil || v.Scheme != "https" || v.Host == "" || v.User != nil || strings.Trim(v.Path, "/") != "" || v.RawQuery != "" || v.Fragment != "" {
+				writeError(w, http.StatusBadRequest, "enter an address like https://breeze.example.com")
 				return
 			}
 		}
@@ -252,16 +244,6 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			cfg.Workers[t.ID] = cur
 		}
 		if n := req.Notify; n != nil {
-			if n.NtfyURL != nil {
-				if cfg.Notify.NtfyURL != strings.TrimSpace(*n.NtfyURL) {
-					cfg.Notify.NtfyToken = ""
-				}
-				cfg.Notify.NtfyURL = strings.TrimSpace(*n.NtfyURL)
-			}
-			set(&cfg.Notify.NtfyToken, n.NtfyToken)
-			if n.ClearNtfyToken {
-				cfg.Notify.NtfyToken = ""
-			}
 			if n.AppURL != nil {
 				cfg.Notify.AppURL = strings.TrimRight(strings.TrimSpace(*n.AppURL), "/")
 			}

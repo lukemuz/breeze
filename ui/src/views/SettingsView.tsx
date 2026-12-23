@@ -2,13 +2,14 @@ import { ChatGPTSettings } from '../components/ChatGPT';
 import { Connections } from '../components/Connections';
 import { Accounts } from '../components/Accounts';
 import { useState } from 'react';
-import { BellRing, Cpu, FolderTree, Globe, Mic, Sparkles } from 'lucide-react';
+import { Cpu, FolderTree, Globe, Mic, Sparkles } from 'lucide-react';
 import type { BreezeState } from '../lib/api';
 import type { Connection } from '../lib/connection';
-import { isSelfHostedTopic } from '../lib/notify';
+import { NotificationSettings } from '../components/Notifications';
+import { PhoneSettings } from '../components/Phone';
 import { cardClass, inputClass, primaryButton, secondaryButton } from '../components/Cards';
 
-type Save = (payload: Record<string, unknown>, message?: string) => Promise<boolean>;
+export type Save = (payload: Record<string, unknown>, message?: string) => Promise<boolean>;
 
 function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
   const s = state.settings;
@@ -186,116 +187,6 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
   );
 }
 
-function NotifySettings({ state, save, onTest }: { state: BreezeState; save: Save; onTest: () => void }) {
-  const n = state.settings.notify;
-  const [url, setUrl] = useState(n.ntfy_url);
-  const [token, setToken] = useState('');
-  const [appUrl, setAppUrl] = useState(n.app_url || '');
-  const [quietStart, setQuietStart] = useState(n.quiet_start);
-  const [quietEnd, setQuietEnd] = useState(n.quiet_end);
-  const [details, setDetails] = useState(n.include_details);
-  const validTopic = isSelfHostedTopic(url);
-  const invalidTopic = !!url.trim() && !validTopic;
-  return (
-    <section className={`${cardClass} space-y-4 p-5`}>
-      <div className="flex items-center gap-2">
-        <BellRing className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Phone notifications</h2>
-      </div>
-      <p className="text-xs text-zinc-400">
-        For phone alerts, subscribe to a topic on your own ntfy server and enter its URL below.
-        Public ntfy is disabled. Clear the URL and save to turn off phone alerts.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-zinc-400">
-          Self-hosted ntfy topic URL
-          <input
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://push.example.org/breeze"
-            aria-invalid={invalidTopic}
-            className={`${inputClass} mt-1 font-mono text-xs`}
-          />
-          {invalidTopic && <span className="text-amber-400">Enter a full topic URL on your own ntfy server.</span>}
-        </label>
-        <label className="block text-xs text-zinc-400">
-          Access token {n.has_ntfy_token ? '(saved)' : '(optional)'}
-          {n.has_ntfy_token && url.trim() !== n.ntfy_url && ' · Changing the URL clears the previous token.'}
-          <input
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder={n.has_ntfy_token ? '••••••••' : 'tk_…'}
-            className={`${inputClass} mt-1 font-mono text-xs`}
-          />
-        </label>
-        <label className="block text-xs text-zinc-400 sm:col-span-2">
-          App URL for notification tap links (optional)
-          <input
-            value={appUrl}
-            onChange={(e) => setAppUrl(e.target.value)}
-            placeholder="https://breeze.tailnet.ts.net"
-            className={`${inputClass} mt-1 font-mono text-xs`}
-          />
-        </label>
-        <div className="flex items-end gap-2 text-xs text-zinc-400">
-          <label className="block">
-            Quiet from
-            <input
-              value={quietStart}
-              onChange={(e) => setQuietStart(e.target.value)}
-              placeholder="22:00"
-              className={`${inputClass} mt-1 w-24 font-mono text-xs`}
-            />
-          </label>
-          <label className="block">
-            until
-            <input
-              value={quietEnd}
-              onChange={(e) => setQuietEnd(e.target.value)}
-              placeholder="07:00"
-              className={`${inputClass} mt-1 w-24 font-mono text-xs`}
-            />
-          </label>
-        </div>
-        <label className="flex items-center gap-2 self-end pb-2 text-xs text-zinc-300">
-          <input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} className="accent-amber-500" />
-          Include what Breeze found (off: titles only)
-        </label>
-      </div>
-      <p className="text-[11px] text-zinc-500">During quiet hours only urgent pushes (a goal needs you or stopped) get through.</p>
-      <div className="flex flex-wrap justify-end gap-2">
-        {n.has_ntfy_token && (
-          <button type="button" onClick={() => save({ notify: { clear_ntfy_token: true } }, 'Token removed')} className={secondaryButton}>
-            Remove token
-          </button>
-        )}
-        <button type="button" disabled={!validTopic || url.trim() !== n.ntfy_url || !!token.trim()} onClick={onTest} className={secondaryButton}>
-          Send test
-        </button>
-        <button
-          type="button"
-          disabled={invalidTopic}
-          onClick={async () => {
-            const notify: Record<string, unknown> = {
-              ntfy_url: url,
-              app_url: appUrl,
-              quiet_start: quietStart,
-              quiet_end: quietEnd,
-              include_details: details,
-            };
-            if (validTopic && token.trim()) notify.ntfy_token = token.trim();
-            if (await save({ notify }, 'Notifications saved')) setToken('');
-          }}
-          className={primaryButton}
-        >
-          Save
-        </button>
-      </div>
-    </section>
-  );
-}
-
 function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
   const [root, setRoot] = useState(state.settings.workspace_root);
   return (
@@ -446,31 +337,31 @@ function ConnectionSettings({ connection, onApply }: { connection: Connection; o
         <Globe className="h-4 w-4 text-amber-400" />
         <h2 className="text-base font-semibold text-zinc-100">Breeze server</h2>
       </div>
-        <p className="text-xs text-zinc-400">
-          The address of your Breeze server and its token. The token is in{' '}
-          <code className="font-mono text-zinc-300">~/.breeze/token</code> on the machine running breezed, and breezed prints a sign-in
-          link when it starts.
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <input
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="http://127.0.0.1:8787"
-            className={`${inputClass} font-mono text-xs`}
-          />
-          <input
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="Token"
-            className={`${inputClass} font-mono text-xs`}
-          />
-        </div>
-        <div className="flex justify-end">
-          <button type="button" onClick={() => onApply(url, token)} className={secondaryButton}>
-            Save and reconnect
-          </button>
-        </div>
+      <p className="text-xs text-zinc-400">
+        The address of your Breeze server and its token. The token is in{' '}
+        <code className="font-mono text-zinc-300">~/.breeze/token</code> on the machine running breezed, and breezed prints a sign-in
+        link when it starts.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="http://127.0.0.1:8787"
+          className={`${inputClass} font-mono text-xs`}
+        />
+        <input
+          type="password"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          placeholder="Token"
+          className={`${inputClass} font-mono text-xs`}
+        />
+      </div>
+      <div className="flex justify-end">
+        <button type="button" onClick={() => onApply(url, token)} className={secondaryButton}>
+          Save and reconnect
+        </button>
+      </div>
     </section>
   );
 }
@@ -627,13 +518,11 @@ export function SettingsView({
   state,
   connection,
   save,
-  testNotify,
   applyConnection,
 }: {
   state: BreezeState | null;
   connection: Connection;
   save: Save;
-  testNotify: () => void;
   applyConnection: (url: string, token: string) => void;
 }) {
   return (
@@ -643,12 +532,13 @@ export function SettingsView({
           <>
             <ModelSettings key={`model-${state.settings.provider}`} state={state} save={save} />
             <SearchSettings state={state} save={save} />
+            <PhoneSettings state={state} save={save} />
+            <NotificationSettings state={state} save={save} />
             <Connections state={state} />
             <details>
               <summary className="cursor-pointer px-1 text-sm text-zinc-300">Local calendar and mail</summary>
               <Accounts />
             </details>
-            <NotifySettings state={state} save={save} onTest={testNotify} />
             <VoiceSettings state={state} save={save} />
             <WorkerSettings state={state} save={save} />
           </>

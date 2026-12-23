@@ -35,7 +35,7 @@ When you change providers, the next request can include earlier conversation tex
 
 ### Credential storage
 
-Breeze encrypts saved OpenRouter and local model keys and the ntfy access token in `settings.json`. OAuth credentials and ChatGPT sign-in use the same key storage mechanism. The ntfy topic URL, server addresses and display names remain readable. Changing the local server or ntfy URL clears its old credential unless you supply a new one.
+Breeze encrypts saved OpenRouter and local model keys in `settings.json`. OAuth credentials and ChatGPT sign-in use the same key storage mechanism. Server addresses and display names remain readable. Changing the local server clears its old credential unless you supply a new one.
 
 On macOS, Breeze uses Keychain. On Windows, it uses Credential Manager. On Linux, unlock Secret Service and install `secret-tool`. A headless Unix service can instead set `BREEZE_CONNECTION_KEY_FILE` to an absolute path to a private file containing 32 random raw bytes, mode `0600`. Keep it outside the workspace and data directory. Use the same key and environment for the desktop and any background service.
 
@@ -132,9 +132,13 @@ A CLI working directory sets the starting folder. CLI workers and custom stdio s
 
 ### Phone notifications
 
-In **Settings → Phone notifications**, enter the direct topic URL on your own ntfy server, such as `https://push.example.org/breeze`. Use an ASCII hostname and put credentials in the access token field. Save before selecting **Send test**.
+Turn them on per device under **Settings → Notifications**. On an iPhone, add Breeze to the Home Screen first. [Set up a phone](../README.md#on-your-phone) covers both.
 
-Breeze blocks `ntfy.sh` and its subdomains for both automatic alerts and tests. It ignores old public topics and their tokens on load and drops them on the next settings save. Breeze never follows push redirects or falls back to a public topic. Check the access controls and forwarding rules on your server.
+Breeze notifies you when it needs your approval, when a goal has news and when an answer that took a while is ready. Approvals and answers in Chat stay quiet while Breeze is open on any screen. Quiet hours hold back everything that isn't urgent. The update is still in Breeze.
+
+Messages go through your browser maker's push service, such as Apple's or Google's. They are encrypted so that only your device can read them. The service still sees when a message was sent and its size. Turn off **Show what Breeze found** to send titles only. Device addresses and the signing key are in `push.json` in the data directory, readable only by you.
+
+A sign-in code works once, for ten minutes. A signed-in phone holds the same token as your computer. To sign every device out, stop Breeze, delete `~/.breeze/token` and start it again.
 
 ## Reading the morning briefing
 

@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
+	"github.com/lukemuz/breeze/internal/notify"
 	"github.com/lukemuz/luft"
 )
 
@@ -28,6 +31,46 @@ func TestConversationLinksOnlySuccessfulChanges(t *testing.T) {
 	messages, _, _, _ := e.Messages(ctx, MainSession)
 	if len(messages) != 3 || messages[0].Target != "g_123" || !messages[1].ToolError || messages[1].Target != "" || messages[2].Target != "week" {
 		t.Fatalf("wrong activity links %+v", messages)
+	}
+}
+
+func TestPushesOnlyWhenTheAppIsClosed(t *testing.T) {
+	e := newTestEngine(t)
+	pushed := make(chan notify.Message, 4)
+	e.notify = func(_ context.Context, m notify.Message) (bool, error) {
+		pushed <- m
+		return true, nil
+	}
+	defer func(d time.Duration) { longTurn = d }(longTurn)
+	ask := func(limit time.Duration) {
+		t.Helper()
+		longTurn = limit
+		e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{say("Two good fares.")}})
+		if _, err := e.SendMessage(t.Context(), MainSession, "Flights to Lisbon"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve := func() {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		_, _ = e.Approvals.Request(ctx, MainSession, "goal_create", "Watch flights", nil)
+	}
+	ask(0)
+	if m := <-pushed; m.Title != "Flights to Lisbon" || m.Body != "Two good fares." || m.Path != "/?chat=main" || m.Urgent {
+		t.Fatalf("%+v", m)
+	}
+	approve()
+	if m := <-pushed; m.Body != "Watch flights" || !m.Urgent {
+		t.Fatalf("%+v", m)
+	}
+	ask(time.Hour) // Too quick to mention.
+	_, leave := e.Subscribe()
+	ask(0)
+	approve()
+	leave()
+	time.Sleep(20 * time.Millisecond)
+	if len(pushed) != 0 {
+		t.Fatalf("%+v", <-pushed)
 	}
 }
 

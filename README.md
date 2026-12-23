@@ -66,24 +66,27 @@ Example llama.cpp server for the local option:
 
 You can change the provider, model and keys later in Settings. Before saving credentials or upgrading an installation that has saved keys, [set up the keyring](docs/guide.md#credential-storage).
 
-### Phone notifications
+### On your phone
 
-Phone alerts are optional and require a self-hosted ntfy server. Subscribe to a topic on your
-server, enter its full URL in **Settings → Phone notifications**, and save. You can add an access
-token, set quiet hours and choose whether alerts include details. Clear the URL to turn off pushes.
+Breeze installs on an iPhone (iOS 16.4 or later) or Android phone from the browser, with no app store. [Tailscale](https://tailscale.com/download) gives it a private HTTPS address that only your own devices can reach.
 
-Breeze ignores previously saved public ntfy topics. Goal updates still appear in Breeze.
+1. On the computer that runs Breeze, install Tailscale and sign in. These commands also work on Arch and Omarchy.
 
-### Other devices (Tailscale)
+   ```bash
+   curl -fsSL https://tailscale.com/install.sh | sh
+   sudo tailscale up
+   sudo tailscale serve --bg 8787
+   ```
 
-```bash
-./bin/breezed -static ui/dist
-tailscale serve https / http://127.0.0.1:8787
-```
+   The last command may print a link for turning on HTTPS. Open it, then run the command again. The address keeps working after a restart.
+2. Install Tailscale on your phone and sign in with the same account.
+3. In Breeze on the computer, open **Settings → Phone → Set up a phone** and scan the code with your phone's camera.
+4. On an iPhone, follow the steps to add Breeze to your Home Screen and open it from there. If it asks for a code, enter the one shown.
+5. Choose **Turn on** when Breeze offers notifications.
 
-Open `https://<machine>.<tailnet>.ts.net/#token=<contents of ~/.breeze/token>` on your phone. If you
-serve the UI from somewhere else or your proxy rewrites the Host header, pass the browser origin to
-`breezed` with `-allow-origin https://<machine>.<tailnet>.ts.net`. Breeze ignores `X-Forwarded-Host` for origin checks.
+Breeze must be running for the phone to reach it. To keep it running while you're logged out, also run `loginctl enable-linger`.
+
+Using your own HTTPS proxy instead? Enter its address under **Settings → Phone → Use a different address**. If the proxy rewrites the Host header, start `breezed` with `-allow-origin https://<address>`. Breeze ignores `X-Forwarded-Host` for origin checks.
 
 ## Pick up a project in Chat
 

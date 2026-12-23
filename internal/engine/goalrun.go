@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -276,26 +275,20 @@ func (e *Engine) onGoalEvent(ev goals.Event) {
 	}
 
 	var title, body string
-	tags := []string{}
 	switch {
 	case ev.Goal.Status == goals.StatusWaiting:
 		title, body = ev.Goal.Title+" needs approval", ev.Run.Summary
-		tags = append(tags, "question")
 	case ev.Goal.Status == goals.StatusFailed:
 		title, body = ev.Goal.Title+" stopped", ev.Run.Summary
-		tags = append(tags, "warning")
 	case ev.Run.Outcome == goals.OutcomeNeedsUser:
 		title, body = ev.Goal.Title+" needs you", ev.Run.Question
 		if ev.Run.Summary != "" {
 			body = ev.Run.Summary + "\n\n**Question:** " + ev.Run.Question
 		}
-		tags = append(tags, "question")
 	case ev.Run.Outcome == goals.OutcomeDone:
 		title, body = ev.Goal.Title+" is done", ev.Run.Summary
-		tags = append(tags, "white_check_mark")
 	case ev.Run.Outcome == goals.OutcomeBlocked:
 		title, body = ev.Goal.Title+" is blocked", ev.Run.Summary
-		tags = append(tags, "construction")
 	default:
 		title, body = ev.Goal.Title, ev.Run.Summary
 	}
@@ -313,13 +306,7 @@ func (e *Engine) onGoalEvent(ev goals.Event) {
 	if ev.Goal.PrivateContext() {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if _, err := e.Notify.Send(ctx, notify.Message{Title: title, Body: body, Urgent: ev.Urgent, Tags: tags, Path: "/?goal=" + ev.Goal.ID}); err != nil {
-			log.Printf("breezed: notify: %v", err)
-		}
-	}()
+	e.push(notify.Message{Title: title, Body: body, Urgent: ev.Urgent, Path: "/?goal=" + ev.Goal.ID})
 }
 
 // DeleteGoal removes a goal and hides its inbox cards.

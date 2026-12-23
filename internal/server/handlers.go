@@ -17,7 +17,6 @@ import (
 	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
 	"github.com/lukemuz/breeze/internal/memory"
-	"github.com/lukemuz/breeze/internal/notify"
 	"github.com/lukemuz/breeze/internal/workers"
 )
 
@@ -398,18 +397,4 @@ func (s *Server) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.engine.NotesChanged()
 	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
-}
-
-func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	if err := s.engine.Notify.Test(ctx); err != nil {
-		status := http.StatusBadGateway
-		if errors.Is(err, notify.ErrNotConfigured) {
-			status = http.StatusBadRequest
-		}
-		writeError(w, status, err.Error())
-		return
-	}
-	writeOK(w, http.StatusOK, nil)
 }

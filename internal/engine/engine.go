@@ -6,7 +6,9 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"sync"
 	"time"
@@ -91,6 +93,7 @@ type Engine struct {
 	catalog     modelCatalog
 	Inbox       *inbox.Store
 	Notify      *notify.Service
+	notify      func(context.Context, notify.Message) (bool, error)
 	Chats       *chats.Store
 
 	// WebTransport is used by the model's web_fetch tool. It refuses
@@ -162,7 +165,9 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 		return nil, err
 	}
 	e.Inbox = inboxStore
-	e.Notify = notify.New(func() config.NotifySettings { return e.Settings.Get().Notify })
+	if e.Notify, err = notify.New(dataDir, func() config.NotifySettings { return e.Settings.Get().Notify }); err != nil {
+		return nil, err
+	}
 
 	e.Approvals = approvals.NewBroker(func(item approvals.Item) {
 		e.publish(WireEvent{
@@ -172,7 +177,11 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 			Text:      item.Title,
 			Detail:    string(item.Status),
 		})
+		if item.Status == approvals.StatusPending && item.SessionID != "" && !e.watched() {
+			e.push(notify.Message{Title: "Breeze needs your OK", Body: item.Title, Urgent: true, Path: chatPath(item.SessionID)})
+		}
 	})
+	e.notify = e.Notify.Send
 	e.Workers = workers.OpenManager(dataDir, e.onJobChange)
 	e.Runner = goals.NewRunner(goalStore, e.executeGoal, e.onGoalEvent)
 
@@ -219,6 +228,27 @@ func (e *Engine) Subscribe() (<-chan WireEvent, func()) {
 		delete(e.subs, ch)
 		e.mu.Unlock()
 	}
+}
+
+// watched reports whether the app is open in front of someone. The app only
+// stays connected while it is on screen.
+func (e *Engine) watched() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.subs) > 0
+}
+
+func chatPath(session string) string { return "/?chat=" + url.QueryEscape(session) }
+
+// push notifies the user's devices in the background.
+func (e *Engine) push(m notify.Message) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if _, err := e.notify(ctx, m); err != nil {
+			log.Printf("breezed: notify: %v", err)
+		}
+	}()
 }
 
 // publish fans an event out to subscribers. Slow subscribers drop events;

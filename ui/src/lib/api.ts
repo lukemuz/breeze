@@ -74,6 +74,21 @@ export interface ModelOption extends ModelChoice {
   created?: number;
 }
 
+export interface PushDevice {
+  id: string;
+  name: string;
+  added: string;
+}
+
+export interface PhoneSetup {
+  setup: 'install' | 'signin' | 'serve' | 'ready';
+  address: string;
+  port: string;
+  signed_in: boolean;
+  push_key: string;
+  devices: PushDevice[];
+}
+
 export interface MessageVersions {
   ids: string[];
   current: number;
@@ -398,8 +413,6 @@ export interface PublicSettings {
   workspace_root: string;
   companion_name: string;
   notify: {
-    ntfy_url: string;
-    has_ntfy_token: boolean;
     app_url: string;
     include_details: boolean;
     quiet_start: string;
@@ -608,6 +621,24 @@ export class BreezeClient {
   }
   restoreArchive(id: string): Promise<{ thread: ChatThread }> {
     return this.post(`/api/chat/archives/${encodeURIComponent(id)}/restore`);
+  }
+
+  // Phone and notifications
+  phone(): Promise<PhoneSetup> {
+    return this.request('/api/phone');
+  }
+  phoneCode(): Promise<{ code: string; expires: string; link: string; qr: string }> {
+    return this.post('/api/phone/code');
+  }
+  /** Needs no token. Trades a code from another device for one. */
+  pair(code: string): Promise<{ token: string }> {
+    return this.post('/api/pair', { code });
+  }
+  addPush(name: string, subscription: PushSubscriptionJSON): Promise<PushDevice> {
+    return this.post('/api/push', { name, subscription });
+  }
+  removePush(id: string): Promise<{ ok: boolean }> {
+    return this.request('/api/push/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
   // Today

@@ -9,75 +9,6 @@ import (
 	"testing"
 )
 
-func TestLegacyPublicTopicDisabled(t *testing.T) {
-	for _, format := range []string{"plaintext", "sealed"} {
-		t.Run(format, func(t *testing.T) {
-			dir := t.TempDir()
-			key := filepath.Join(t.TempDir(), "vault")
-			t.Setenv("BREEZE_CONNECTION_KEY_FILE", key)
-			if err := os.WriteFile(key, make([]byte, 32), 0600); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(dir, "settings.json")
-			old := Default(dir)
-			old.LocalAPIKey = "keep"
-			old.Notify = NotifySettings{NtfyURL: "https://NTFY.SH.:443/old-topic", NtfyToken: "old-token", QuietStart: "22:00", AppURL: "https://breeze.example.org"}
-			if format == "sealed" {
-				// Simulate an older writer, before validation on Update.
-				st := Store{path: path, settings: old}
-				if err := st.saveLocked(); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				raw, err := json.Marshal(old)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, raw, 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			st, err := OpenStore(dir, dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s := st.Get()
-			want := old.Notify
-			want.NtfyURL, want.NtfyToken = "", ""
-			if s.Notify != want || s.LocalAPIKey != "keep" || s.Public().Notify.HasNtfyToken || s.Public().Notify.NtfyURL != "" {
-				t.Fatal("legacy topic still enabled or unrelated settings changed")
-			}
-			if _, err := st.Update(func(s *Settings) { s.CompanionName = "Test" }); err != nil {
-				t.Fatal(err)
-			}
-			raw, err := os.ReadFile(path)
-			if err != nil || bytes.Contains(raw, []byte("old-topic")) {
-				t.Fatal("legacy topic persisted after save", err)
-			}
-			st, err = OpenStore(dir, dir)
-			if err != nil || st.Get().Notify != want || st.Get().LocalAPIKey != "keep" {
-				t.Fatal("unexpected settings after reopen", err)
-			}
-		})
-	}
-}
-
-func TestUnknownLegacyTopicIsInactiveButPreserved(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(path, []byte(`{"notify":{"ntfy_url":"topic-only"}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	st, err := OpenStore(dir, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := st.Update(func(s *Settings) { s.CompanionName = "Test" })
-	if err != nil || s.Notify.NtfyURL != "topic-only" || s.Public().Notify.NtfyURL != "" {
-		t.Fatal("unexpected legacy topic handling", err)
-	}
-}
-
 func TestSealedMigrationAndRollback(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(t.TempDir(), "vault")
@@ -100,7 +31,8 @@ func TestSealedMigrationAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := secrets{OpenRouter: "private-router", Local: "private-local", Ntfy: "private-ntfy"}
+	// Notifications once went through ntfy. Its old settings are ignored.
+	want := secrets{OpenRouter: "private-router", Local: "private-local"}
 	raw, err := os.ReadFile(path)
 	if err != nil || bytes.Contains(raw, []byte("private-")) || !bytes.Contains(raw, []byte("sealed")) {
 		t.Fatal("credentials not sealed", err)
@@ -110,12 +42,12 @@ func TestSealedMigrationAndRollback(t *testing.T) {
 		t.Fatal("public projection exposed credentials")
 	}
 	s, err = OpenStore(dir, "")
-	if err != nil || s.Get().secrets() != want || s.Get().Notify.NtfyURL != "https://push.example.org/breeze" {
+	if err != nil || s.Get().secrets() != want {
 		t.Fatal("could not reopen", err)
 	}
 	before := s.Get()
 	s.path = filepath.Join(dir, "missing", "settings.json")
-	_, err = s.Update(func(v *Settings) { v.Notify.NtfyToken = "other"; delete(v.Workers, "codex"); v.Provider = ProviderMock })
+	_, err = s.Update(func(v *Settings) { v.LocalAPIKey = "other"; delete(v.Workers, "codex"); v.Provider = ProviderMock })
 	if err == nil || !reflect.DeepEqual(before, s.Get()) {
 		t.Fatal("failed update did not roll back", err)
 	}
@@ -126,7 +58,7 @@ func TestSealedMigrationAndRollback(t *testing.T) {
 	if _, err = OpenStore(dir, ""); err == nil {
 		t.Fatal("wrong key accepted")
 	}
-	if _, err = s.Update(func(v *Settings) { v.OpenRouterAPIKey = ""; v.LocalAPIKey = ""; v.Notify.NtfyToken = "" }); err != nil {
+	if _, err = s.Update(func(v *Settings) { v.OpenRouterAPIKey = ""; v.LocalAPIKey = "" }); err != nil {
 		t.Fatal(err)
 	}
 	if next, err := OpenStore(dir, ""); err != nil || next.Get().secrets() != (secrets{}) {

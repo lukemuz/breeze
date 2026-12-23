@@ -78,7 +78,7 @@ func main() {
 			extra = append(extra, o)
 		}
 	}
-	srv, err := server.New(eng, server.Options{Token: tok, StaticFS: staticFS, AllowedOrigins: extra})
+	srv, err := server.New(eng, server.Options{Token: tok, StaticFS: staticFS, AllowedOrigins: extra, Addr: listener.Addr().String()})
 	if err != nil {
 		log.Fatalf("breezed: %v", err)
 	}

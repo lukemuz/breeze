@@ -9,9 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -113,68 +111,15 @@ type PublicVoice struct {
 	AutoSend     bool   `json:"auto_send"`
 }
 
-// NotifySettings configures push notifications (ntfy) for goals and approvals.
+// NotifySettings controls push notifications and how phones reach Breeze.
 type NotifySettings struct {
-	// NtfyURL is a full topic URL on a self-hosted ntfy server.
-	NtfyURL string `json:"ntfy_url"`
-	// NtfyToken is an optional access token for protected topics.
-	NtfyToken string `json:"ntfy_token,omitempty"`
-	// AppURL is an optional base URL (e.g. your Tailscale URL) for notification deep links.
-	AppURL string `json:"app_url,omitempty"`
-	// IncludeDetails sends goal summaries in the notification body. When false only titles are sent.
+	// AppURL is the HTTPS address phones use. Empty means Tailscale's.
+	AppURL string `json:"app_url"`
+	// IncludeDetails puts what Breeze found in the notification. When false only titles are sent.
 	IncludeDetails bool `json:"include_details"`
-	// QuietStart and QuietEnd ("22:00", "07:00") suppress non-urgent pushes; empty disables quiet hours.
+	// QuietStart and QuietEnd ("22:00", "07:00") hold back pushes that are not urgent. Empty disables quiet hours.
 	QuietStart string `json:"quiet_start"`
 	QuietEnd   string `json:"quiet_end"`
-}
-
-var errPublicNtfy = errors.New("public ntfy is disabled, use a self-hosted server")
-
-// ParseNtfyTopic checks the destination both when configuring and when sending.
-// An empty URL disables pushes. Only accept ASCII hosts so HTTP's IDNA
-// conversion cannot turn a different spelling into the public service.
-func ParseNtfyTopic(raw string) (*url.URL, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, errors.New("enter a self-hosted ntfy topic URL using http or https")
-	}
-	host := strings.TrimRight(strings.ToLower(u.Hostname()), ".")
-	if host == "" || strings.ContainsFunc(host, func(r rune) bool { return r > 127 }) {
-		return nil, errors.New("use an ASCII hostname for the self-hosted ntfy server")
-	}
-	if host == "ntfy.sh" || strings.HasSuffix(host, ".ntfy.sh") {
-		return nil, errPublicNtfy
-	}
-	if u.User != nil {
-		return nil, errors.New("use the ntfy access token field instead of credentials in the URL")
-	}
-	u.Path = strings.TrimRight(u.Path, "/")
-	if topic := path.Base(u.Path); topic == "." || topic == ".." {
-		return nil, errors.New("include a topic in the self-hosted ntfy URL")
-	}
-	return u, nil
-}
-
-// Drop known public topics and their tokens together. Leave other unrecognized
-// legacy settings on disk until the user edits them.
-func (n *NotifySettings) disablePublicTopic() {
-	if _, err := ParseNtfyTopic(n.NtfyURL); err == errPublicNtfy {
-		n.NtfyURL, n.NtfyToken = "", ""
-	}
-}
-
-// PublicNotify is the redacted notification view.
-type PublicNotify struct {
-	NtfyURL        string `json:"ntfy_url"`
-	HasNtfyToken   bool   `json:"has_ntfy_token"`
-	AppURL         string `json:"app_url"`
-	IncludeDetails bool   `json:"include_details"`
-	QuietStart     string `json:"quiet_start"`
-	QuietEnd       string `json:"quiet_end"`
 }
 
 // PublicSettings is the redacted view safe to expose over HTTP/UI.
@@ -191,7 +136,7 @@ type PublicSettings struct {
 	WorkspaceRoot       string                  `json:"workspace_root"`
 	Workers             map[string]WorkerConfig `json:"workers"`
 	CompanionName       string                  `json:"companion_name"`
-	Notify              PublicNotify            `json:"notify"`
+	Notify              NotifySettings          `json:"notify"`
 	Voice               PublicVoice             `json:"voice"`
 	Search              PublicSearch            `json:"search"`
 }
@@ -252,9 +197,6 @@ func (s Settings) EffectiveOpenRouterKey() string {
 
 // Public strips secret material before sending to clients.
 func (s Settings) Public() PublicSettings {
-	if _, err := ParseNtfyTopic(s.Notify.NtfyURL); err != nil {
-		s.Notify.NtfyURL, s.Notify.NtfyToken = "", ""
-	}
 	workersCopy := make(map[string]WorkerConfig, len(s.Workers))
 	for k, v := range s.Workers {
 		workersCopy[k] = v
@@ -272,14 +214,7 @@ func (s Settings) Public() PublicSettings {
 		WorkspaceRoot:       s.WorkspaceRoot,
 		Workers:             workersCopy,
 		CompanionName:       s.CompanionName,
-		Notify: PublicNotify{
-			NtfyURL:        s.Notify.NtfyURL,
-			HasNtfyToken:   s.Notify.NtfyToken != "",
-			AppURL:         s.Notify.AppURL,
-			IncludeDetails: s.Notify.IncludeDetails,
-			QuietStart:     s.Notify.QuietStart,
-			QuietEnd:       s.Notify.QuietEnd,
-		},
+		Notify:              s.Notify,
 		Voice: PublicVoice{
 			STTBaseURL:   s.Voice.STTBaseURL,
 			STTModel:     s.Voice.STTModel,
@@ -306,10 +241,10 @@ type diskSettings struct {
 	Sealed []byte `json:"sealed,omitempty"`
 }
 
-type secrets struct{ OpenRouter, Local, Ntfy, STT, Brave string }
+type secrets struct{ OpenRouter, Local, STT, Brave string }
 
 func (s Settings) secrets() secrets {
-	return secrets{s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken, s.Voice.STTAPIKey, s.Search.BraveAPIKey}
+	return secrets{s.OpenRouterAPIKey, s.LocalAPIKey, s.Voice.STTAPIKey, s.Search.BraveAPIKey}
 }
 
 func unlock(id string, create bool) (cipher.AEAD, error) {
@@ -362,9 +297,8 @@ func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
 		if err != nil || json.Unmarshal(raw, &keys) != nil {
 			return nil, errors.New("could not unlock saved settings credentials")
 		}
-		s.OpenRouterAPIKey, s.LocalAPIKey, s.Notify.NtfyToken, s.Voice.STTAPIKey, s.Search.BraveAPIKey = keys.OpenRouter, keys.Local, keys.Ntfy, keys.STT, keys.Brave
+		s.OpenRouterAPIKey, s.LocalAPIKey, s.Voice.STTAPIKey, s.Search.BraveAPIKey = keys.OpenRouter, keys.Local, keys.STT, keys.Brave
 	}
-	s.Notify.disablePublicTopic()
 	if s.Workers == nil {
 		s.Workers = Default(workspaceRoot).Workers
 	}
@@ -402,7 +336,6 @@ func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 	prev := s.settings
 	s.settings.Workers = maps.Clone(prev.Workers)
 	fn(&s.settings)
-	s.settings.Notify.disablePublicTopic()
 	if err := s.saveLocked(); err != nil {
 		s.settings = prev
 		return Settings{}, err
@@ -418,7 +351,7 @@ func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 func (s *Store) saveLocked() error {
 	disk := diskSettings{Settings: s.settings}
 	keys := disk.secrets()
-	disk.OpenRouterAPIKey, disk.LocalAPIKey, disk.Notify.NtfyToken, disk.Voice.STTAPIKey, disk.Search.BraveAPIKey = "", "", "", "", ""
+	disk.OpenRouterAPIKey, disk.LocalAPIKey, disk.Voice.STTAPIKey, disk.Search.BraveAPIKey = "", "", "", ""
 	if keys != (secrets{}) {
 		if s.cipher == nil {
 			id := rand.Text()

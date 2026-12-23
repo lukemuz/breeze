@@ -14,6 +14,7 @@ import (
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/memory"
+	"github.com/lukemuz/breeze/internal/notify"
 	"github.com/lukemuz/luft"
 )
 
@@ -172,6 +173,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if err != nil {
 		return ChatMessage{}, err
 	}
+	started := time.Now()
 	turnCtx, cancel := context.WithCancel(ctx)
 	turn := &chatTurn{cancel: cancel, activity: "Thinking…", outside: len(req.Attachments) > 0}
 	e.mu.Lock()
@@ -348,8 +350,19 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	e.publish(WireEvent{Type: "turn_done", SessionID: sessionID, Text: reply.Body})
+	if reply.Body != "" && time.Since(started) >= longTurn && !e.watched() {
+		title := "Your answer is ready"
+		if c, err := e.chat(context.WithoutCancel(turnCtx), sessionID); err == nil && c.Name() != "" {
+			title = c.Name()
+		}
+		e.push(notify.Message{Title: title, Body: oneLine(reply.Body, 200), Path: chatPath(sessionID)})
+	}
 	return reply, nil
 }
+
+// longTurn is how long an answer takes before someone who left the app is
+// told that it is ready. A variable for tests.
+var longTurn = 20 * time.Second
 
 // turnBase is the conversation a turn answers, up to the user's message.
 type turnBase struct {

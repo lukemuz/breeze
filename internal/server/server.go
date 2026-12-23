@@ -12,11 +12,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/engine"
+	"github.com/lukemuz/breeze/internal/phone"
 )
 
 // DefaultAllowedOrigins are the browser origins allowed to call the API.
@@ -34,6 +36,10 @@ type Options struct {
 	// AllowedOrigins are extra browser origins (e.g. a Tailscale URL) beyond
 	// DefaultAllowedOrigins and same-origin.
 	AllowedOrigins []string
+	// Addr is the listen address, used to check that Tailscale points here.
+	Addr string
+	// Tailscale replaces the tailscale command in tests.
+	Tailscale phone.Run
 }
 
 // Server serves the breezed HTTP + WebSocket API and optional web UI.
@@ -43,6 +49,10 @@ type Server struct {
 	staticFS fs.FS
 	origins  map[string]bool
 	mux      *http.ServeMux
+
+	port      string
+	tailscale phone.Run
+	codes     phone.Codes
 }
 
 // ErrNoToken is returned when Options.Token is empty.
@@ -63,7 +73,10 @@ func New(eng *engine.Engine, opts Options) (*Server, error) {
 		staticFS: opts.StaticFS,
 		origins:  map[string]bool{},
 		mux:      http.NewServeMux(),
+
+		tailscale: opts.Tailscale,
 	}
+	_, s.port, _ = net.SplitHostPort(opts.Addr)
 	for _, o := range append(append([]string{}, DefaultAllowedOrigins...), opts.AllowedOrigins...) {
 		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
 			s.origins[strings.ToLower(o)] = true
@@ -88,7 +101,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		if r.URL.Path != "/api/health" && !s.authorized(r) {
+		if r.URL.Path != "/api/health" && r.URL.Path != "/api/pair" && !s.authorized(r) {
 			writeError(w, http.StatusUnauthorized, "unauthorized: missing or wrong token")
 			return
 		}
@@ -205,16 +218,27 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/settings", s.handleSettingsUpdate)
 	m.HandleFunc("PUT /api/settings", s.handleSettingsUpdate)
 	m.HandleFunc("POST /api/notify/test", s.handleNotifyTest)
+	m.HandleFunc("GET /api/phone", s.handlePhone)
+	m.HandleFunc("POST /api/phone/code", s.handlePhoneCode)
+	m.HandleFunc("POST /api/pair", s.handlePair)
+	m.HandleFunc("POST /api/push", s.handlePush)
+	m.HandleFunc("DELETE /api/push/{id}", s.handlePush)
 
 	if s.staticFS != nil {
 		fileServer := http.FileServer(http.FS(s.staticFS))
 		m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 			clean := strings.TrimPrefix(r.URL.Path, "/")
+			// Recheck pages, or an installed app keeps running an old version.
+			w.Header().Set("Cache-Control", "no-cache")
 			if clean == "" {
 				fileServer.ServeHTTP(w, r)
 				return
 			}
 			if _, err := fs.Stat(s.staticFS, clean); err == nil {
+				if strings.HasPrefix(clean, "assets/") {
+					// Vite names each asset after its content.
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
