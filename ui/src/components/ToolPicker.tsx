@@ -14,7 +14,16 @@ export function ToolPicker({
   change: (ids: string[]) => void;
   disabled?: boolean;
 }) {
-  const { state } = useWorkspace();
+  const { state, client, notify, refresh } = useWorkspace();
+  const allowed = state?.chat_allowed ?? [];
+  const askAgain = async (id: string) => {
+    try {
+      await client.askAgain(state?.session_id ?? '', id);
+    } catch (err) {
+      notify(errorMessage(err, 'Could not change this'));
+    }
+    refresh();
+  };
   const servers = state?.mcp?.filter((s) => s.tools.length) || [];
   if (!servers.length && !value.length) return null;
   const missing = value.filter((id) => !servers.some((s) => s.tools.some((t) => t.id === id)));
@@ -36,8 +45,8 @@ export function ToolPicker({
       </summary>
       <fieldset disabled={disabled} className="max-h-[32vh] space-y-2 overflow-auto py-2">
         <p>
-          Selected reads can run in this conversation, also when it keeps going on its own. Other calls need approval each time. The model receives
-          the results. Leaving Chat restores your default connections.
+          Selected reads can run in this conversation, also when it keeps going on its own. Breeze asks before it uses the others, unless you
+          always allow one here. The model receives the results. Leaving Chat restores your default connections.
         </p>
         {missing.length > 0 && (
           <button type="button" className={secondaryButton} onClick={() => change(value.filter((id) => !missing.includes(id)))}>
@@ -62,7 +71,19 @@ export function ToolPicker({
               />
               <span className="min-w-0 break-words">
                 <span className="text-zinc-200">{s.remote ? t.name.replaceAll('_', ' ') : t.name}</span> ·{' '}
-                {t.read_only ? 'read' : 'ask first'}
+                {t.read_only ? 'read' : allowed.includes(t.id) ? 'always allowed here' : 'ask first'}
+                {!t.read_only && allowed.includes(t.id) && (
+                  <button
+                    type="button"
+                    className="ml-2 text-amber-300"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void askAgain(t.id);
+                    }}
+                  >
+                    Ask again
+                  </button>
+                )}
                 {!s.remote && t.description && <span className="mt-0.5 block">{t.description}</span>}
               </span>
             </label>

@@ -35,6 +35,7 @@ import (
 type ChatMessage struct {
 	Suggestion *Suggestion     `json:"suggestion,omitempty"`
 	Remembered []memory.Change `json:"remembered,omitempty"`
+	Saved      []SavedChange   `json:"saved,omitempty"`
 	Model      *ModelChoice    `json:"model,omitempty"`
 	// Versions are the wordings of this user message, oldest first. Replies
 	// are the answers to it, each named by its first message.
@@ -48,6 +49,16 @@ type ChatMessage struct {
 	Target      string           `json:"target,omitempty"`
 	ToolError   bool             `json:"tool_error,omitempty"`
 	CreatedAt   string           `json:"created_at"`
+}
+
+// SavedChange is something a reply changed, shown with an Undo.
+type SavedChange struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Action string `json:"action"`
+	Target string `json:"target"`
+	Title  string `json:"title"`
+	Undone bool   `json:"undone,omitempty"`
 }
 
 // Versions lets the user flip between an edited or retried message's versions.

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lukemuz/breeze/internal/chatgpt"
 	"github.com/lukemuz/breeze/internal/config"
@@ -310,15 +309,7 @@ func TestEditMessage(t *testing.T) {
 
 func TestEditRefusesToUndoActions(t *testing.T) {
 	e, ctx := newTestEngine(t), t.Context()
-	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{call("artifact_write", "g", map[string]string{"title": ""}), say("ok")}})
-	go func() {
-		for ctx.Err() == nil {
-			for _, p := range e.Approvals.ListPending() {
-				e.Approvals.Resolve(p.ID, true)
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
+	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{call("artifact_write", "g", map[string]string{"slug": "bikes", "title": "Bikes", "html": "x"}), say("ok")}})
 	if _, err := e.SendMessage(ctx, MainSession, "make a dashboard"); err != nil {
 		t.Fatal(err)
 	}

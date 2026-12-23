@@ -235,7 +235,7 @@ func TestRetryNeverRepeatsAnAction(t *testing.T) {
 			t.Errorf("%s should be repeatable", name)
 		}
 	}
-	for _, name := range []string{"notebook_propose", "artifact_write", "delegate_claude", "mcp_gmail_create_draft", "unknown"} {
+	for _, name := range []string{"notebook_save", "notebook_propose", "artifact_write", "delegate_claude", "mcp_gmail_create_draft", "unknown"} {
 		if err := retryable(call(name), tools); err == nil {
 			t.Errorf("%s would run twice", name)
 		}

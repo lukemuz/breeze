@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, ChevronDown, ChevronRight, ShieldAlert, Square, X } from 'lucide-react';
 import type { ApprovalItem, JobItem } from '../lib/api';
 import type { JobReport } from '../lib/chat';
-import { formatApprovalDetail, relativeTime } from '../lib/format';
+import { argumentRows, formatApprovalDetail, relativeTime } from '../lib/format';
 import { Markdown } from './Markdown';
 
 export function ApprovalCard({
@@ -12,28 +12,26 @@ export function ApprovalCard({
 }: {
   item: ApprovalItem;
   busy: boolean;
-  onResolve: (id: string, approved: boolean, edit?: string) => void;
+  onResolve: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
 }) {
   const [edit, setEdit] = useState<string>();
   const note = item.editor === 'note' ? JSON.parse(item.detail) : undefined;
   const follow = item.tool === 'follow_up';
+  const rows = item.editor === 'json' ? argumentRows(item.detail) : [];
   const worker = item.editor === 'prompt' ? JSON.parse(item.detail) : undefined;
   return (
     <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] p-4 shadow-lg shadow-black/20">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-amber-300">
           <ShieldAlert className="h-4 w-4" />
-          <span>
-            {follow ? 'Breeze suggests' : 'Approval needed · '}
-            {follow ? '' : note ? 'Notebook' : item.tool.startsWith('mcp_') ? 'External tool' : item.tool.replace(/^delegate_/, '').replaceAll('_', ' ')}
-          </span>
+<span>{follow ? 'Breeze suggests' : 'Needs your OK'}</span>
         </div>
         <span className="text-xs text-zinc-500">{relativeTime(item.created_at)}</span>
       </div>
-      <p className="mt-1.5 text-sm font-medium text-zinc-100">{item.title}</p>
+      <p className="mt-1.5 text-sm font-medium text-zinc-100">{rows.length ? item.title.replaceAll('_', ' ') : item.title}</p>
       {note && (
         <div className="mt-2 text-xs leading-relaxed text-zinc-300">
-          <p>{note.project ? note.project + ' · ' : ''}Chats can look this note up</p>
+          <p>{note.project ? note.project + ' · ' : ''}This reply used outside sources, so check the text first.</p>
           {note.before && (
             <>
               <p className="mt-2 text-zinc-400">Current text</p>
@@ -58,13 +56,54 @@ export function ApprovalCard({
         </label>
       ) : (
         !follow && (
-          <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-zinc-800/80 bg-[#0d0e11]/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
-            {item.tool.startsWith('delegate_') ? formatApprovalDetail(item.detail) : (note?.text ?? item.detail)}
+          <div className="mt-2 max-h-32 overflow-y-auto sm:max-h-56 rounded-xl border border-zinc-800/80 bg-[#0d0e11]/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
+            {rows.length ? (
+              <dl className="space-y-2">
+                {rows.map((r) => (
+                  <div key={r.name}>
+                    <dt className="text-zinc-500">{r.name}</dt>
+                    <dd className="break-words text-zinc-200">{r.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : item.tool.startsWith('delegate_') ? (
+              formatApprovalDetail(item.detail)
+            ) : (
+              (note?.text ?? item.detail)
+            )}
           </div>
         )
       )}
       {follow && <p className="mt-1 text-xs text-zinc-400">It would look again on its own and write here when something matters. You can stop it anytime.</p>}
+      {item.can_always && edit === undefined && (
+        <p className="mt-2 text-xs text-zinc-500">
+          “Always” also covers this chat while you’re away. Change it under the message box.
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || (edit !== undefined && !edit.trim() && !note?.before)}
+          onClick={() => onResolve(item.id, true, edit)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+        >
+          <Check className="h-3.5 w-3.5" />
+          {follow ? 'Keep going' : edit !== undefined ? 'Allow with edits' : item.can_always ? 'Allow once' : 'Allow'}
+        </button>
+        {item.can_always && edit === undefined && (
+          <button type="button" className={secondaryButton} disabled={busy} onClick={() => onResolve(item.id, true, undefined, true)}>
+            Always in this chat
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onResolve(item.id, false)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
+        >
+          <X className="h-3.5 w-3.5" />
+          {follow ? 'No thanks' : 'Don’t allow'}
+        </button>
         {item.editor && (
           <button
             type="button"
@@ -75,24 +114,6 @@ export function ApprovalCard({
             {edit === undefined ? 'Edit' : 'Revert'}
           </button>
         )}
-        <button
-          type="button"
-          disabled={busy || (edit !== undefined && !edit.trim())}
-          onClick={() => onResolve(item.id, true, edit)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
-        >
-          <Check className="h-3.5 w-3.5" />
-          {follow ? 'Keep going' : edit === undefined ? 'Approve' : 'Approve edits'}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onResolve(item.id, false)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
-        >
-          <X className="h-3.5 w-3.5" />
-          {follow ? 'No thanks' : 'Deny'}
-        </button>
       </div>
     </div>
   );

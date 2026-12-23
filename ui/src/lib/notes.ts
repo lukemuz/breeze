@@ -4,7 +4,7 @@ export type Sharing = 'always' | 'general' | 'private' | 'local';
 
 export const sharingOptions: { id: Sharing; label: string; hint: string }[] = [
   { id: 'private', label: 'Only when I attach it', hint: 'Breeze sees this note only in chats you attach it to.' },
-  { id: 'general', label: 'When it’s relevant', hint: 'Any chat can look this note up and suggest changes to it.' },
+  { id: 'general', label: 'When it’s relevant', hint: 'Any chat can look this note up and change it.' },
   { id: 'always', label: 'In every chat', hint: 'Every chat reads the whole note, whichever model you use. Best for short notes.' },
   { id: 'local', label: 'Never', hint: 'No chat can read this note, even if you attach it.' },
 ];

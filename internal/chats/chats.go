@@ -49,6 +49,8 @@ type Options struct {
 	Condensed Condensed `json:"condensed,omitzero"`
 	// Offered lists suggestions already made, so they are not repeated.
 	Offered []string `json:"offered,omitempty"`
+	// Allowed lists the connected tools that may act here without asking.
+	Allowed []string `json:"allowed,omitempty"`
 	// Unread is set when Breeze adds something while the user is away.
 	Unread bool    `json:"unread,omitempty"`
 	Follow *Follow `json:"follow,omitempty"`
@@ -114,8 +116,29 @@ type Details struct {
 	Model      *config.ModelChoice `json:"model,omitempty"`
 	Suggestion *Suggestion         `json:"suggestion,omitempty"`
 	Remembered []memory.Change     `json:"remembered,omitempty"`
+	// Saved are the changes this reply made to notes and dashboards.
+	Saved []Saved `json:"saved,omitempty"`
 	// Surfaces links tool calls to the notes they opened.
 	Surfaces map[string]string `json:"surfaces,omitempty"`
+}
+
+// Saved is one change Breeze made that can be undone.
+type Saved struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`   // "note" or "dashboard"
+	Action string `json:"action"` // "Created", "Added to" or "Changed"
+	Target string `json:"target"`
+	Title  string `json:"title"`
+	// Surface is the part of a dashboard that changed, "html" or "data".
+	Surface string `json:"surface,omitempty"`
+	// Before and After name the versions around the change. Before is empty
+	// for something new.
+	Before string `json:"before,omitempty"`
+	After  string `json:"after"`
+	// Old and New are the text that a note change replaced and added.
+	Old    string `json:"old,omitempty"`
+	New    string `json:"new,omitempty"`
+	Undone bool   `json:"undone,omitempty"`
 }
 
 // Suggestion is an optional save offered under a reply.

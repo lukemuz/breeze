@@ -134,8 +134,6 @@ function ScopedFrame({ client, slug, title, rev }: FrameProps) {
             const p = d.payload as { line?: number; done?: boolean } | null;
             const t = shared?.tasks.find((t) => t.line === p?.line);
             if (!shared || !t || typeof p?.done !== 'boolean') throw new Error('Share a current task list first');
-            if (!window.confirm(`Allow “${title}” to ${p.done ? 'complete' : 'reopen'} this task in “${shared.title}”?\n\n${t.text}`))
-              throw new Error('Change declined');
             const next = await client.toggleTask(shared, t.line, p.done);
             setGrant({ id: next.id, revision: next.revision });
             void reload();
@@ -185,7 +183,7 @@ function ScopedFrame({ client, slug, title, rev }: FrameProps) {
             if (
               n &&
               !window.confirm(
-                `Share ${n.tasks.length} task(s) from “${n.title}” with “${title}” for this view? Apps may retain a copy. Only share with apps you trust. Changes require approval.`,
+                `Share ${n.tasks.length} task(s) from “${n.title}” with “${title}” for this view? Apps may retain a copy. It can also check them off. Only share with apps you trust.`,
               )
             )
               return;
@@ -199,7 +197,7 @@ function ScopedFrame({ client, slug, title, rev }: FrameProps) {
             </option>
           ))}
         </select>
-        <span>{shared ? 'Each edit needs your approval.' : 'To share a checklist, set its note to “When it’s relevant” in Notes.'}</span>
+        <span>{shared ? 'This dashboard can check tasks off.' : 'To share a checklist, set its note to “When it’s relevant” in Notes.'}</span>
       </label>
       <iframe
         ref={frameRef}

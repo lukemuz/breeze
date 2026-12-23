@@ -281,6 +281,20 @@ func (s *Store) Version(id, v string) (Note, error) {
 	}
 	return read(filepath.Join(s.history, id, v+".md"), id)
 }
+
+// Earlier returns the saved version of a note with the given revision.
+func (s *Store) Earlier(id, revision string) (Note, error) {
+	versions, err := s.History(id)
+	if err != nil {
+		return Note{}, err
+	}
+	for _, v := range versions {
+		if _, rev, _ := strings.Cut(v, "-"); strings.HasPrefix(revision, rev) {
+			return s.Version(id, v)
+		}
+	}
+	return Note{}, ErrMissing
+}
 func (s *Store) Toggle(id, revision string, line int, done bool) (Note, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

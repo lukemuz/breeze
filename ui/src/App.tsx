@@ -400,9 +400,9 @@ export default function App({ connection, setConnection }: { connection: Connect
     }
   };
 
-  const resolveApproval = async (id: string, approved: boolean, edit?: string) => {
+  const resolveApproval = async (id: string, approved: boolean, edit?: string, always?: boolean) => {
     setApprovalBusy(true);
-    await attempt(() => client.resolveApproval(id, approved, edit), approved ? 'Approved' : 'Denied');
+    await attempt(() => client.resolveApproval(id, approved, edit, always), always ? 'Allowed in this chat' : approved ? 'Approved' : 'Declined');
     setApprovalBusy(false);
   };
 

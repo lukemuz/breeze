@@ -20,7 +20,7 @@ func fingerprint(s Suggestion) string {
 
 func (e *Engine) suggestionBinding(session string) luft.ToolBinding {
 	t, fn := luft.NewTypedTool("suggest_save",
-		"Offer to keep a reusable decision or synthesis as a note, shown under your reply. This does not save anything. Use notebook_propose instead when the user asks to save, and remember for facts about the user.",
+		"Offer to keep a reusable decision or synthesis as a note, shown under your reply. This does not save anything. Use notebook_save instead when the user asks to save, and remember for facts about the user.",
 		luft.Object(
 			luft.String("text", "A concise Markdown note in the user's language", luft.Required()),
 			luft.String("title", "Title for a new note"),

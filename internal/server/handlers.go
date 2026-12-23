@@ -31,6 +31,7 @@ type StateResponse struct {
 	ChatModel      engine.ChatModel        `json:"chat_model"`
 	ChatNotes      []engine.NoteRef        `json:"chat_notes"`
 	ChatFollow     *engine.ChatFollow      `json:"chat_follow,omitempty"`
+	ChatAllowed    []string                `json:"chat_allowed,omitempty"`
 	Messages       []engine.ChatMessage    `json:"messages"`
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
@@ -65,6 +66,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		ChatModel:     s.engine.ChatModel(r.Context(), sessionID),
 		ChatNotes:     s.engine.ChatNotes(r.Context(), sessionID),
 		ChatFollow:    s.engine.Following(r.Context(), sessionID),
+		ChatAllowed:   s.engine.Allowed(r.Context(), sessionID),
 		Messages:      msgs,
 		ChatBusy:      busy,
 		LiveDraft:     draft,
@@ -293,6 +295,7 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Approved *bool   `json:"approved"`
 		Edit     *string `json:"edit"`
+		Always   bool    `json:"always"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -302,7 +305,7 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "approval decision required")
 		return
 	}
-	item, err := s.engine.Approvals.ResolveEdit(r.PathValue("id"), *req.Approved, req.Edit)
+	item, err := s.engine.Approvals.Decide(r.PathValue("id"), approvals.Decision{Approved: *req.Approved, Always: req.Always, Edit: req.Edit})
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, approvals.ErrNotFound) {
@@ -381,6 +384,36 @@ func (s *Server) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.engine.NotesChanged()
 	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
+}
+
+// handleChatUndo takes back a change to a note or dashboard.
+func (s *Server) handleChatUndo(w http.ResponseWriter, r *http.Request) {
+	s.chatAction(w, r, s.engine.UndoSave)
+}
+
+// handleChatAskAgain ends a permission given for the rest of a chat.
+func (s *Server) handleChatAskAgain(w http.ResponseWriter, r *http.Request) {
+	s.chatAction(w, r, s.engine.AskAgain)
+}
+
+func (s *Server) chatAction(w http.ResponseWriter, r *http.Request, act func(ctx context.Context, session, id string) error) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		ID        string `json:"id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	err := act(r.Context(), req.SessionID, req.ID)
+	switch {
+	case err == nil:
+		writeOK(w, http.StatusOK, nil)
+	case errors.Is(err, engine.ErrSession):
+		writeError(w, http.StatusNotFound, err.Error())
+	default:
+		writeError(w, http.StatusConflict, err.Error())
+	}
 }
 
 // handleChatFollow controls what a chat does on its own.

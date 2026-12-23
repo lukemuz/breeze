@@ -114,12 +114,23 @@ export interface MessageVersions {
   current: number;
 }
 
+export interface SavedChange {
+  id: string;
+  kind: 'note' | 'dashboard';
+  action: string;
+  target: string;
+  title: string;
+  undone?: boolean;
+}
+
 export interface ChatMessage {
   model?: ModelChoice;
   /** Wordings of this user message, and the answers it received. */
   versions?: MessageVersions;
   replies?: MessageVersions;
   remembered?: MemoryChange[];
+  /** Notes and dashboards this reply changed. */
+  saved?: SavedChange[];
   suggestion?: SaveSuggestion;
   id: string;
   role: 'user' | 'assistant' | 'activity' | 'wake' | string;
@@ -141,6 +152,8 @@ export interface ChatArchive {
 export interface ApprovalItem {
   editor?: 'prompt' | 'json' | 'note';
   edited?: boolean;
+  /** The user may allow this tool for the rest of the chat. */
+  can_always?: boolean;
   id: string;
   tool: string;
   title: string;
@@ -365,6 +378,8 @@ export interface BreezeState {
   chat_model?: ModelChoice & { default: boolean };
   chat_notes?: NoteRef[];
   chat_follow?: ChatFollow;
+  /** Connected tools that may act in this chat without asking. */
+  chat_allowed?: string[];
   messages: ChatMessage[];
   chat_busy: boolean;
   live_draft: string;
@@ -484,6 +499,13 @@ export class BreezeClient {
   follow(session: string, action: FollowAction): Promise<{ ok: boolean }> {
     return this.post('/api/chat/follow', { session_id: session, action });
   }
+  undoSave(session: string, id: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/undo', { session_id: session, id });
+  }
+  /** Ends a permission given for the rest of a chat. */
+  askAgain(session: string, id: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/ask-again', { session_id: session, id });
+  }
   archiveThread(id: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
@@ -538,8 +560,8 @@ export class BreezeClient {
   }
 
   // Today
-  resolveApproval(id: string, approved: boolean, edit?: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/approvals/${encodeURIComponent(id)}`, { approved, edit });
+  resolveApproval(id: string, approved: boolean, edit?: string, always?: boolean): Promise<{ ok: boolean }> {
+    return this.post(`/api/approvals/${encodeURIComponent(id)}`, { approved, edit, always });
   }
   dismissInbox(id: string): Promise<{ ok: boolean }> {
     return this.post(`/api/inbox/${encodeURIComponent(id)}/dismiss`);

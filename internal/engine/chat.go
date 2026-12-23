@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/memory"
@@ -32,6 +33,7 @@ type chatTurn struct {
 	// outside is set once this turn has read text other people wrote.
 	outside    bool
 	remembered []memory.Change
+	saves      []chats.Saved
 	// tools are the connected tools chosen for this turn.
 	tools []string
 
@@ -40,7 +42,8 @@ type chatTurn struct {
 	quiet *quiet
 	// scheduled is set once the model chose when to look again.
 	scheduled bool
-	// acted is set once the user approved something in this turn.
+	// acted is set once this turn changed something, or the user approved
+	// that it may.
 	acted   bool
 	touched time.Time
 }
@@ -74,6 +77,8 @@ func activityFor(tool string) string {
 		return "Reading a web page…"
 	case tool == "conversation_search":
 		return "Searching past chats…"
+	case tool == saveTool || tool == "artifact_write" || tool == "artifact_data_write":
+		return "Saving…"
 	case strings.HasPrefix(tool, "notebook_") || strings.HasPrefix(tool, "project_"):
 		return "Looking through your notes…"
 	case strings.HasPrefix(tool, "mcp_"):
@@ -287,6 +292,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	for i, m := range base.path {
 		history[i] = m.Message
 	}
+	system += undoneNotice(base.path)
 	prior := condensedIn(base.path, base.Condensed)
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
@@ -373,6 +379,13 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if stepErr == nil && recorder.lastModel != nil {
 		newTurns = append(newTurns, *recorder.lastModel)
 	}
+	e.mu.Lock()
+	saves := turn.saves
+	e.mu.Unlock()
+	if stepErr != nil && len(newTurns) == 0 && len(saves) > 0 {
+		// Never hide a change, even if the reply was cut short.
+		newTurns = append(newTurns, luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "I stopped early, but this is already saved."}}})
+	}
 	if stepErr != nil && (len(newTurns) == 0 || turn.wake && !turn.acted) {
 		return fail(stepErr)
 	}
@@ -380,7 +393,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if turn.wake {
 		if turn.quiet != nil {
 			said = ""
-		} else if said == "" && stepErr == nil {
+		} else if said == "" && stepErr == nil && !turn.acted {
 			return fail(errors.New("the model returned nothing"))
 		}
 		if said == "" && !turn.acted {
@@ -407,6 +420,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	last := &replies[len(replies)-1]
 	last.Surfaces = surfaces
+	last.Saved = saves
 	if stepErr == nil && turn.suggestion != nil && result.FinalText() != "" {
 		last.Suggestion = turn.suggestion
 	}
@@ -427,6 +441,10 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	if turn.wake {
+		if said == "" {
+			// Something changed without a message. Point to it quietly.
+			_ = e.changeChat(context.WithoutCancel(ctx), sessionID, func(c *chats.Chat) error { c.Unread = true; return nil })
+		}
 		return reply, nil
 	}
 	if stored.Follow != nil {
@@ -663,7 +681,7 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					} else if gmailDraft != "" && out[i].ToolName == gmailDraft {
 						// The remote adapter requires a Gmail-issued receipt.
 						status = "Draft saved, no email sent · "
-					} else if out[i].ToolName == "notebook_propose" {
+					} else if out[i].ToolName == saveTool || out[i].ToolName == oldSaveTool {
 						status = "Saved · "
 						_, _ = fmt.Sscanf(blk.Content, "Saved note %s", &out[i].Target)
 					} else if id := dispatchedJob(out[i].ToolName, blk.Content); id != "" {
@@ -699,8 +717,8 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 				switch blk.Name {
 				case "briefing_read":
 					label = "Check Today"
-				case "notebook_propose":
-					label = "Notebook change"
+				case saveTool, oldSaveTool:
+					label = "Note"
 				case "notebook_read":
 					label = "Read note"
 					if id := surfaces[blk.ID]; id != "" {
@@ -723,12 +741,13 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 				case "project_search":
 					label = "Search projects"
 				case "artifact_read", "artifact_write", "artifact_data_write":
+					label = "Dashboard"
 					if blk.Name == "artifact_read" {
 						label = "Read dashboard"
 					}
 					var link struct{ Slug string }
 					if json.Unmarshal(blk.Input, &link) == nil {
-						target = link.Slug
+						target = artifacts.SanitizeSlug(link.Slug)
 					}
 				}
 				pending[blk.ID] = len(out)
@@ -738,6 +757,12 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					ToolName: blk.Name, Target: target,
 					Body: "Requested · " + label,
 				})
+			}
+		}
+		if len(msg.Saved) > 0 && len(out) > 0 {
+			row := &out[len(out)-1]
+			for _, s := range msg.Saved {
+				row.Saved = append(row.Saved, SavedChange{ID: s.ID, Kind: s.Kind, Action: s.Action, Target: s.Target, Title: s.Title, Undone: s.Undone})
 			}
 		}
 	}

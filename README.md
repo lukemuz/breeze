@@ -23,7 +23,7 @@ make dev        # runs breezed serving the UI
 `breezed` prints a link like `http://127.0.0.1:8787/#token=…`. Open it once; the UI saves the token.
 Then pick a model under **Settings → Model**, or start in demo mode with `-provider mock`.
 
-With a real model, chats can already [search the web](docs/guide.md#web-search). Open **Settings → Connections** to [set up Gmail, Google Calendar and GitHub](docs/connectors.md). Connected services are available in your chats. Scheduled checks require their own approval. For example, after connecting Gmail and Calendar, ask in Chat for a [daily briefing](docs/guide.md#reading-the-morning-briefing).
+With a real model, chats can already [search the web](docs/guide.md#web-search). Open **Settings → Connections** to [set up Gmail, Google Calendar and GitHub](docs/connectors.md). Connected services are available in your chats. For example, after connecting Gmail and Calendar, ask in Chat for a [daily briefing](docs/guide.md#reading-the-morning-briefing).
 
 > Every day at 8 AM, check Google Calendar and Gmail. Tell me what to prepare for, which messages need a reply and what you couldn’t check.
 
@@ -90,9 +90,9 @@ Using your own HTTPS proxy instead? Enter its address under **Settings → Phone
 
 ## Pick up a project in Chat
 
-Try “Save our decision to live near family in the Colorado project. Add a task to compare commute times.” Review the Markdown, edit it if needed and approve. Next week, ask “Why did we choose that neighborhood?” or “Update the commute limit to 30 minutes and review it daily at 8 am.” Use a model that supports tools.
+Try “Save our decision to live near family in the Colorado project. Add a task to compare commute times.” It is saved right away, with an Undo under the reply. Next week, ask “Why did we choose that neighborhood?” or “Update the commute limit to 30 minutes and review it daily at 8 am.” Use a model that supports tools.
 
-Breeze keeps a short [About me](docs/guide.md#about-me) list that every model receives, and shows each change with an Undo. You choose for each note whether chats read it always, when it’s relevant or only when you attach it. You approve every note Breeze writes or edits. Archived chats can be searched and restored.
+Breeze keeps a short [About me](docs/guide.md#about-me) list that every model receives, and shows each change with an Undo. You choose for each note whether chats read it always, when it’s relevant or only when you attach it. Breeze saves the notes you ask for right away and shows an Undo under the reply. Archived chats can be searched and restored.
 
 ## Chats that keep going
 
@@ -105,7 +105,7 @@ Any chat can continue on its own. Ask for it in your own words, such as “tell 
 - Chats cannot look up notes set to **Only when I attach it**, notes set to **Never** or archived notes. Project membership preserves each item’s permissions. Chats are in `~/.breeze/chats.db`. Chats, notes and worker summaries are not encrypted. The first start after an update from an older version moves chats into that file and keeps the old files in `~/.breeze/sessions-imported`. To back up, stop Breeze and copy `~/.breeze`. Anyone with data directory access or the API token can read them.
 - The built-in web fetcher rejects private and loopback network destinations. Local MCP programs run with the daemon’s account permissions. Choose a model server you trust.
 - HTML dashboards run in a sandboxed iframe with a restricted content policy. They can access their own JSON. Reading shared memory or a task list requires explicit user consent. An app could retain a copy or navigate its own frame to an external URL. Share only with apps you trust.
-- Real-model chat updates **About me** without asking, with a receipt and Undo. It asks first if the reply used a web page, search result, connected service or attachment that Breeze read. Real-model chat asks for approval before saving notes, or reading or writing app content. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. A chat that continues on its own follows the same rules. It can use connected service reads and custom MCP tools listed in `read_only` unattended, and waits for you before anything else. Demo chat simulates delegation. Manually starting a CLI job in Library → Ongoing runs the installed worker.
+- Real-model chat updates **About me** without asking, with a receipt and Undo. It asks first if the reply used a web page, search result, connected service or attachment that Breeze read. Changes to notes and dashboards also come with an Undo. A note that every chat reads needs your OK if the reply used such outside text. [What needs your OK](docs/guide.md#what-needs-your-ok) has the details. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. A chat that continues on its own follows the same rules. It can use connected service reads and custom MCP tools listed in `read_only` unattended, and waits for you before it acts in a service, unless you allowed that for the chat. Demo chat simulates delegation. Manually starting a CLI job in Library → Ongoing runs the installed worker.
 
 ## Development
 

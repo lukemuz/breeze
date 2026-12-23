@@ -66,8 +66,20 @@ export function conversationRows(messages: ChatMessage[]) {
   return rows;
 }
 
-const NOTE_TOOLS = new Set(['notebook_propose', 'notebook_read']);
+const NOTE_TOOLS = new Set(['notebook_save', 'notebook_propose', 'notebook_read']);
 const DASHBOARD_TOOLS = new Set(['artifact_write', 'artifact_data_write', 'artifact_read']);
+
+const SAVE_TOOLS = new Set(['notebook_save', 'artifact_write', 'artifact_data_write']);
+
+/** The notes and dashboards whose changes are listed with an Undo. */
+export function savedTargets(messages: ChatMessage[]) {
+  return new Set(messages.flatMap((m) => m.saved?.map((s) => s.target) ?? []));
+}
+
+/** A finished save needs no row of its own next to its receipt. */
+export function hasReceipt(call: ChatMessage, receipts: Set<string>) {
+  return !call.tool_error && SAVE_TOOLS.has(call.tool_name ?? '') && !!call.target && receipts.has(call.target);
+}
 
 export function activityTargets(calls: ChatMessage[]) {
   const notes = new Set<string>(),

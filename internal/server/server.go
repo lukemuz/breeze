@@ -162,6 +162,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/chat/cancel", s.handleChatCancel)
 	m.HandleFunc("POST /api/chat/version", s.handleChatVersion)
 	m.HandleFunc("POST /api/chat/follow", s.handleChatFollow)
+	m.HandleFunc("POST /api/chat/undo", s.handleChatUndo)
+	m.HandleFunc("POST /api/chat/ask-again", s.handleChatAskAgain)
 	m.HandleFunc("GET /api/chat/threads", s.handleThreads)
 	m.HandleFunc("POST /api/chat/threads", s.handleThreads)
 	m.HandleFunc("PATCH /api/chat/threads/{id}", s.handleThreads)

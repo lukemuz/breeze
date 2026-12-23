@@ -29,6 +29,27 @@ export function formatApprovalDetail(raw: string): string {
   }
 }
 
+function argumentText(value: unknown): string {
+  if (typeof value === 'string') return value || '(empty)';
+  // A short list of words reads better without brackets.
+  if (Array.isArray(value) && value.length && value.every((v) => typeof v === 'string' && v && !/[,\n]/.test(v))) return value.join(', ');
+  return JSON.stringify(value, null, 2);
+}
+
+/** Lists every argument of a tool call for review, or nothing if it is no object. */
+export function argumentRows(raw: string): { name: string; value: string }[] {
+  try {
+    const args = JSON.parse(raw);
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
+    return Object.entries(args).map(([name, value]) => ({
+      name: name.replaceAll('_', ' '),
+      value: argumentText(value),
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }

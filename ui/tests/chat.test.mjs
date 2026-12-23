@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { answerVersions, conversationRows, activityTargets, inlineSurfaces } from '../src/lib/chat.ts';
+import { answerVersions, conversationRows, activityTargets, hasReceipt, inlineSurfaces, savedTargets } from '../src/lib/chat.ts';
+import { argumentRows } from '../src/lib/format.ts';
 
 test('keep a single activity row per group and one link per saved result', () => {
   const first = { role: 'activity', tool_name: 'artifact_write', target: 'week' };
@@ -49,4 +50,25 @@ test('the last reply to a question carries its versions', () => {
     new Set(['job']),
   );
   assert.deepEqual([...found], [['d', replies]]);
+});
+
+test('a saved change shows its receipt instead of a tool row', () => {
+  const call = (tool_name, target, tool_error) => ({ id: tool_name + target, role: 'activity', body: '', tool_name, target, tool_error });
+  const receipts = savedTargets([{ id: 'a', role: 'assistant', body: 'Done', saved: [{ id: 's', kind: 'note', action: 'Created', target: 'n1', title: 'List' }] }, { id: 'b', role: 'user', body: '' }]);
+  assert.equal(hasReceipt(call('notebook_save', 'n1'), receipts), true);
+  assert.equal(hasReceipt(call('notebook_save', 'n1', true), receipts), false);
+  assert.equal(hasReceipt(call('notebook_read', 'n1'), receipts), false);
+  assert.equal(hasReceipt(call('artifact_write', 'old'), receipts), false);
+});
+
+test('approval shows every argument', () => {
+  assert.deepEqual(argumentRows('{"to":["a@example.org","b@example.org"],"tags":["a, b"],"body_text":"Hi\\nthere","cc":"","urgent":false}'), [
+    { name: 'to', value: 'a@example.org, b@example.org' },
+    { name: 'tags', value: '[\n  "a, b"\n]' },
+    { name: 'body text', value: 'Hi\nthere' },
+    { name: 'cc', value: '(empty)' },
+    { name: 'urgent', value: 'false' },
+  ]);
+  assert.deepEqual(argumentRows('[1]'), []);
+  assert.deepEqual(argumentRows('no json'), []);
 });

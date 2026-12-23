@@ -4,7 +4,7 @@ This guide covers the current build. See the [product vision](vision.md) for the
 
 ## The first five minutes
 
-1. Start in **Chat**. Pick a model in Settings, or choose Demo for simulated replies. Try “I'm considering a move. Help me identify the assumption most likely to change my decision.” Ask Breeze to save the decision and a next task (or use **Save…** under a response), then edit and approve it inline.
+1. Start in **Chat**. Pick a model in Settings, or choose Demo for simulated replies. Try “I'm considering a move. Help me identify the assumption most likely to change my decision.” Ask Breeze to save the decision and a next task (or use **Save…** under a response). It appears under the reply with an **Undo**.
 2. Open **Library → Tasks** to check off tasks directly without chatting. Add a dated task and edit the text in the daily note. The list and **Week view** both read that same checkbox.
 3. Ask Breeze to keep an eye on something, such as “tell me when Godot 5 ships”. A bar at the top of the chat shows what it does and when it looks next. Open the bar to check now, pause or stop. In Demo, try “watch the Godot changelog for v5”.
 4. For mail, calendar or your own tools, open **Settings → Connections** and [connect a service](connectors.md).
@@ -111,7 +111,7 @@ Goals from earlier versions become chats the first time you start this version. 
 
 ## Projects
 
-Try “Save our reasons for moving near family in a Colorado decision note. Add a task to check commute times by April 2.” In Chat or Today, review the destination and Markdown, choose **Edit** to correct the wording, and approve. Follow the saved note link to see its tasks and versions. Later, ask “Why did we rule out the cheaper neighborhood?” or “Change the commute limit to 30 minutes.” Breeze can search note titles, text and project keys, find renamed projects and review visible members. A project needs a visible note to appear in Chat.
+Try “Save our reasons for moving near family in a Colorado decision note. Add a task to check commute times by April 2.” Breeze saves it and shows what changed. Follow the link to see its tasks and versions. Later, ask “Why did we rule out the cheaper neighborhood?” or “Change the commute limit to 30 minutes.” Breeze can search note titles, text and project keys, find renamed projects and review visible members. A project needs a visible note to appear in Chat.
 
 Ask for a regular review to carry that decision forward. The chat keeps the notes you attached to it.
 
@@ -120,25 +120,42 @@ Project membership follows the original, case-sensitive project name. Breeze der
 ### Trust comes first
 
 - Ordinary notebook files live in `notebook/` under the Breeze data directory. The optional first-line HTML comment holds the title, project and permissions. A plain UTF-8 file with a lower-case slug filename opens as private. Keep a Breeze-created filename stable to preserve links to it. The note body is limited to 1 MiB.
-- Each note says when Breeze can use it. **Only when I attach it** is the default. **When it’s relevant** lets any chat look the note up and propose edits. **In every chat** sends the whole note with every message, so keep those short. **Never** keeps it from every chat. A new note approved in Chat uses **When it’s relevant**. A change during review invalidates the proposed edit.
+- Each note says when Breeze can use it. **Only when I attach it** is the default. **When it’s relevant** lets any chat look the note up and change it. **In every chat** sends the whole note with every message, so keep those short. **Never** keeps it from every chat. A new note that Breeze saves uses **When it’s relevant**.
 - Every chat receives **About me**. Decisions, project notes, open loops and tasks (`- [ ] ... @YYYY-MM-DD`) live in the Notebook so they surface in Today, Library → Tasks and one-tap inline checklists in Chat.
 - Note edits use revision checks and write previous text to `history/notes/`. Open an older revision as a draft and explicitly save to restore it. If an external edit conflicts, review the saved note and keep your draft as a private copy. Back up the whole data directory. History lives on the same disk.
 - A model’s interpretation of a page can be wrong. Open the linked source before you act on it. Never enter URLs containing secrets.
 
-### Actions need a clear review
+### What needs your OK
 
-A chat asks before it saves a note, changes a dashboard, starts a CLI job or uses a connected tool that isn’t read-only. This is the same when it continues on its own. It then notifies you and waits as long as it takes. If Breeze restarts first, it looks again and asks again. If a run or process fails during an action, check its effects before asking again.
+Breeze does what you can undo right away, and asks before the rest.
+
+| Breeze does | Your say |
+| --- | --- |
+| Save or change a note or dashboard | Done right away. **Undo** is under the reply. |
+| Read from a connected service you turned on | Done right away. |
+| Act in a connected service, such as adding an event or a Gmail draft | Asks. Choose **Allow once** or **Always in this chat**. |
+| Start a CLI job | Asks, unless you turned that off for the CLI in **Settings**. Sharing connected reads with it always asks. |
+| Keep going on something you didn’t ask for | Asks. |
+| Change a note set to **In every chat** after reading the web, a file or a connected service | Asks, because every chat would read that text. |
+
+This is the same when a chat continues on its own. If Breeze needs you, it notifies you and waits.
+
+**Undo** takes back one change and keeps later ones where it can. Undoing a new note moves it to the archive. If you have edited the same text since, open the note and choose an earlier version. Breeze remembers what you undid in a chat, so it doesn’t save it again.
+
+**Always in this chat** covers one tool in one chat, also while you’re away. End it under the message box, in the list of tools, with **Ask again**. It also ends when you disconnect the service or the tool changes.
+
+If Breeze restarts while it waits, it looks again and asks again. If a run or process fails during an action, check its effects before asking again.
 
 A successful local note or dashboard write has a confirmed result. A worker exit or tool response can leave the actual outcome uncertain. Review those receipts and interrupted writes before retrying.
 
-A CLI working directory sets the starting folder. CLI workers and custom stdio servers run locally with the permissions of your user account. Built-in connected services receive requests over HTTPS. Review the command, credentials, destination, mode and proposed input. Keep unused tools disabled. Chat approvals last for the active turn. Use **Edit** to revise note text, a worker brief or external tool arguments, including a Gmail draft. **Approve edits** applies the change once. Editing the brief leaves the worker, folder and read grants fixed. External edits use JSON and keep the same tool and account. A Gmail draft receipt confirms a saved draft. No email is sent.
+A CLI working directory sets the starting folder. CLI workers and custom stdio servers run locally with the permissions of your user account. Built-in connected services receive requests over HTTPS. Review the command, credentials, destination, mode and proposed input. Keep unused tools disabled. Use **Edit** to revise a worker brief or external tool arguments, including a Gmail draft. **Allow with edits** applies the change once. Editing the brief leaves the worker, folder and read grants fixed. External edits use JSON and keep the same tool and account. A Gmail draft receipt confirms a saved draft. No email is sent.
 
 ### Integrations and dashboards
 
 - Use **Settings → Connections** for Gmail, Google Calendar, GitHub and Web search. Review the [permissions and setup steps](connectors.md) before connecting. External tools are optional.
 - **Library → Tasks → Week view → Calendar files** imports one-off event summaries as draft checkboxes, using the start date in the source file. Review all dates before saving. Recurring and cancelled events are skipped. Export includes visible tasks for the week as all-day events. Files are snapshots and repeat imports into another calendar may create duplicates.
 - Ask in Chat for a custom dashboard when you need a reusable interactive view. Find it in **Library → Dashboards**. Pinning places it near the top of the selector. Sandboxed apps can call `await breeze.getData()` and `await breeze.setData(object)` for app-specific JSON. Use the HTML editor to swap the current HTML or data with its previous version. Only one previous version of each is retained. Existing installs keep their original dashboards and data.
-- `await breeze.getTasks()` returns an empty array until the user chooses a checklist. Each task has a zero-based `line`, `text`, `done` and optional `due`. Call `await breeze.setTaskDone(line, boolean)` to request a host-confirmed change. The host checks the exact shared note revision. Changing views clears access. Apps should render task strings with `textContent` and avoid copying them into app data.
+- `await breeze.getTasks()` returns an empty array until the user chooses a checklist. Each task has a zero-based `line`, `text`, `done` and optional `due`. Sharing a checklist lets the app call `await breeze.setTaskDone(line, boolean)`. The host checks the exact shared note revision. Changing views clears access. Apps should render task strings with `textContent` and avoid copying them into app data.
 
 ### Phone notifications
 

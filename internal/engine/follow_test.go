@@ -168,31 +168,6 @@ func TestStopEndsACheck(t *testing.T) {
 	}
 }
 
-func TestChecksAskBeforeActing(t *testing.T) {
-	e := newTestEngine(t)
-	id := following(t, e, nil)
-	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{
-		call("notebook_propose", "n", map[string]string{"title": "Fares", "text": "$500"}), say("Saved the fare."),
-	}})
-	e.checkDue(t.Context(), time.Now())
-	for len(e.Approvals.ListPending()) == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	if notes, _ := e.Notebook.List(); len(notes) != 0 {
-		t.Fatal("changed something without asking")
-	}
-	// It may wait for an answer as long as needed.
-	e.checkDue(t.Context(), time.Now().Add(5*time.Hour))
-	if a := e.Approvals.ListPending(); len(a) != 1 || a[0].SessionID != id {
-		t.Fatal(a)
-	}
-	e.Approvals.Resolve(e.Approvals.ListPending()[0].ID, true)
-	e.Wait()
-	if notes, _ := e.Notebook.List(); len(notes) != 1 || !getChat(t, e, id).Unread {
-		t.Fatal(notes)
-	}
-}
-
 func TestCheckCannotRewriteItsTask(t *testing.T) {
 	e := newTestEngine(t)
 	id := following(t, e, nil)

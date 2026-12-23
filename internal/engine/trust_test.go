@@ -97,36 +97,3 @@ func TestScopedAccessAndAsyncChat(t *testing.T) {
 		t.Fatal("failed to complete turn")
 	}
 }
-
-func TestChatWriteRequiresReview(t *testing.T) {
-	e := newTestEngine(t)
-	ts := e.buildChatToolset(MainSession, e.Settings.Get())
-	for _, b := range ts.Bindings {
-		if b.Tool.Name != "artifact_write" {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		done := make(chan string, 1)
-		go func() {
-			s, _ := b.Func(ctx, []byte(`{"slug":"secret","title":"do not save","html":"<p>x</p>"}`))
-			done <- s
-		}()
-		for len(e.Approvals.ListPending()) == 0 && ctx.Err() == nil {
-			time.Sleep(time.Millisecond)
-		}
-		pending := e.Approvals.ListPending()
-		if len(pending) != 1 {
-			t.Fatal("no approval")
-		}
-		e.Approvals.Resolve(pending[0].ID, false)
-		if !strings.Contains(<-done, "not approved") {
-			t.Fatal("denial lost")
-		}
-		if _, err := e.Artifacts.Get("secret"); err == nil {
-			t.Fatal("saved after denial")
-		}
-		return
-	}
-	t.Fatal("reviewed tool missing")
-}

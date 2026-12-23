@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
 	"github.com/lukemuz/luft"
@@ -69,71 +68,5 @@ func TestLibraryGrants(t *testing.T) {
 	}
 	if saved.Content[0].Content == "raw data" || result[0].Content != "raw data" {
 		t.Fatal("incorrect history redaction")
-	}
-}
-
-func TestReviewDecision(t *testing.T) {
-	e := newTestEngine(t)
-	ctx := t.Context()
-	ts := e.buildChatToolset(MainSession, e.Settings.Get()).Dispatch()
-	approved := false
-	var edit *string
-	var beforeApprove func()
-	e.Approvals = approvals.NewBroker(func(item approvals.Item) {
-		if item.Status != approvals.StatusPending {
-			return
-		}
-		if beforeApprove != nil {
-			beforeApprove()
-		}
-		if _, err := e.Approvals.ResolveEdit(item.ID, approved, edit); err != nil {
-			t.Fatal(err)
-		}
-	})
-	create := []byte(`{"title":"Why we chose Denver","project":"Move","text":"More space"}`)
-	if _, err := ts["notebook_propose"](ctx, create); err == nil {
-		t.Fatal("ignored denial")
-	}
-	if all, err := e.Notebook.List(); err != nil || len(all) != 0 {
-		t.Fatal("wrote without approval")
-	}
-	approved = true
-	revised := "Close to family\n- [ ] Book a tour @2027-04-02"
-	edit = &revised
-	if _, err := ts["notebook_propose"](ctx, create); err != nil {
-		t.Fatal(err)
-	}
-	all, err := e.Notebook.List()
-	if err != nil || len(all) != 1 || all[0].Body != revised || all[0].Access != "general" || all[0].Project != "Move" || len(all[0].Tasks) != 1 {
-		t.Fatal(all, err)
-	}
-	edit = nil
-	id := all[0].ID
-	patch := []byte(`{"id":"` + id + `","before":"- [ ] Book a tour","text":"- [x] Book a tour"}`)
-	if _, err := ts["notebook_propose"](ctx, patch); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := e.Notebook.Get(id)
-	if err != nil || !saved.Tasks[0].Done || !strings.HasPrefix(saved.Body, "Close to family") {
-		t.Fatal(saved, err)
-	}
-	if versions, err := e.Notebook.History(id); err != nil || len(versions) != 1 {
-		t.Fatal("missing before image", err)
-	}
-	beforeApprove = func() {
-		saved.Access = "private"
-		if _, err := e.Notebook.Save(saved); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := ts["notebook_propose"](ctx, []byte(`{"id":"`+id+`","text":"do not append"}`)); err == nil {
-		t.Fatal("ignored revocation during approval")
-	}
-	if got, err := e.Notebook.Get(id); err != nil || got.Body != saved.Body || got.Access != "private" {
-		t.Fatal("clobbered newer revision")
-	}
-	beforeApprove = nil
-	if _, err := ts["notebook_propose"](ctx, patch); err == nil {
-		t.Fatal("edited private note")
 	}
 }

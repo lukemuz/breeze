@@ -272,6 +272,13 @@ func (s *Store) SetPinned(slug string, pinned bool) (Meta, error) {
 func (s *Store) Delete(slug string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.remove(slug); err != nil {
+		return err
+	}
+	return os.RemoveAll(s.history(slug))
+}
+
+func (s *Store) remove(slug string) error {
 	htmlPath, metaPath, dataPath, err := s.paths(slug)
 	if err != nil {
 		return err

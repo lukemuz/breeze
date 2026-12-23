@@ -31,11 +31,21 @@ import { ReplyActions, RetryButtons } from '../components/ReplyActions';
 import { AttachedNotes, NotePicker } from '../components/ChatNotes';
 import { Menu } from '../components/Menu';
 import { Remembered } from '../components/Remembered';
+import { Saved } from '../components/Saved';
 import { UserMessage } from '../components/UserMessage';
 import { modelName } from '../lib/models';
 import { inChat } from '../lib/notes';
 import { VoiceButton } from '../components/VoiceButton';
-import { conversationJobs, answerVersions, conversationRows, activityTargets, inlineSurfaces, nearLatest } from '../lib/chat';
+import {
+  conversationJobs,
+  answerVersions,
+  conversationRows,
+  activityTargets,
+  hasReceipt,
+  inlineSurfaces,
+  nearLatest,
+  savedTargets,
+} from '../lib/chat';
 
 type PendingAttachment = AttachmentInput & { previewUrl?: string };
 
@@ -232,7 +242,7 @@ export function ChatView({
   onModel: (model?: ModelChoice) => void;
   onStop: () => void;
   onCancelJob: (id: string) => void;
-  onResolveApproval: (id: string, approved: boolean, edit?: string) => void;
+  onResolveApproval: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
   onOpenToday: () => void;
 }) {
   const w = useWorkspace();
@@ -286,6 +296,7 @@ export function ChatView({
   const { cards, reports, visible } = conversationJobs(messages, w.state?.jobs ?? []);
   const rows = conversationRows(visible);
   const surfaces = inlineSurfaces(rows);
+  const receipts = savedTargets(visible);
   const answers = answerVersions(visible, new Set(reports.keys()));
   const retry = (m?: ModelChoice) => {
     setSent((n) => n + 1);
@@ -353,10 +364,12 @@ export function ChatView({
             {rows.map((m, idx) => {
               const turnSurfaces = surfaces.get(idx);
               if (Array.isArray(m)) {
-                const calls = m.filter((call) => !cards.has(call.id));
+                const calls = m.filter((call) => !cards.has(call.id) && !hasReceipt(call, receipts));
+                const saved = m.flatMap((call) => call.saved ?? []);
                 return (
                   <div key={m[0].id} className="space-y-3">
                     {calls.length > 0 && <Activity calls={calls} />}
+                    {saved.length > 0 && <Saved changes={saved} />}
                     {m.map((call) => {
                       const job = cards.get(call.id);
                       return job && <JobCard key={job.id} job={job} compact onCancel={onCancelJob} />;
@@ -381,7 +394,7 @@ export function ChatView({
                   <ReplyActions
                     message={m}
                     versions={answers.get(m.id)}
-                    latest={!report && !woke && idx === rows.length - 1}
+                    latest={!report && !woke && !m.saved && idx === rows.length - 1}
                     busy={busy || unconfigured}
                     onRetry={retry}
                   >
@@ -397,6 +410,7 @@ export function ChatView({
                     </Menu>
                   </ReplyActions>
                   {m.remembered && <Remembered changes={m.remembered} />}
+                  {m.saved && <Saved changes={m.saved} />}
                   {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
                 </div>
               );

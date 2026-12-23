@@ -170,7 +170,7 @@ func storedExchange(request luft.Message, results []luft.ToolResult) (luft.Messa
 	saved := luft.NewToolResultMessage(results)
 	for index, call := range request.Content {
 		switch call.Name {
-		case "notebook_propose", "suggest_save":
+		case saveTool, oldSaveTool, "suggest_save":
 			// The model's draft may contain an old passage or differ from what
 			// the user saved. Keep the receipt and fetch the note afresh.
 			request.Content[index].Input = json.RawMessage("{}")

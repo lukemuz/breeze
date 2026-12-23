@@ -37,7 +37,7 @@ A connected service is available in your chats. Use the control below the messag
 
 A chat that [keeps going](guide.md#chats-that-keep-going) can use the reads you selected in it, such as for a [morning briefing](guide.md#reading-the-morning-briefing). To change them, change the selection and write in that chat.
 
-A Gmail draft needs a separate decision every time. Look at the account, recipients, subject and entire message. Breeze requires a draft ID and a message ID from Gmail to confirm creation. If the result is uncertain, inspect Gmail Drafts before considering another request. A new approval can create another draft.
+Breeze asks before it saves a Gmail draft, unless you choose **Always in this chat**. Look at the account, recipients, subject and entire message. Breeze requires a draft ID and a message ID from Gmail to confirm creation. If the result is uncertain, inspect Gmail Drafts before considering another request. A new approval can create another draft.
 
 ## Connect a custom local server
 
@@ -63,7 +63,7 @@ A Gmail draft needs a separate decision every time. Look at the account, recipie
 ## Understand a grant
 
 - Treat `read_only` as your explicit authorization for unattended calls to those exact names. Verify the server and operation yourself. A read may disclose a query, access sensitive data or incur costs. The process inherits the daemon's account and environment. Breeze cannot confine what the executable does. The server's own read-only hints do not grant permission.
-- Every other tool needs approval for one call. Check the server, tool, destination, account and complete arguments. Chat waits for your decision. A chat that continues on its own notifies you and waits. Denial sends no tool call.
+- Every other tool asks first. Choose **Allow once**, or **Always in this chat** to skip the question there until you choose **Ask again**. Check the server, tool, destination, account and complete arguments. Chat waits for your decision. A chat that continues on its own notifies you and waits. Denial sends no tool call.
 - The selected model sees tool descriptions, input schemas and results. The full arguments of a proposed action and the returned text are stored locally. Check the destination after an ambiguous reply. A successful tool response alone may leave a reservation or purchase unconfirmed.
 - **Refresh tools** discovers changes. A configuration or tool definition change invalidates the corresponding selection. **Disconnect** revokes the server's grants, including recurring access. Reconnecting requires fresh selection. Choose the tools again in affected chats. Disconnecting cannot recall data or cancel a call already dispatched. Revoke service credentials separately at the provider.
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,11 +36,11 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	}
 	bindings = append(bindings, e.libraryBindings()...)
 	bindings = append(bindings, e.briefingBinding())
-	bindings = append(bindings, e.noteProposalBinding(sessionID), e.conversationBinding(sessionID), e.suggestionBinding(sessionID))
+	bindings = append(bindings, e.noteSaveBinding(sessionID), e.conversationBinding(sessionID), e.suggestionBinding(sessionID))
 	bindings = append(bindings, e.chatMCP(sessionID, s, selected)...)
 	bindings = append(bindings, e.skillBinding())
 	bindings = append(bindings, e.followBinding(sessionID, s))
-	bindings = append(bindings, e.artifactBindings()...)
+	bindings = append(bindings, e.artifactBindings(sessionID)...)
 
 	// Enabled + installed CLI workers become approval-gated delegate tools.
 	type workerIn struct {
@@ -146,17 +147,12 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 		luft.WithPanicRecovery(),
 		luft.WithResultLimit(24_000),
 		luft.WithConfirmation(func(ctx context.Context, b luft.ToolBinding, input json.RawMessage) (bool, error) {
-			review := false
-			switch b.Tool.Name {
-			case "artifact_read", "artifact_write", "artifact_data_write":
-				review = s.Provider != config.ProviderMock
-			}
 			// Worker review runs inside the typed handler so edits can
 			// replace the brief without changing paths or granted reads.
 			if strings.HasPrefix(b.Tool.Name, "delegate_") {
 				return true, nil
 			}
-			if !review && !b.Meta.RequiresConfirmation && !b.Meta.Destructive {
+			if !b.Meta.RequiresConfirmation && !b.Meta.Destructive {
 				return true, nil
 			}
 			title := fmt.Sprintf("Allow %s?", b.Tool.Name)
@@ -165,7 +161,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	)
 }
 
-func (e *Engine) artifactBindings() []luft.ToolBinding {
+func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 	type artListIn struct{}
 	artListTool, artListFn := luft.NewTypedTool(
 		"artifact_list",
@@ -218,17 +214,15 @@ func (e *Engine) artifactBindings() []luft.ToolBinding {
 			luft.String("html", "Complete standalone HTML document", luft.Required()),
 			luft.String("refresh_prompt", "Optional instructions for refreshing this artifact later"),
 		),
-		func(_ context.Context, in artWriteIn) (string, error) {
-			art, err := e.Artifacts.Put(artifacts.Meta{
-				Slug:          in.Slug,
-				Title:         in.Title,
-				Description:   in.Description,
-				RefreshPrompt: in.RefreshPrompt,
-			}, in.HTML)
+		func(ctx context.Context, in artWriteIn) (string, error) {
+			slug := artifacts.SanitizeSlug(cmp.Or(in.Slug, in.Title))
+			art, err := e.changeDashboard(ctx, session, slug, "html", func() (artifacts.Meta, error) {
+				a, err := e.Artifacts.Put(artifacts.Meta{Slug: slug, Title: in.Title, Description: in.Description, RefreshPrompt: in.RefreshPrompt}, in.HTML)
+				return a.Meta, err
+			})
 			if err != nil {
 				return "", err
 			}
-			e.publish(WireEvent{Type: "artifact_updated", Text: art.Title, Detail: art.Slug})
 			return fmt.Sprintf("Saved artifact %q (slug=%s). Open it in Library → Dashboards.", art.Title, art.Slug), nil
 		},
 	)
@@ -244,16 +238,21 @@ func (e *Engine) artifactBindings() []luft.ToolBinding {
 			luft.String("slug", "Artifact slug", luft.Required()),
 			luft.String("data", "JSON object (as a string) to persist", luft.Required()),
 		),
-		func(_ context.Context, in artDataWriteIn) (string, error) {
+		func(ctx context.Context, in artDataWriteIn) (string, error) {
 			raw := in.Data
 			var asStr string
 			if err := json.Unmarshal(raw, &asStr); err == nil && json.Valid([]byte(asStr)) {
 				raw = json.RawMessage(asStr)
 			}
-			if err := e.Artifacts.PutData(in.Slug, raw); err != nil {
+			art, err := e.Artifacts.Get(in.Slug)
+			if err != nil {
+				return "", errors.New("no such dashboard. Create it with artifact_write first")
+			}
+			if _, err := e.changeDashboard(ctx, session, in.Slug, "data", func() (artifacts.Meta, error) {
+				return art.Meta, e.Artifacts.PutData(in.Slug, raw)
+			}); err != nil {
 				return "", err
 			}
-			e.publish(WireEvent{Type: "artifact_updated", Detail: in.Slug})
 			return fmt.Sprintf("Updated data for artifact %q.", in.Slug), nil
 		},
 	)

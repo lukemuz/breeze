@@ -92,7 +92,7 @@ func TestMultiThreadChatLifecycle(t *testing.T) {
 	}
 	// Extra chat-* threads get full Main Chat tools (briefing_read, notebook_read).
 	ts := e.buildChatToolset(th.ID, e.Settings.Get()).Dispatch()
-	if ts["briefing_read"] == nil || ts["notebook_read"] == nil || ts["notebook_propose"] == nil {
+	if ts["briefing_read"] == nil || ts["notebook_read"] == nil || ts["notebook_save"] == nil {
 		t.Fatal("chat-* thread missing general chat tools")
 	}
 

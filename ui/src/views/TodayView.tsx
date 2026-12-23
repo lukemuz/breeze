@@ -4,7 +4,7 @@ import type { BreezeState } from '../lib/api';
 import { ApprovalCard } from '../components/Cards';
 
 export interface TodayActions {
-  resolveApproval: (id: string, approved: boolean, edit?: string) => void;
+  resolveApproval: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
   cancelJob: (id: string) => void;
 }
 
