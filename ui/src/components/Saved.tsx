@@ -21,22 +21,22 @@ export function Saved({ changes }: { changes: SavedChange[] }) {
     }
   };
   return (
-    <ul aria-label="Saved changes" className="mt-2 space-y-1 text-xs text-zinc-400">
+    <ul aria-label="Saved changes" className="mt-2 space-y-1 text-xs text-dim">
       {changes.map((c) => {
         const Icon = c.kind === 'dashboard' ? LayoutDashboard : NotebookText;
         return (
           <li key={c.id} className="flex items-start gap-2">
-            <Icon size={13} className="mt-1.5 shrink-0 text-amber-300/80" />
+            <Icon size={13} className="mt-1.5 shrink-0 text-dim" />
             <button
               type="button"
               disabled={c.undone && c.action === 'Created'}
-              className={'min-h-6 py-0.5 text-left break-words ' + (c.undone ? 'text-zinc-500 line-through' : 'hover:text-zinc-200')}
+              className={'min-h-6 py-0.5 text-left break-words ' + (c.undone ? 'text-faint line-through' : 'hover:text-ink')}
               onClick={() => (c.kind === 'dashboard' ? w.openArtifact(c.target) : w.openNote(c.target))}
             >
-              {c.action} <span className={c.undone ? '' : 'text-zinc-200'}>{c.title}</span>
+              {c.action} <span className={c.undone ? '' : 'text-ink'}>{c.title}</span>
             </button>
             {!c.undone && (
-              <button type="button" className="min-h-6 shrink-0 px-1 text-amber-300" disabled={!!busy} onClick={() => void undo(c.id)}>
+              <button type="button" className="min-h-6 shrink-0 px-1 link" disabled={!!busy} onClick={() => void undo(c.id)}>
                 Undo
               </button>
             )}

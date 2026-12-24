@@ -32,20 +32,20 @@ export function SaveSuggestion({ offer }: { offer: Offer }) {
   };
   if (done) return null;
   return (
-    <aside aria-label="Save suggestion" className="mt-4 space-y-2 rounded-xl border border-white/10 bg-white/[.025] p-3 text-sm">
-      <div className="flex items-center gap-2 font-medium break-words text-zinc-200">
-        <Icon className="size-4 shrink-0 text-amber-300" />
+    <aside aria-label="Save suggestion" className="mt-4 space-y-2 rounded-xl border border-line bg-hover p-3 text-sm">
+      <div className="flex items-center gap-2 font-medium break-words text-ink">
+        <Icon className="size-4 shrink-0 text-dim" />
         {memory ? 'Remember this about you?' : (offer.note_id ? 'Add to ' : 'Save note · ') + offer.title}
       </div>
       {editing ? (
         <textarea autoFocus aria-label="Edit suggestion" value={text} disabled={busy} rows={3}
           className={inputClass} onChange={(e) => setText(e.target.value)} />
-      ) : <p className="whitespace-pre-wrap break-words text-zinc-300">{text}</p>}
+      ) : <p className="whitespace-pre-wrap break-words text-soft">{text}</p>}
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <span className="mr-auto w-full break-words text-zinc-400 sm:w-auto">{memory ? 'About me · Every chat knows this' : [offer.project, 'Chats can look this up'].filter(Boolean).join(' · ')}</span>
-        <button disabled={busy} onClick={() => void resolve(false)} className="ml-auto text-zinc-400 hover:text-white">Dismiss</button>
+        <span className="mr-auto w-full break-words text-dim sm:w-auto">{memory ? 'About me · Every chat knows this' : [offer.project, 'Chats can look this up'].filter(Boolean).join(' · ')}</span>
+        <button disabled={busy} onClick={() => void resolve(false)} className="ml-auto text-dim hover:text-strong">Dismiss</button>
         {!editing && <button disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
-        <button disabled={busy || !text.trim()} onClick={() => void resolve(true)} className="font-medium text-amber-300">
+        <button disabled={busy || !text.trim()} onClick={() => void resolve(true)} className="font-medium text-ink">
           {memory ? 'Remember' : offer.note_id ? 'Append' : 'Save note'}
         </button>
       </div>

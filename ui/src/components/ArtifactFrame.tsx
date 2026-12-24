@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { BreezeClient } from '../lib/api';
 import { useWorkspace } from '../lib/workspace';
-import { errorMessage } from '../lib/format';
+import { errorMessage, noteTitle } from '../lib/format';
+import { useShownTheme } from '../lib/theme';
+import { Select } from './Fields';
 
 // Artifacts are model-written HTML. They run in an iframe with an opaque
 // origin (sandbox without allow-same-origin), loaded via srcdoc, under a CSP
@@ -73,8 +75,8 @@ const HEAD_INJECT = `<meta http-equiv="Content-Security-Policy" content="${ARTIF
 
 // The generated document can contain scripts before a head tag. Put the
 // policy and bridge ahead of every user-controlled byte.
-export function buildSrcdoc(html: string): string {
-  return '<!doctype html>' + HEAD_INJECT + html;
+export function buildSrcdoc(html: string, theme: 'light' | 'dark'): string {
+  return `<!doctype html><html data-theme="${theme}">` + HEAD_INJECT + `<style>:root{color-scheme:${theme}}</style>` + html;
 }
 
 type BridgeRequest = { __breeze: 1; channel: string; id: string; op: string; payload?: unknown };
@@ -91,7 +93,8 @@ function ScopedFrame({ client, slug, title, rev }: FrameProps) {
   const shared = problem ? undefined : eligible.find((n) => n.id === grant.id && n.revision === grant.revision);
   const [channel] = useState(() => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'));
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const [srcdoc, setSrcdoc] = useState<string | null>(null);
+  const [html, setHtml] = useState<string>();
+  const theme = useShownTheme();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -100,7 +103,7 @@ function ScopedFrame({ client, slug, title, rev }: FrameProps) {
     client
       .getArtifact(slug)
       .then((a) => {
-        if (!cancelled) setSrcdoc(buildSrcdoc(a.html).replace('BREEZE_CHANNEL', channel));
+        if (!cancelled) setHtml(a.html);
       })
       .catch((err) => {
         if (!cancelled) setError(errorMessage(err, 'Could not load artifact'));
@@ -162,51 +165,65 @@ function ScopedFrame({ client, slug, title, rev }: FrameProps) {
   }, [client, slug, channel, shared, title, reload]);
 
   if (error) {
-    return <div className="flex flex-1 items-center justify-center p-8 text-sm text-rose-300">{error}</div>;
+    return <div className="flex flex-1 items-center justify-center p-8 text-sm text-danger">{error}</div>;
   }
-  if (srcdoc === null) {
+  if (html === undefined) {
     return (
-      <div className="flex flex-1 items-center justify-center text-zinc-500">
+      <div className="flex flex-1 items-center justify-center text-faint">
         <Loader2 className="h-5 w-5 animate-spin" />
       </div>
     );
   }
+  // Dashboards from before there was a light theme expect a dark page.
+  const look = html.includes('data-theme') ? theme : 'dark';
+  const srcdoc = buildSrcdoc(html, look).replace('BREEZE_CHANNEL', channel);
+  const usesTasks = /getTasks|setTaskDone/.test(html);
   return (
     <>
-      <label className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2 text-xs text-zinc-400">
-        Task access
-        <select
-          className="max-w-[45%] rounded-lg bg-zinc-900 px-2 py-1 text-zinc-200"
-          value={shared?.id || ''}
-          onChange={(e) => {
-            const n = eligible.find((n) => n.id === e.target.value);
-            if (
-              n &&
-              !window.confirm(
-                `Share ${n.tasks.length} task(s) from “${n.title}” with “${title}” for this view? Apps may retain a copy. It can also check them off. Only share with apps you trust.`,
-              )
-            )
-              return;
-            setGrant({ id: n?.id || '', revision: n?.revision || '' });
-          }}
-        >
-          <option value="">No tasks shared</option>
-          {eligible.map((n) => (
-            <option key={n.id} value={n.id}>
-              {n.title}
-            </option>
-          ))}
-        </select>
-        <span>{shared ? 'This dashboard can check tasks off.' : 'To share a checklist, set its note to “When it’s relevant” in Notes.'}</span>
-      </label>
+      {usesTasks && (
+        <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-4 py-1.5 text-xs text-dim">
+          {eligible.length ? (
+            <>
+              Tasks from
+              <Select
+                size="small"
+                aria-label="Task list to share with this dashboard"
+                className="min-w-0"
+                value={shared?.id || ''}
+                onChange={(e) => {
+                  const n = eligible.find((n) => n.id === e.target.value);
+                  if (
+                    n &&
+                    !window.confirm(
+                      `Share ${n.tasks.length} task(s) from “${n.title}” with “${title}” for this view? Apps may retain a copy. It can also check them off. Only share with apps you trust.`,
+                    )
+                  )
+                    return;
+                  setGrant({ id: n?.id || '', revision: n?.revision || '' });
+                }}
+              >
+                <option value="">Choose a list</option>
+                {eligible.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {noteTitle(n)}
+                  </option>
+                ))}
+              </Select>
+            </>
+          ) : (
+            <span>To show a checklist here, set its note to “When it’s relevant” in Notes.</span>
+          )}
+        </div>
+      )}
       <iframe
         ref={frameRef}
-        key={shared?.revision ?? 'closed'}
+        key={(shared?.revision ?? 'closed') + look}
         title={title}
         srcDoc={srcdoc}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
-        className="h-full w-full flex-1 border-0 bg-[#0d0e11]"
+        className="h-full w-full flex-1 border-0 bg-page"
+        style={{ colorScheme: look }}
       />
     </>
   );

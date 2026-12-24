@@ -181,7 +181,7 @@ export function VoiceButton({
         disabled
         aria-label="Transcribing audio"
         title="Transcribing…"
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-amber-300"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-accent"
       >
         <Loader2 className="h-4 w-4 animate-spin" />
       </button>
@@ -197,8 +197,8 @@ export function VoiceButton({
       className={
         'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ' +
         (recording
-          ? 'animate-pulse bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40 hover:bg-rose-500/30'
-          : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40')
+          ? 'animate-pulse bg-danger/20 text-danger ring-1 ring-danger/40 hover:bg-danger/30'
+          : 'text-dim hover:bg-hover hover:text-ink disabled:opacity-40')
       }
     >
       {recording ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-4 w-4" />}

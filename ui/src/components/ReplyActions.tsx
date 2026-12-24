@@ -3,20 +3,31 @@ import { Check, Copy, RefreshCw, Shuffle } from 'lucide-react';
 import type { ChatMessage, MessageVersions, ModelChoice } from '../lib/api';
 import { modelName } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
-import { ModelPicker } from './ModelPicker';
+import { Menu } from './Menu';
+import { ModelSheet } from './ModelPicker';
 import { VersionSwitch } from './VersionSwitch';
 
-const action = 'inline-flex min-h-8 items-center gap-1 rounded-lg hover:text-amber-300 disabled:opacity-40';
+/** A quiet icon, large enough for a thumb. */
+export const iconAction =
+  'grid size-10 place-items-center rounded-lg text-faint hover:bg-hover hover:text-ink disabled:opacity-40 sm:size-8';
 
-export function RetryButtons({ busy, onRetry }: { busy: boolean; onRetry: (m?: ModelChoice) => void }) {
+/** Asks again, with the same model or another one. */
+export function RetryMenu({ busy, onRetry }: { busy: boolean; onRetry: (m?: ModelChoice) => void }) {
+  const [models, setModels] = useState(false);
   return (
     <>
-      <button type="button" className={action} disabled={busy} onClick={() => onRetry()}>
-        <RefreshCw size={13} /> Retry
-      </button>
-      <ModelPicker title="Retry with another model" label="Retry with another model" className={action} disabled={busy} onPick={onRetry}>
-        <Shuffle size={13} /> Retry with…
-      </ModelPicker>
+      <Menu
+        label="Retry"
+        className={iconAction}
+        disabled={busy}
+        items={[
+          { label: 'Retry', icon: RefreshCw, onSelect: () => onRetry() },
+          { label: 'Retry with another model…', icon: Shuffle, onSelect: () => setModels(true) },
+        ]}
+      >
+        <RefreshCw size={15} />
+      </Menu>
+      <ModelSheet open={models} onClose={() => setModels(false)} title="Retry with another model" onPick={onRetry} />
     </>
   );
 }
@@ -49,16 +60,14 @@ export function ReplyActions({
     }
   };
   return (
-    <div className="mt-2 flex flex-wrap items-start gap-x-4 text-xs text-zinc-400">
-      <span className="-ml-2 empty:hidden">
-        <VersionSwitch versions={versions} what="answer" busy={busy} />
-      </span>
-      {message.model && <span className="inline-flex min-h-8 items-center text-zinc-500">{modelName(message.model)}</span>}
-      <button type="button" className={action} onClick={() => void copy()}>
-        {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
+    <div className="-ml-2.5 mt-1 flex flex-wrap items-center text-xs text-faint sm:-ml-2">
+      <button type="button" className={iconAction} aria-label="Copy reply" title="Copy" onClick={() => void copy()}>
+        {copied ? <Check size={15} className="text-good" /> : <Copy size={15} />}
       </button>
-      {latest && <RetryButtons busy={busy} onRetry={onRetry} />}
+      {latest && <RetryMenu busy={busy} onRetry={onRetry} />}
       {children}
+      <VersionSwitch versions={versions} what="answer" busy={busy} />
+      {message.model && <span className="ml-1.5 truncate">{modelName(message.model)}</span>}
     </div>
   );
 }

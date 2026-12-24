@@ -3,6 +3,7 @@ import type { Account, Mail } from '../lib/api';
 import { useWorkspace, dayKey } from '../lib/workspace';
 import { errorMessage } from '../lib/format';
 import { cardClass, inputClass, primaryButton, secondaryButton } from './Cards';
+import { DateField, Select } from './Fields';
 
 type Apply = (action: string, data?: Record<string, unknown>) => Promise<boolean>;
 function Thread({ account: a, message: m, busy, apply }: { account: Account; message: Mail; busy: boolean; apply: Apply }) {
@@ -12,12 +13,12 @@ function Thread({ account: a, message: m, busy, apply }: { account: Account; mes
   const [review, setReview] = useState(false);
   const [saved, setSaved] = useState(false);
   return (
-    <div className="space-y-3 rounded-xl border border-white/10 bg-zinc-900 p-3">
-      <h4 className="text-zinc-100">
+    <div className="space-y-3 rounded-xl border border-line bg-control p-3">
+      <h4 className="text-ink">
         {m.subject} · {m.from}
       </h4>
       <div className="max-h-48 overflow-auto whitespace-pre-wrap">{m.text || 'No plain text'}</div>
-      {m.promise && <p className="text-amber-300">Possible commitment. Confirm a follow-up if you’re waiting for a reply.</p>}
+      {m.promise && <p className="text-accent">Possible commitment. Confirm a follow-up if you’re waiting for a reply.</p>}
       <div className="flex flex-wrap gap-2">
         <input
           className={inputClass + ' min-w-32 flex-1'}
@@ -25,13 +26,12 @@ function Thread({ account: a, message: m, busy, apply }: { account: Account; mes
           value={title}
           onChange={(e) => setTitle(e.target.value)}
         />
-        <input
-          className={inputClass + ' max-w-44'}
-          type="date"
+        <DateField
+          placeholder="Follow up on"
           aria-label="Follow-up date"
           min={dayKey()}
           value={due}
-          onChange={(e) => setDue(e.target.value)}
+          onChange={setDue}
         />
         <button
           className={secondaryButton}
@@ -48,13 +48,13 @@ function Thread({ account: a, message: m, busy, apply }: { account: Account; mes
       </div>
       {a.enabled.drafts && (
         <>
-          {saved && <p className="text-emerald-300">Draft found in {a.address} · nothing sent</p>}
+          {saved && <p className="text-good">Draft found in {a.address} · nothing sent</p>}
           <p>
             From {a.address} · To {m.from} · Re: {m.subject}
           </p>
           {review ? (
             <>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-zinc-100">{body}</pre>
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap text-ink">{body}</pre>
               <div className="flex flex-wrap gap-2">
                 <button
                   className={primaryButton}
@@ -141,7 +141,7 @@ function Sources({
         </button>
         {(a.enabled.mail || a.enabled.calendar) && (
           <button
-            className="text-rose-300"
+            className="text-danger"
             disabled={busy}
             onClick={() => {
               if (window.confirm('Stop access and clear local follow-ups for ' + a.id + '? Existing mailbox drafts will remain.'))
@@ -153,17 +153,17 @@ function Sources({
         )}
       </div>
       {a.warning && (
-        <p role="alert" className="text-rose-300">
+        <p role="alert" className="text-danger">
           {a.warning}
         </p>
       )}
       {a.checked && <p>Last checked {new Date(a.checked).toLocaleString()}</p>}
       {a.enabled.calendar && (
         <div className="space-y-2">
-          <h3 className="font-semibold text-zinc-200">Next seven days</h3>
+          <h3 className="font-semibold text-ink">Next seven days</h3>
           {a.meetings?.length ? (
             a.meetings.map((m) => (
-              <p key={m.id} className="border-l border-amber-300 pl-2">
+              <p key={m.id} className="border-l border-primary pl-2">
                 <b>{m.title}</b> · {m.all_day ? m.start.slice(0, 10) + ' · All day' : new Date(m.start).toLocaleString()}
                 {!m.all_day && m.end && ' – ' + new Date(m.end).toLocaleString()}
                 <br />
@@ -177,11 +177,11 @@ function Sources({
       )}
       {a.enabled.mail && (
         <>
-          <h3 className="font-semibold text-zinc-200">Follow-ups</h3>
+          <h3 className="font-semibold text-ink">Follow-ups</h3>
           {a.follows?.length ? (
             a.follows.map((f) => (
               <div className="flex flex-wrap items-center gap-2" key={f.message}>
-                <button onClick={() => select(f.reply || f.message)} className="flex-1 text-left text-amber-300">
+                <button onClick={() => select(f.reply || f.message)} className="flex-1 text-left link">
                   {f.title} · {f.reply ? 'Reply received' : 'Waiting until ' + f.due} · {f.correspondent}
                 </button>
                 <button disabled={busy} className={secondaryButton} onClick={() => void apply('close', { message: f.message })}>
@@ -202,12 +202,12 @@ function Sources({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <div className="max-h-48 divide-y divide-white/5 overflow-y-auto">
+          <div className="max-h-48 divide-y divide-line overflow-y-auto">
             {a.messages
               ?.filter((m) => !!m.set_aside === aside && (m.subject + ' ' + m.from).toLowerCase().includes(search.toLowerCase()))
               .map((m) => (
                 <button
-                  className={'block w-full py-2 text-left ' + (selected === m.id ? 'text-amber-300' : '')}
+                  className={'block w-full py-2 text-left ' + (selected === m.id ? 'text-ink' : '')}
                   key={m.id}
                   disabled={busy}
                   onClick={() => select(m.id)}
@@ -228,7 +228,7 @@ function Sources({
               {a.messages
                 ?.filter((m) => m.id !== msg.id && m.thread === msg.thread)
                 .map((m) => (
-                  <button className="block text-amber-300" key={m.id} onClick={() => select(m.id)}>
+                  <button className="block link" key={m.id} onClick={() => select(m.id)}>
                     In this thread · {m.from} · {new Date(m.at).toLocaleString()}
                   </button>
                 ))}
@@ -311,22 +311,21 @@ export function Accounts({ initial = '', lazy = false, message = '' }: { initial
     }
   };
   return (
-    <section ref={ref} className={cardClass + ' mt-2 space-y-3 bg-[#15171d] text-xs break-words text-zinc-400'}>
+    <section ref={ref} className={cardClass + ' mt-2 space-y-3 bg-surface text-xs break-words text-dim'}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-base font-semibold text-zinc-100">Calendar &amp; mail</h2>
+        <h2 className="mr-auto text-base font-semibold text-ink">Calendar &amp; mail</h2>
         <button disabled={busy} className={secondaryButton} onClick={() => (a?.enabled.mail ? void apply('sync') : setTick((t) => t + 1))}>
           Refresh
         </button>
       </div>
       <p>Local files only. No model access, sending or inbox changes.</p>
       {problem ? (
-        <p className="text-rose-300">{problem}</p>
+        <p className="text-danger">{problem}</p>
       ) : !a ? (
         <p>Add a calendar file or Maildir to accounts.json in your Breeze data folder. See the guide for setup.</p>
       ) : (
         <>
-          <select
-            className={inputClass}
+          <Select
             disabled={busy}
             aria-label="Account"
             value={a.key}
@@ -340,7 +339,7 @@ export function Accounts({ initial = '', lazy = false, message = '' }: { initial
                 {x.id} · {x.address}
               </option>
             ))}
-          </select>
+          </Select>
           <Sources
             key={a.key + JSON.stringify(a.enabled)}
             a={a}

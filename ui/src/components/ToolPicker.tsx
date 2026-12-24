@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { Plug } from 'lucide-react';
 import { readSelection } from '../lib/connections';
 import { useWorkspace } from '../lib/workspace';
 import type { BreezeState, MCPServer } from '../lib/api';
 import { errorMessage } from '../lib/format';
 import { cardClass, secondaryButton } from './Cards';
+import { Sheet } from './Sheet';
 
 export function ToolPicker({
   value,
@@ -24,37 +26,35 @@ export function ToolPicker({
     }
     refresh();
   };
+  const [open, setOpen] = useState(false);
   const servers = state?.mcp?.filter((s) => s.tools.length) || [];
   if (!servers.length && !value.length) return null;
   const missing = value.filter((id) => !servers.some((s) => s.tools.some((t) => t.id === id)));
   return (
-    <details className="my-1 text-xs text-zinc-400">
-      <summary className="w-fit cursor-pointer py-1 hover:text-amber-200">
-        {value.length ? (
-          <span className="text-amber-300">
-            {value.length} tool{value.length === 1 ? '' : 's'} ·{' '}
-            {servers
-              .filter((s) => s.tools.some((t) => value.includes(t.id)))
-              .map((s) => (s.remote ? s.description : s.id))
-              .join(', ')}
-          </span>
-        ) : (
-          'External tools'
-        )}
-        {missing.length > 0 && ' · review access'}
-      </summary>
-      <fieldset disabled={disabled} className="max-h-[32vh] space-y-2 overflow-auto py-2">
-        <p>
-          Selected reads can run in this conversation, also when it keeps going on its own. Breeze asks before it uses the others, unless you
-          always allow one here. The model receives the results. Leaving Chat restores your default connections.
-        </p>
+    <>
+      <button
+        type="button"
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2 text-xs text-dim hover:bg-hover hover:text-ink"
+        aria-label={'External tools' + (value.length ? `. ${value.length} on` : '')}
+        title="External tools"
+        onClick={() => setOpen(true)}
+      >
+        <Plug size={16} className={missing.length ? 'text-accent' : ''} />
+        {value.length > 0 && <span className="tabular-nums">{value.length}</span>}
+      </button>
+      <Sheet open={open} title="External tools" onClose={() => setOpen(false)}>
+        <fieldset disabled={disabled} className="min-h-0 min-w-0 space-y-2 overflow-y-auto text-xs text-dim">
+          <p>
+            Selected reads can run in this conversation, also when it keeps going on its own. Breeze asks before it uses the others, unless you
+            always allow one here. The model receives the results. Leaving Chat restores your default connections.
+          </p>
         {missing.length > 0 && (
           <button type="button" className={secondaryButton} onClick={() => change(value.filter((id) => !missing.includes(id)))}>
             Remove unavailable tools ({missing.length})
           </button>
         )}
         {value.length > 0 && (
-          <button type="button" className="block text-amber-300" onClick={() => change([])}>
+          <button type="button" className="block link" onClick={() => change([])}>
             Clear selection
           </button>
         )}
@@ -64,18 +64,18 @@ export function ToolPicker({
             <label className="flex cursor-pointer items-start gap-2 py-1.5" key={t.id}>
               <input
                 type="checkbox"
-                className="mt-0.5 accent-amber-400"
+                className="mt-0.5 "
                 checked={value.includes(t.id)}
                 disabled={value.length >= 32 && !value.includes(t.id)}
                 onChange={(e) => change(e.currentTarget.checked ? [...value, t.id] : value.filter((id) => id !== t.id))}
               />
               <span className="min-w-0 break-words">
-                <span className="text-zinc-200">{s.remote ? t.name.replaceAll('_', ' ') : t.name}</span> ·{' '}
+                <span className="text-ink">{s.remote ? t.name.replaceAll('_', ' ') : t.name}</span> ·{' '}
                 {t.read_only ? 'read' : allowed.includes(t.id) ? 'always allowed here' : 'ask first'}
                 {!t.read_only && allowed.includes(t.id) && (
                   <button
                     type="button"
-                    className="ml-2 text-amber-300"
+                    className="ml-2 link"
                     onClick={(e) => {
                       e.preventDefault();
                       void askAgain(t.id);
@@ -91,16 +91,16 @@ export function ToolPicker({
           if (!s.remote)
             return (
               <div key={s.id}>
-                <p className="font-medium text-zinc-200">{s.id}</p>
+                <p className="font-medium text-ink">{s.id}</p>
                 {s.tools.map(toggleTool)}
               </div>
             );
           return (
-            <div key={s.id} className="border-t border-white/5 pt-1.5">
+            <div key={s.id} className="border-t border-line pt-1.5">
               <label className="flex cursor-pointer items-center gap-2 py-1">
                 <input
                   type="checkbox"
-                  className="accent-amber-400"
+                  className=""
                   ref={(input) => {
                     if (input) input.indeterminate = access.count > 0 && !access.selected;
                   }}
@@ -109,7 +109,7 @@ export function ToolPicker({
                   onChange={(e) => change(e.currentTarget.checked ? access.withReads : access.without)}
                 />
                 <span className="break-words">
-                  <strong className="font-medium text-zinc-100">{s.description}</strong> · read
+                  <strong className="font-medium text-ink">{s.description}</strong> · read
                   {s.tools[0]?.account ? ' · ' + s.tools[0].account : ''}
                 </span>
               </label>
@@ -125,8 +125,9 @@ export function ToolPicker({
             </div>
           );
         })}
-      </fieldset>
-    </details>
+        </fieldset>
+      </Sheet>
+    </>
   );
 }
 
@@ -158,17 +159,17 @@ export function LocalTools({ state }: { state: BreezeState }) {
         if (e.currentTarget.open) w.refresh();
       }}
     >
-      <summary className="cursor-pointer text-sm font-medium text-zinc-200">Custom MCP servers</summary>
-      <div className="mt-3 space-y-3 text-xs leading-relaxed text-zinc-400">
+      <summary className="cursor-pointer text-sm font-medium text-ink">Custom MCP servers</summary>
+      <div className="mt-3 space-y-3 text-xs leading-relaxed text-dim">
         <p>
           Discovery runs the configured program with your account permissions. Only use servers you trust. Select tools separately in Chat.
         </p>
         {state.mcp
           ?.filter((s) => !s.remote)
           .map((s) => (
-            <div className="space-y-2 border-t border-white/10 pt-3" key={s.id}>
+            <div className="space-y-2 border-t border-line pt-3" key={s.id}>
               <p>
-                <strong className="text-zinc-100">{s.id}</strong> · {s.description}
+                <strong className="text-ink">{s.id}</strong> · {s.description}
               </p>
               {s.tools.length > 0 && (
                 <>
@@ -195,22 +196,22 @@ export function LocalTools({ state }: { state: BreezeState }) {
             </div>
           ))}
         {state.connector_error && (
-          <p role="alert" className="text-rose-300">
+          <p role="alert" className="text-danger">
             {state.connector_error}
           </p>
         )}
         {problem && (
-          <p role="alert" className="text-rose-300">
+          <p role="alert" className="text-danger">
             {problem}
           </p>
         )}
         <details>
-          <summary className="cursor-pointer text-zinc-300">Add a local server</summary>
+          <summary className="cursor-pointer text-soft">Add a local server</summary>
           <p className="my-2">
             Edit <code>~/.breeze/connectors.json</code> on the machine running Breeze. Use the real path to a stdio MCP server. Only list
             verified reads under <code>read_only</code>. These can run unattended.
           </p>
-          <pre className="overflow-auto rounded-lg bg-black/30 p-3">{example}</pre>
+          <pre className="overflow-auto rounded-lg bg-well p-3">{example}</pre>
           <button type="button" className={secondaryButton + ' mt-2'} onClick={() => w.refresh()}>
             Reload configuration
           </button>

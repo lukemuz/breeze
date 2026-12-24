@@ -4,9 +4,9 @@ import type { ChatMessage } from '../lib/api';
 import { useWorkspace } from '../lib/workspace';
 import { primaryButton, secondaryButton } from './Cards';
 import { Remembered } from './Remembered';
+import { iconAction } from './ReplyActions';
 import { VersionSwitch } from './VersionSwitch';
 
-const action = 'inline-flex min-h-8 items-center gap-1 rounded-lg px-1.5 hover:text-amber-300';
 
 export function UserMessage({
   message,
@@ -31,7 +31,7 @@ export function UserMessage({
   };
   if (text !== undefined)
     return (
-      <div className="ml-auto w-full max-w-[92%] space-y-2 rounded-2xl border border-amber-500/40 bg-zinc-800/60 p-3">
+      <div className="ml-auto w-full max-w-[92%] space-y-2 rounded-2xl border border-primary/40 bg-active p-3">
         <textarea
           autoFocus
           aria-label="Edit message"
@@ -50,7 +50,7 @@ export function UserMessage({
         />
         <div className="flex flex-wrap items-center justify-end gap-2">
           {!latest && (
-            <span className="mr-auto text-xs text-zinc-400">The chat continues from here. You can switch back to this version.</span>
+            <span className="mr-auto text-xs text-dim">The chat continues from here. You can switch back to this version.</span>
           )}
           <button type="button" className={secondaryButton} onClick={() => setText(undefined)}>
             Cancel
@@ -62,8 +62,8 @@ export function UserMessage({
       </div>
     );
   return (
-    <div className="group -mb-3 flex flex-col items-end">
-      <div className="max-w-[82%] space-y-2 rounded-2xl rounded-br-md bg-zinc-800/90 px-4 py-2.5 text-[15px] leading-relaxed break-words whitespace-pre-wrap text-zinc-100">
+    <div className="group mb-2 flex sm:-mb-1 flex-col items-end">
+      <div className="max-w-[82%] space-y-2 rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-[15px] leading-relaxed break-words whitespace-pre-wrap text-ink">
         {!!message.attachments?.length && (
           <div className="flex flex-wrap gap-2">
             {message.attachments.map((att, i) =>
@@ -72,14 +72,14 @@ export function UserMessage({
                   key={i}
                   src={att.data_url}
                   alt={att.name}
-                  className="max-h-56 max-w-full rounded-xl border border-white/10 object-contain"
+                  className="max-h-56 max-w-full rounded-xl border border-line object-contain"
                 />
               ) : (
                 <span
                   key={i}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1 text-xs text-zinc-200"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-hover px-2.5 py-1 text-xs text-ink"
                 >
-                  <FileText className="h-3.5 w-3.5 text-amber-300" />
+                  <FileText className="h-3.5 w-3.5 text-dim" />
                   {att.name}
                 </span>
               ),
@@ -88,12 +88,13 @@ export function UserMessage({
         )}
         {message.body && <div>{message.body}</div>}
       </div>
-      <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-500">
-        <div className="flex gap-2 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
+      <div className="mt-0.5 flex items-center text-xs text-faint">
+        <div className="flex focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
           <button
             type="button"
-            className={action}
+            className={iconAction}
             aria-label="Copy message"
+            title="Copy"
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(message.body);
@@ -104,10 +105,17 @@ export function UserMessage({
               }
             }}
           >
-            {copied ? <Check size={13} /> : <Copy size={13} />}
+            {copied ? <Check size={15} className="text-good" /> : <Copy size={15} />}
           </button>
-          <button type="button" className={action} disabled={busy} onClick={() => setText(message.body)}>
-            <Pencil size={13} /> Edit
+          <button
+            type="button"
+            className={iconAction}
+            aria-label="Edit"
+            title="Edit"
+            disabled={busy}
+            onClick={() => setText(message.body)}
+          >
+            <Pencil size={15} />
           </button>
         </div>
         <VersionSwitch versions={message.versions} what="message" busy={busy} />

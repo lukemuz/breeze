@@ -12,9 +12,9 @@ function Decision({ title, label, children }: { title: string; label: string; ch
   return (
     <details className="group/decision py-1">
       <summary className="flex cursor-pointer list-none items-center gap-3 py-3">
-        <span className="min-w-0 flex-1 text-sm font-medium break-words group-open/decision:text-zinc-400">{title}</span>
-        <span className="shrink-0 text-xs text-amber-300">{label}</span>
-        <ChevronDown className="size-4 shrink-0 text-zinc-400 group-open/decision:rotate-180" />
+        <span className="min-w-0 flex-1 text-sm font-medium break-words group-open/decision:text-dim">{title}</span>
+        <span className="shrink-0 text-xs text-accent">{label}</span>
+        <ChevronDown className="size-4 shrink-0 text-dim group-open/decision:rotate-180" />
       </summary>
       <div className="pb-3">{children}</div>
     </details>

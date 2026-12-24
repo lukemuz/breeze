@@ -7,13 +7,30 @@
     <style>
       :root {
         color-scheme: dark;
+        --page: #0d0e11;
+        --card: #15171c;
+        --line: #2a2c33;
+        --ink: #ececef;
+        --quiet: #a9a9b2;
+        --accent: #f59e0b;
+        --done: #6ee7b7;
+      }
+      :root[data-theme='light'] {
+        color-scheme: light;
+        --page: #f8f7f4;
+        --card: #ffffff;
+        --line: #dfdbd2;
+        --ink: #26241d;
+        --quiet: #57544b;
+        --accent: #b86e00;
+        --done: #0b6b4b;
       }
       * {
         box-sizing: border-box;
       }
       body {
-        background: #0d0e11;
-        color: #fafafa;
+        background: var(--page);
+        color: var(--ink);
         font:
           15px/1.6 system-ui,
           sans-serif;
@@ -22,10 +39,8 @@
         max-width: 820px;
       }
       header {
-        font-size: 12px;
-        color: #fbbf24;
-        letter-spacing: 0.14em;
-        text-transform: uppercase;
+        font-size: 14px;
+        color: var(--quiet);
       }
       h1 {
         font-size: clamp(24px, 5vw, 40px);
@@ -36,7 +51,7 @@
       h2,
       small,
       p {
-        color: #a1a1aa;
+        color: var(--quiet);
         font-size: 14px;
         font-weight: 400;
       }
@@ -46,17 +61,17 @@
       progress {
         width: 100%;
         height: 8px;
-        accent-color: #fbbf24;
+        accent-color: var(--accent);
       }
       button {
         display: flex;
         align-items: center;
         gap: 12px;
-        border: 1px solid #282a32;
+        border: 1px solid var(--line);
         width: 100%;
         text-align: left;
         padding: 16px;
-        background: #16181e;
+        background: var(--card);
         color: inherit;
         font: inherit;
         margin: 6px 0;
@@ -65,19 +80,19 @@
         overflow-wrap: anywhere;
       }
       button:hover {
-        border-color: #a16207;
+        border-color: var(--accent);
       }
       button::before {
         content: '○';
-        color: #fbbf24;
+        color: var(--quiet);
         font-size: 18px;
       }
       button.done {
-        color: #a1a1aa;
+        color: var(--quiet);
       }
       button.done::before {
         content: '✓';
-        color: #6ee7b7;
+        color: var(--done);
       }
       small {
         margin-left: auto;
@@ -88,7 +103,7 @@
   <body>
     <header id="label"></header>
     <h1 id="heading">Choose a task list above</h1>
-    <p id="hint">Add checkboxes in Notes and choose “Chat and linked goals” access. You can share just the tasks with this view.</p>
+    <p id="hint">Any note with checkboxes works, once Breeze can use it “When it’s relevant”. This view only gets the tasks.</p>
     <main></main>
     <script>
       const weekly = IS_WEEK;
@@ -98,6 +113,16 @@
       label.textContent = weekly ? 'Next seven days' : 'Project progress';
       function showError(e) {
         hint.textContent = e.message;
+      }
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      function dueText(due) {
+        const day = new Date(due + 'T00:00');
+        const days = Math.round((day - today) / 86400000);
+        return (
+          { '-1': 'Yesterday', 0: 'Today', 1: 'Tomorrow' }[days] ||
+          day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+        );
       }
       function group(title, tasks) {
         if (!tasks.length) return;
@@ -110,7 +135,7 @@
           if (task.done) button.className = 'done';
           if (task.due && !weekly) {
             const small = document.createElement('small');
-            small.textContent = task.due;
+            small.textContent = dueText(task.due);
             button.append(small);
           }
           button.onclick = () => breeze.setTaskDone(task.line, !task.done).catch(showError);

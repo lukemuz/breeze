@@ -2,7 +2,7 @@
 
 ## Malleability through optional text configuration
 
-**Available now.** The agent can load [editable Markdown guides](guide.md#customize-the-agents-guidance). Broader customization, including themes and agent-edited settings, is deferred until a repeated need appears.
+**Available now.** The agent can load [editable Markdown guides](guide.md#customize-the-agents-guidance). There is a light and a dark theme, and every colour is defined in `ui/src/index.css`. Broader customization, including your own themes and agent-edited settings, is deferred until a repeated need appears.
 
 The useful idea from Omarchy is that a person and an agent can understand, customize and repair the same system through readable files. Breeze should ship with good defaults that work without setup. User changes could override just the relevant parts and survive upgrades.
 

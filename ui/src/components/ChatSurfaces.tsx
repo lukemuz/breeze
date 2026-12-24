@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
 import type { ArtifactMeta, Note, Task } from '../lib/api';
 import type { TurnSurfaces } from '../lib/chat';
+import { dayLabel, noteTitle } from '../lib/format';
 import { dayKey, useWorkspace } from '../lib/workspace';
 import { ArtifactFrame } from './ArtifactFrame';
 import { Briefing } from './Briefing';
@@ -27,16 +28,16 @@ function InlineChecklistCard({ note }: { note: Note }) {
     <section className={`${cardClass} space-y-2.5`} aria-label={`Checklist: ${note.title}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-semibold text-zinc-100">{note.title}</h3>
-          <p className="text-xs text-zinc-500">
+          <h3 className="truncate text-sm font-semibold text-ink">{noteTitle(note)}</h3>
+          <p className="text-xs text-faint">
             {doneCount} of {note.tasks.length} done{note.project ? ` · ${note.project}` : ''}
           </p>
         </div>
-        <button type="button" onClick={() => w.openNote(note.id)} className="shrink-0 text-xs text-amber-300 hover:text-amber-200">
+        <button type="button" onClick={() => w.openNote(note.id)} className="shrink-0 text-xs link">
           Open note →
         </button>
       </div>
-      <ul className="divide-y divide-white/5">
+      <ul className="divide-y divide-line">
         {note.tasks.map((t) => {
           const overdue = !t.done && !!t.due && t.due < today;
           const dueToday = !t.done && t.due === today;
@@ -48,23 +49,23 @@ function InlineChecklistCard({ note }: { note: Note }) {
                 disabled={busyLine !== null}
                 aria-label={`${t.done ? 'Reopen' : 'Complete'} ${t.text}`}
                 onChange={() => void toggle(t)}
-                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-amber-400"
+                className="mt-0.5"
               />
-              <span className={'min-w-0 flex-1 text-sm break-words ' + (t.done ? 'text-zinc-500 line-through' : 'text-zinc-100')}>
+              <span className={'min-w-0 flex-1 text-sm break-words ' + (t.done ? 'text-faint line-through' : 'text-ink')}>
                 {t.text}
               </span>
               {t.due && (
                 <span
                   className={
-                    'shrink-0 rounded-md px-1.5 py-0.5 text-[11px] ' +
+                    'shrink-0 rounded-md px-1.5 py-0.5 text-xs ' +
                     (overdue
-                      ? 'bg-rose-500/15 text-rose-300'
+                      ? 'bg-danger/15 text-danger'
                       : dueToday
-                        ? 'bg-amber-500/15 text-amber-200'
-                        : 'bg-zinc-800/80 text-zinc-400')
+                        ? 'bg-primary/15 text-accent'
+                        : 'bg-active text-dim')
                   }
                 >
-                  {overdue ? 'Overdue · ' + t.due : dueToday ? 'Today' : t.due}
+                  {overdue ? 'Overdue · ' + dayLabel(t.due) : dayLabel(t.due)}
                 </span>
               )}
             </li>
@@ -78,17 +79,17 @@ function InlineChecklistCard({ note }: { note: Note }) {
 function InlineTodayCard({ onOpenToday }: { onOpenToday: () => void }) {
   const [open, setOpen] = useState(true);
   return (
-    <section className="space-y-3 rounded-2xl border border-zinc-800/80 bg-[#12141a] p-4" aria-label="Today briefing">
+    <section className="space-y-3 rounded-2xl border border-line bg-surface p-4" aria-label="Today briefing">
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-100 hover:text-amber-200"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink hover:text-ink"
         >
-          {open ? <ChevronDown className="h-4 w-4 text-zinc-400" /> : <ChevronRight className="h-4 w-4 text-zinc-400" />}
+          {open ? <ChevronDown className="h-4 w-4 text-dim" /> : <ChevronRight className="h-4 w-4 text-dim" />}
           Today
         </button>
-        <button type="button" onClick={onOpenToday} className="text-xs text-amber-300 hover:text-amber-200">
+        <button type="button" onClick={onOpenToday} className="text-xs link">
           Open Today →
         </button>
       </div>
@@ -105,20 +106,20 @@ function InlineDashboardCard({ artifact, rev }: { artifact: ArtifactMeta; rev: n
   const w = useWorkspace();
   const [expanded, setExpanded] = useState(true);
   return (
-    <section className="overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#14161b]" aria-label={`Dashboard: ${artifact.title}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 px-4 py-2.5">
+    <section className="overflow-hidden rounded-2xl border border-line bg-surface" aria-label={`Dashboard: ${artifact.title}`}>
+      <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-zinc-100 hover:text-amber-200"
+          className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-ink hover:text-ink"
         >
-          {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />}
+          {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-dim" /> : <ChevronRight className="h-4 w-4 shrink-0 text-dim" />}
           <span className="truncate">{artifact.title}</span>
         </button>
         <button
           type="button"
           onClick={() => w.openArtifact(artifact.slug)}
-          className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-300 hover:text-amber-200"
+          className="inline-flex shrink-0 items-center gap-1 text-xs link"
         >
           Open full screen
           <ExternalLink className="h-3 w-3" />
@@ -152,7 +153,7 @@ export function ChatSurfaces({
 
   if (!surfaces.briefing && !notes.length && !dashboards.length) return null;
   return (
-    <div className="space-y-3 pl-9">
+    <div className="space-y-3">
       {surfaces.briefing && <InlineTodayCard onOpenToday={onOpenToday} />}
       {notes.map((n) => (
         <InlineChecklistCard key={n.id} note={n} />

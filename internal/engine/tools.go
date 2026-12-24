@@ -206,7 +206,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		"artifact_write",
 		"Create or replace a self-contained HTML artifact. Artifacts run in a sandbox with NO network access: inline all CSS and JS, no external scripts, fonts or images (data: URIs are fine). "+
 			"For task views always use the shared data API `await breeze.getTasks()` (array of {line,text,due?,done}, empty until the user shares a note above the app) and `await breeze.setTaskDone(line, boolean)` (user confirmation required). Display task strings with textContent. Never duplicate shared tasks in app data. For app-specific state: `await breeze.getData()` returns the saved JSON object, `await breeze.setData(obj)` saves it, `await breeze.readMemory('profile')` requests approval for the user's profile as text. "+
-			"Default style: dark (#0d0e11 background, #14161b cards, #f59e0b accent), responsive.",
+			"Default style: responsive, readable on a phone, with CSS variables for both themes. The host sets data-theme=\"light\" or \"dark\" on <html>. Dark: #0d0e11 background, #15171c cards, #ececef text. Light: #f8f7f4 background, #ffffff cards, #26241d text. Accent #f59e0b, used sparingly. Write dates in words, not as 2027-01-31.",
 		luft.Object(
 			luft.String("slug", "Short URL-safe slug, e.g. trip-planner", luft.Required()),
 			luft.String("title", "Human-readable title", luft.Required()),

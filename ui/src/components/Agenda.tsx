@@ -1,8 +1,10 @@
 import { fromCalendar, toCalendar } from '../lib/calendar';
 import { useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { dayKey, useWorkspace } from '../lib/workspace';
+import { dayLabel, noteTitle } from '../lib/format';
 import { cardClass, inputClass, primaryButton, secondaryButton, SectionTitle } from './Cards';
+import { DateField, Select } from './Fields';
 
 function Capture() {
   const w = useWorkspace();
@@ -36,32 +38,26 @@ function Capture() {
         void capture();
       }}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
         <input
           disabled={busy}
-          className={inputClass + ' min-w-36 flex-1'}
+          aria-label="New task"
+          className={inputClass + ' min-w-0 flex-1'}
           placeholder="Add a task…"
           value={value}
           onChange={(e) => setValue(e.target.value)}
         />
-        <input
-          type="date"
-          disabled={busy}
-          aria-label="Due date"
-          className={inputClass + ' max-w-36'}
-          value={due}
-          onChange={(e) => setDue(e.target.value)}
-        />
-        <button disabled={!value.trim() || busy} className={primaryButton}>
-          <Plus size={15} />
-          Add
+        <DateField aria-label="Due date" placeholder="" disabled={busy} className="shrink-0" value={due} onChange={setDue} />
+        <button aria-label="Add task" disabled={!value.trim() || busy} className={primaryButton + ' min-h-9 shrink-0'}>
+          <Plus size={16} />
+          <span className="hidden sm:inline">Add</span>
         </button>
       </div>
-      <div className="flex items-center justify-between text-xs text-zinc-400">
+      <div className="flex items-center justify-between gap-3 text-xs text-faint">
         <span>Tasks you add here go in today’s note.</span>
         {w.daily && (
-          <button type="button" className="inline-flex items-center gap-1 text-amber-300" onClick={() => w.openNote(w.daily!.id)}>
-            Open today’s note <ArrowRight size={13} />
+          <button type="button" className="link shrink-0" onClick={() => w.openNote(w.daily!.id)}>
+            Open it
           </button>
         )}
       </div>
@@ -100,8 +96,8 @@ function CalendarFiles({ week }: { week: { due: string; text: string }[] }) {
     }
   };
   return (
-    <details className="space-y-3 text-xs text-zinc-400">
-      <summary className="cursor-pointer text-amber-300">Import or export a calendar file</summary>
+    <details className="space-y-3 text-xs text-dim">
+      <summary className="cursor-pointer text-dim">Import or export a calendar file</summary>
       <p>
         Import one-off events as tasks on their start dates, as written in the file. Times and recurrence are omitted. Export
         includes visible dated tasks as all-day events. These files are snapshots.
@@ -184,6 +180,7 @@ export function Agenda() {
     day.setDate(day.getDate() - ((day.getDay() + 6) % 7) + offset * 7 + i);
     return day;
   });
+  const today = dayKey();
   const projects = [...new Set(w.notes.map((n) => n.project).filter(Boolean))].sort();
   const tasks = notes.flatMap((n) => n.tasks.filter((t) => showDone || !t.done).map((t) => ({ n, t })));
   const groups = week
@@ -196,25 +193,22 @@ export function Agenda() {
         { key: dayKey(), name: 'Today' },
         { key: 'later', name: 'Upcoming' },
         { key: '', name: 'Unscheduled' },
+        { key: 'done', name: 'Completed' },
       ];
   return (
     <div className="flex-1 overflow-y-auto p-5">
       <div className="mx-auto max-w-5xl space-y-5">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <h1 className="mr-auto text-xl font-semibold">Tasks</h1>
           <button className={secondaryButton} onClick={() => setWeek(!week)}>
             {week ? 'List view' : 'Week view'}
           </button>
-          <select value={project} className={inputClass + ' max-w-40'} onChange={(e) => setProject(e.target.value)} aria-label="Project">
+          <Select size="small" value={project} className="max-w-40" onChange={(e) => setProject(e.target.value)} aria-label="Project">
             <option value="">All projects</option>
             {projects.map((p) => (
               <option key={p}>{p}</option>
             ))}
-          </select>
-          <label className="flex items-center gap-2 text-xs text-zinc-400">
-            <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
-            Completed
-          </label>
+          </Select>
           {week && (
             <div className="flex gap-1">
               <button className={secondaryButton} aria-label="Previous week" onClick={() => setOffset(offset - 1)}>
@@ -238,33 +232,40 @@ export function Agenda() {
         <div className="grid gap-3 lg:grid-cols-2">
           {groups.map(({ key, name }) => {
             const filtered = tasks.filter(({ t }) => {
-              if (key === 'late') return t.due && t.due < dayKey();
-              if (key === 'later') return t.due && t.due > dayKey();
+              if (!week && (t.done || key === 'done')) return t.done && key === 'done';
+              if (key === 'late') return t.due && t.due < today;
+              if (key === 'later') return t.due && t.due > today;
               return (t.due || '') === key;
             });
+            // A week shows its free days. A list only shows what there is to do.
+            if (!filtered.length && !week) return null;
             return (
               <section key={key} className={cardClass}>
-                <SectionTitle tone={key === dayKey() ? 'amber' : 'muted'}>{name}</SectionTitle>
-                {!filtered.length && <p className="mt-3 text-sm text-zinc-500">No tasks</p>}
+                <div className="flex items-center justify-between gap-2">
+                  <SectionTitle>{key === today ? 'Today' : name}</SectionTitle>
+                  {!filtered.length && <span className="text-xs text-faint">Free</span>}
+                </div>
                 {filtered.map(({ t, n }) => (
-                  <div className="mt-3 flex items-center gap-2" key={n.id + t.line}>
+                  <div className="mt-3 flex items-start gap-3" key={n.id + t.line}>
                     <input
                       type="checkbox"
+                      className="mt-0.5"
                       checked={t.done}
                       aria-label={t.text}
-                      className="size-4 accent-amber-500"
                       onChange={() => void w.toggle(n, t)}
                     />
                     <button
                       className={
-                        'min-w-0 flex-1 text-left text-sm break-words hover:text-amber-300 ' + (t.done ? 'line-through text-zinc-500' : '')
+                        'min-w-0 flex-1 text-left text-sm break-words hover:text-strong ' + (t.done ? 'text-faint' : '')
                       }
                       onClick={() => w.openNote(n.id)}
                     >
-                      {t.text}
-                      <span className="block text-xs text-zinc-500">
-                        {n.title}
-                        {!week && t.due ? ' · ' + t.due : ''}
+                      <span className={t.done ? 'line-through' : ''}>{t.text}</span>
+                      <span className="block text-xs text-faint">
+                        {!week && t.due && t.due !== today && (
+                          <span className={!t.done && t.due < today ? 'text-accent' : 'text-dim'}>{dayLabel(t.due)} · </span>
+                        )}
+                        {noteTitle(n)}
                       </span>
                     </button>
                   </div>
@@ -273,6 +274,10 @@ export function Agenda() {
             );
           })}
         </div>
+        {!week && !tasks.length && <p className="py-10 text-center text-sm text-dim">Nothing to do{project ? ' in ' + project : ''}. Tasks from all your notes appear here.</p>}
+        <button type="button" className="link text-xs" onClick={() => setShowDone(!showDone)}>
+          {showDone ? 'Hide completed tasks' : 'Show completed tasks'}
+        </button>
       </div>
     </div>
   );

@@ -33,7 +33,7 @@ Breeze encrypts saved access tokens, refresh tokens and the associated OAuth cli
 
 ## Use a connection
 
-A connected service is available in your chats. Use the control below the message box to narrow access or **Clear selection** before sending. Leaving Chat restores the default selection. Removing a tool does not clear prior messages. The model receives the tool descriptions, inputs it generates and results. External services receive the arguments of calls made to them.
+A connected service is available in your chats. Choose the plug in the message box to narrow access or **Clear selection** before sending. Leaving Chat restores the default selection. Removing a tool does not clear prior messages. The model receives the tool descriptions, inputs it generates and results. External services receive the arguments of calls made to them.
 
 A chat that [keeps going](guide.md#chats-that-keep-going) can use the reads you selected in it, such as for a [morning briefing](guide.md#reading-the-morning-briefing). To change them, change the selection and write in that chat.
 
@@ -57,7 +57,7 @@ Breeze asks before it saves a Gmail draft, unless you choose **Always in this ch
 ```
 
 3. In **Settings → Connections → Custom MCP servers** choose **Discover tools**. This starts the program and reads its advertised tools. Check names, descriptions and permissions. Discovery alone gives the agent no access.
-4. In **Chat → External tools**, select just the tools for the conversation. The selection clears when you leave Chat or switch conversations. A turn already submitted can continue. Use **Stop** to interrupt it. Data already sent may be retained in the conversation or by the provider.
+4. In Chat, choose the plug in the message box and select just the tools for the conversation. The selection clears when you leave Chat or switch conversations. A turn already submitted can continue. Use **Stop** to interrupt it. Data already sent may be retained in the conversation or by the provider.
 5. To use them regularly, ask in that chat. It keeps the tools you selected there. Demo cannot use MCP tools.
 
 ## Understand a grant

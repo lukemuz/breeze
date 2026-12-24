@@ -10,12 +10,12 @@ function Command({ children }: { children: string }) {
   const w = useWorkspace();
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-[#0d0e11] pl-3">
-      <code className="min-w-0 flex-1 overflow-x-auto py-2.5 font-mono text-xs whitespace-nowrap text-zinc-200">{children}</code>
+    <div className="flex items-center gap-2 rounded-xl border border-line bg-page pl-3">
+      <code className="min-w-0 flex-1 overflow-x-auto py-2.5 font-mono text-xs whitespace-nowrap text-ink">{children}</code>
       <button
         type="button"
         aria-label="Copy command"
-        className="shrink-0 p-3 text-zinc-400 hover:text-amber-300"
+        className="shrink-0 p-3 text-dim hover:text-ink"
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(children);
@@ -34,12 +34,12 @@ function Command({ children }: { children: string }) {
 
 function Step({ children, commands }: { children: React.ReactNode; commands: string[] }) {
   return (
-    <div className="space-y-2 text-sm leading-relaxed text-zinc-300">
+    <div className="space-y-2 text-sm leading-relaxed text-soft">
       <p>{children}</p>
       {commands.map((c) => (
         <Command key={c}>{c}</Command>
       ))}
-      <p className="text-xs text-zinc-500">Run this on the computer that runs Breeze. This page updates by itself.</p>
+      <p className="text-xs text-faint">Run this on the computer that runs Breeze. This page updates by itself.</p>
     </div>
   );
 }
@@ -74,15 +74,15 @@ export function PhoneSettings({ state, save }: { state: BreezeState; save: Save 
       notify(errorMessage(err, 'Could not make a code'));
     }
   };
-  const link = 'text-amber-300 underline underline-offset-2';
+  const link = 'link';
   return (
     <section className={`${cardClass} space-y-4 p-5`}>
       <div className="flex items-center gap-2">
-        <Smartphone className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Phone</h2>
+        <Smartphone className="h-4 w-4 text-dim" />
+        <h2 className="text-base font-semibold text-ink">Phone</h2>
       </div>
       {phone && phone.setup !== 'ready' && (
-        <p className="text-sm leading-relaxed text-zinc-400">
+        <p className="text-sm leading-relaxed text-dim">
           Your phone reaches this computer through Tailscale, a private network between your own devices. It’s free for personal use.
         </p>
       )}
@@ -107,8 +107,8 @@ export function PhoneSettings({ state, save }: { state: BreezeState; save: Save 
       )}
       {phone?.setup === 'ready' && !code && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="min-w-0 text-sm break-words text-zinc-400">
-            Your phone can open <span className="text-zinc-200">{phone.address.replace('https://', '')}</span>
+          <p className="min-w-0 text-sm break-words text-dim">
+            Your phone can open <span className="text-ink">{phone.address.replace('https://', '')}</span>
           </p>
           <button type="button" className={primaryButton} onClick={() => void show()}>
             Set up a phone
@@ -116,7 +116,7 @@ export function PhoneSettings({ state, save }: { state: BreezeState; save: Save 
         </div>
       )}
       {done && (
-        <p role="status" className="flex items-center gap-2 text-sm text-emerald-300">
+        <p role="status" className="flex items-center gap-2 text-sm text-good">
           <Check size={16} /> Your phone is signed in.
         </p>
       )}
@@ -127,13 +127,13 @@ export function PhoneSettings({ state, save }: { state: BreezeState; save: Save 
             className="size-44 shrink-0 rounded-xl"
             src={'data:image/svg+xml,' + encodeURIComponent(code.qr)}
           />
-          <div className="space-y-3 text-sm leading-relaxed text-zinc-300">
+          <div className="space-y-3 text-sm leading-relaxed text-soft">
             <p>Scan this with your phone’s camera, with Tailscale turned on there.</p>
             <p>
               If Breeze asks for a code, enter
-              <span className="mt-1 block font-mono text-xl tracking-widest text-zinc-50 select-all">{code.code}</span>
+              <span className="mt-1 block font-mono text-xl tracking-widest text-strong select-all">{code.code}</span>
             </p>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-faint">
               It works once, until {new Date(code.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.{' '}
               <button type="button" className={link} onClick={() => void show()}>
                 New code
@@ -142,7 +142,7 @@ export function PhoneSettings({ state, save }: { state: BreezeState; save: Save 
           </div>
         </div>
       )}
-      <details className="text-xs text-zinc-400">
+      <details className="text-xs text-dim">
         <summary className="w-fit py-1">Use a different address</summary>
         <form
           className="mt-2 flex flex-wrap items-end gap-2"

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Library, Sunrise, MessageSquare, PanelLeft, Settings, SquarePen } from 'lucide-react';
+import { Library, Sunrise, MessageSquare, Settings } from 'lucide-react';
 import { BackgroundWork } from './components/BackgroundWork';
 import { coalesceRefresh } from './lib/refresh';
 import { QuickNote } from './components/QuickNote';
 import { ConversationSearch } from './components/ConversationSearch';
+import { ChatHeader } from './components/ChatHeader';
 import { ChatDrawer, ChatList } from './components/ChatList';
 import { Agenda } from './components/Agenda';
 import { NotifyPrompt } from './components/Notifications';
@@ -448,6 +449,7 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
 
   const pendingApprovals = (state?.approvals ?? []).filter((a) => a.status === 'pending');
+  const chatApprovals = pendingApprovals.filter((a) => !a.session_id || a.session_id === session);
   const artifacts = state?.artifacts ?? [];
   const attention = pendingApprovals.length;
 
@@ -492,9 +494,10 @@ export default function App({ connection, setConnection }: { connection: Connect
         discuss: (n) => void discuss(n),
       }}
     >
-      <div className="flex h-full w-full bg-[#0d0e11] text-zinc-100">
+      <div className="flex h-full w-full bg-page text-ink">
+        <div className="status-strip" />
         <div className="flex min-w-0 flex-1 flex-col pt-safe">
-          <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 border-b border-white/[.065] bg-[#101216] px-3 py-3 sm:px-6">
+          <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 border-b border-line bg-bar px-3 py-1 sm:px-6 sm:py-2.5">
             <div className="flex items-center gap-2.5 overflow-hidden">
               <BackgroundWork state={state} cancelJob={todayActions.cancelJob} />
               <span className="hidden truncate font-semibold sm:inline">{state?.companion_name || 'Breeze'}</span>
@@ -509,18 +512,18 @@ export default function App({ connection, setConnection }: { connection: Connect
                     onClick={() => setTab(id === 'library' ? shelf : id)}
                     className={
                       'inline-flex items-center gap-2 rounded-xl px-2 py-2 text-sm font-medium transition sm:px-4 ' +
-                      (active ? 'bg-white/[.075] text-zinc-50' : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-100')
+                      (active ? 'bg-active text-strong' : 'text-dim hover:bg-hover hover:text-ink')
                     }
                   >
-                    <Icon className={'hidden size-4 sm:block ' + (active ? 'text-amber-300' : '')} />
+                    <Icon className={'hidden size-4 sm:block ' + (active ? 'text-strong' : '')} />
                     {label}
                     {id === 'chat' && !active && unread > 0 && (
-                      <span className="size-1.5 rounded-full bg-sky-400" title={`${unread} unread`}>
+                      <span className="size-1.5 rounded-full bg-news" title={`${unread} unread`}>
                         <span className="sr-only">{unread} unread</span>
                       </span>
                     )}
                     {id === 'today' && attention > 0 && (
-                      <span className="size-1.5 rounded-full bg-amber-400" title={`${attention} pending decisions`}>
+                      <span className="size-1.5 rounded-full bg-primary" title={`${attention} pending decisions`}>
                         <span className="sr-only">{attention} pending decisions</span>
                       </span>
                     )}
@@ -529,7 +532,7 @@ export default function App({ connection, setConnection }: { connection: Connect
               })}
             </nav>
             <div className="flex min-w-0 items-center justify-end sm:gap-2">
-              <span className="hidden truncate text-xs text-zinc-500 md:inline">
+              <span className="hidden truncate text-xs text-faint md:inline">
                 {!wsConnected ? 'Reconnecting…' : state?.settings.provider === 'mock' ? 'Demo mode' : ''}
               </span>
               <QuickNote key={connectionRevision} />
@@ -537,10 +540,10 @@ export default function App({ connection, setConnection }: { connection: Connect
                 aria-label="Settings"
                 title="Settings"
                 onClick={() => setTab('settings')}
-                className={'relative rounded-lg p-2 hover:bg-white/5 ' + (tab === 'settings' ? 'text-amber-300' : 'text-zinc-400')}
+                className={'relative rounded-lg p-2 hover:bg-hover ' + (tab === 'settings' ? 'text-ink' : 'text-dim')}
               >
                 <Settings size={17} />
-                {!wsConnected && <span className="absolute right-1 top-1 size-2 rounded-full bg-amber-400" />}
+                {!wsConnected && <span className="absolute right-1 top-1 size-2 rounded-full bg-primary" />}
               </button>
             </div>
           </header>
@@ -548,7 +551,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           {inLibrary && (
             <nav
               aria-label="Library"
-              className="flex shrink-0 justify-start gap-1 overflow-x-auto border-b border-white/5 px-2 py-2 sm:justify-center"
+              className="flex shrink-0 justify-start overflow-x-auto sm:gap-1 border-b border-line px-2 py-2 sm:justify-center"
             >
               {libraryTabs.map(({ id, label }) => (
                 <button
@@ -556,8 +559,8 @@ export default function App({ connection, setConnection }: { connection: Connect
                   onClick={() => setTab(id)}
                   aria-current={tab === id ? 'page' : undefined}
                   className={
-                    'rounded-lg px-3 py-1.5 text-xs font-medium transition ' +
-                    (tab === id ? 'bg-amber-400/10 text-amber-200' : 'text-zinc-400 hover:bg-white/5')
+                    'rounded-lg px-2.5 py-1.5 text-sm sm:px-3 font-medium transition ' +
+                    (tab === id ? 'bg-active text-strong' : 'text-dim hover:bg-hover')
                   }
                 >
                   {label}
@@ -566,7 +569,7 @@ export default function App({ connection, setConnection }: { connection: Connect
             </nav>
           )}
           {connError && (
-            <div className="flex items-center justify-between gap-3 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+            <div className="flex items-center justify-between gap-3 border-b border-danger/30 bg-danger/10 px-4 py-2 text-xs text-danger">
               <span>
                 {connError.unauthorized
                   ? 'This device is signed out.'
@@ -575,7 +578,7 @@ export default function App({ connection, setConnection }: { connection: Connect
               <button
                 type="button"
                 onClick={() => (connError.unauthorized ? setConnection({ ...connection, token: '' }) : setTab('settings'))}
-                className="shrink-0 rounded-lg border border-rose-400/30 px-2.5 py-1 text-[11px] font-medium hover:bg-rose-500/20"
+                className="shrink-0 rounded-lg border border-danger/30 px-2.5 py-1 text-xs font-medium hover:bg-danger/20"
               >
                 {connError.unauthorized ? 'Sign in' : 'Connection'}
               </button>
@@ -585,7 +588,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           <NotifyPrompt client={client} />
 
           {toast && (
-            <div className="pointer-events-none fixed right-5 top-5 z-50 max-w-sm rounded-xl border border-zinc-700/80 bg-zinc-900/95 px-3.5 py-2 text-xs font-medium text-zinc-100 shadow-xl backdrop-blur">
+            <div className="pointer-events-none fixed right-5 top-[calc(env(safe-area-inset-top)+1.25rem)] z-50 max-w-sm rounded-xl border border-edge bg-raised px-3.5 py-2 text-xs font-medium text-ink shadow-xl shadow-shade">
               {toast}
             </div>
           )}
@@ -595,35 +598,19 @@ export default function App({ connection, setConnection }: { connection: Connect
           </div>
           {tab === 'chat' && (
             <div className="flex min-h-0 flex-1">
-              <aside className="hidden w-64 shrink-0 flex-col border-r border-white/[.065] bg-[#101216] lg:flex">
+              <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-bar lg:flex">
                 <ChatList key={connectionRevision} {...chats} />
               </aside>
               <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex items-center gap-1 px-2 pt-2 text-sm text-zinc-300 lg:hidden">
-                  <button
-                    type="button"
-                    aria-label="Show chats"
-                    className="flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2 hover:bg-white/5"
-                    onClick={() => setDrawer(true)}
-                  >
-                    <span className="relative shrink-0">
-                      <PanelLeft size={18} className="text-zinc-400" />
-                      {threads.some((t) => t.id !== session && (t.unread || t.asking)) && (
-                        <span role="img" aria-label="Other chats have news" className="absolute -top-1 -right-1 size-2 rounded-full bg-sky-400" />
-                      )}
-                    </span>
-                    <span className="truncate">{chatTitle(threads.find((t) => t.id === session))}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="New chat"
-                    title="New chat"
-                    className="ml-auto rounded-lg p-2.5 text-zinc-400 hover:bg-white/5 hover:text-amber-300"
-                    onClick={() => void newChat()}
-                  >
-                    <SquarePen size={18} />
-                  </button>
-                </div>
+                <ChatHeader
+                  chat={session}
+                  title={chatTitle(threads.find((t) => t.id === session))}
+                  news={threads.some((t) => t.id !== session && (t.unread || t.asking))}
+                  follow={state?.session_id === session ? state.chat_follow : undefined}
+                  asking={chatApprovals.length > 0}
+                  onChats={() => setDrawer(true)}
+                  onNew={() => void newChat()}
+                />
                 <ChatDrawer key={connectionRevision} open={drawer} onClose={() => setDrawer(false)} {...chats} />
                 <ChatView
                   key={[connectionRevision, session, state?.settings.provider].join('/')}
@@ -634,7 +621,7 @@ export default function App({ connection, setConnection }: { connection: Connect
                   draft={state?.session_id === session ? draft : ''}
                   activity={state?.session_id === session ? activity : ''}
                   elapsedSec={elapsedSec}
-                  approvals={pendingApprovals.filter((a) => !a.session_id || a.session_id === session)}
+                  approvals={chatApprovals}
                   approvalBusy={approvalBusy}
                   artifactRev={artifactRev}
                   notes={state?.session_id === session ? (state.chat_notes ?? []) : []}

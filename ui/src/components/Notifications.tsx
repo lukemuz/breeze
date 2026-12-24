@@ -24,9 +24,9 @@ export function NotifyPrompt({ client }: { client: BreezeClient }) {
     setOpen(false);
   };
   return (
-    <div className="flex items-center gap-3 border-b border-white/[.065] bg-amber-400/[.07] px-4 py-2.5 text-sm">
-      <BellRing aria-hidden="true" size={17} className="shrink-0 text-amber-300" />
-      <span className="min-w-0 flex-1 text-zinc-200">Get told when Breeze needs you?</span>
+    <div className="flex items-center gap-3 border-b border-line bg-primary/[.07] px-4 py-2.5 text-sm">
+      <BellRing aria-hidden="true" size={17} className="shrink-0 text-accent" />
+      <span className="min-w-0 flex-1 text-ink">Get told when Breeze needs you?</span>
       <button
         type="button"
         className={primaryButton}
@@ -42,7 +42,7 @@ export function NotifyPrompt({ client }: { client: BreezeClient }) {
       >
         Turn on
       </button>
-      <button type="button" aria-label="Not now" className="-mr-2 p-2 text-zinc-400 hover:text-zinc-100" onClick={close}>
+      <button type="button" aria-label="Not now" className="-mr-2 p-2 text-dim hover:text-ink" onClick={close}>
         <X size={16} />
       </button>
     </div>
@@ -81,22 +81,22 @@ export function NotificationSettings({ state, save }: { state: BreezeState; save
   return (
     <section className={`${cardClass} space-y-4 p-5`}>
       <div className="flex items-center gap-2">
-        <BellRing className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Notifications</h2>
+        <BellRing className="h-4 w-4 text-dim" />
+        <h2 className="text-base font-semibold text-ink">Notifications</h2>
       </div>
-      <p className="text-xs leading-relaxed text-zinc-400">
+      <p className="text-xs leading-relaxed text-dim">
         Breeze tells you when it needs your OK, when something it’s watching has news and when a long answer is ready. Messages are
         encrypted on their way through Apple, Google or Mozilla.
       </p>
       <div className="space-y-1">
         <div className={row}>
-          <span className="text-zinc-200">
+          <span className="text-ink">
             This device
             {here === 'blocked' && (
-              <span className="block text-xs text-zinc-500">Blocked. Allow notifications for Breeze in your device settings.</span>
+              <span className="block text-xs text-faint">Blocked. Allow notifications for Breeze in your device settings.</span>
             )}
             {here === 'unsupported' && (
-              <span className="block text-xs text-zinc-500">
+              <span className="block text-xs text-faint">
                 {isIOS() && !isInstalled()
                   ? 'Add Breeze to your Home Screen, then open it from there.'
                   : 'This browser can’t receive them here.'}
@@ -120,7 +120,7 @@ export function NotificationSettings({ state, save }: { state: BreezeState; save
         </div>
         {others.map((d) => (
           <div key={d.id} className={row}>
-            <span className="min-w-0 truncate text-zinc-300">{d.name}</span>
+            <span className="min-w-0 truncate text-soft">{d.name}</span>
             <button
               type="button"
               className={secondaryButton}
@@ -134,7 +134,7 @@ export function NotificationSettings({ state, save }: { state: BreezeState; save
         ))}
       </div>
       <form
-        className="flex flex-wrap items-end gap-x-3 gap-y-4 border-t border-white/5 pt-4 text-xs text-zinc-400"
+        className="flex flex-wrap items-end gap-x-3 gap-y-4 border-t border-line pt-4 text-xs text-dim"
         onSubmit={(e) => {
           e.preventDefault();
           void save({ notify: { quiet_start: quietStart, quiet_end: quietEnd } }, 'Quiet hours saved');
@@ -149,13 +149,12 @@ export function NotificationSettings({ state, save }: { state: BreezeState; save
           <input type="time" className={`${inputClass} mt-1`} value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
         </label>
         {(quietStart !== n.quiet_start || quietEnd !== n.quiet_end) && <button className={`${primaryButton} mb-0.5`}>Save</button>}
-        <p className="w-full text-zinc-500">Only things that need you get through during quiet hours.</p>
+        <p className="w-full text-faint">Only things that need you get through during quiet hours.</p>
       </form>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <label className="flex items-center gap-2 text-xs text-zinc-300">
+        <label className="flex items-center gap-2 text-xs text-soft">
           <input
             type="checkbox"
-            className="accent-amber-500"
             checked={n.include_details}
             onChange={(e) => void save({ notify: { include_details: e.target.checked } }, 'Notifications saved')}
           />

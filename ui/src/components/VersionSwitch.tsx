@@ -11,7 +11,7 @@ export function VersionSwitch({ versions, what, busy }: { versions?: MessageVers
     <button
       type="button"
       aria-label={label}
-      className="grid size-8 place-items-center rounded-lg hover:text-amber-300 disabled:opacity-30"
+      className="grid size-8 place-items-center rounded-lg hover:text-ink disabled:opacity-30"
       disabled={busy || !ids[current + by]}
       onClick={() => w.showVersion(ids[current + by])}
     >
@@ -19,7 +19,7 @@ export function VersionSwitch({ versions, what, busy }: { versions?: MessageVers
     </button>
   );
   return (
-    <span role="group" aria-label={`Versions of this ${what}`} className="inline-flex items-center text-zinc-400">
+    <span role="group" aria-label={`Versions of this ${what}`} className="inline-flex items-center text-dim">
       {step(-1, `Previous version of this ${what}`, ChevronLeft)}
       <span className="tabular-nums">
         {current + 1}/{ids.length}

@@ -77,10 +77,10 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
   }, [item.pending, item.problem]);
   const label = connected ? 'Disconnect' : pending ? 'Cancel sign-in' : oauth ? 'Start sign-in' : 'Connect ' + item.name;
   return (
-    <div className="ml-0 space-y-3 pb-4 text-xs leading-relaxed text-zinc-400 sm:ml-12">
+    <div className="ml-0 space-y-3 pb-4 text-xs leading-relaxed text-dim sm:ml-12">
       {connected ? (
         <>
-          <p className="text-zinc-200">
+          <p className="text-ink">
             {item.account || 'Exa public search'} · {item.drafts ? 'Read and propose drafts' : 'Read only'}
           </p>
           <p>{server?.tools.map((t) => t.name.replaceAll('_', ' ')).join(' · ')}</p>
@@ -107,8 +107,8 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
             Your selected model sees tool results. Chats that keep going can read it on every check.
           </p>
           {item.id === 'gmail' && (
-            <label className="flex items-start gap-2 text-zinc-200">
-              <input className="mt-0.5 accent-amber-400" type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} />
+            <label className="flex items-start gap-2 text-ink">
+              <input className="mt-0.5" type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} />
               Allow creating drafts after review. Breeze cannot send mail through this connection.
             </label>
           )}
@@ -137,7 +137,7 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
               <p>
                 For personal setup,{' '}
                 <a
-                  className="text-amber-300 underline"
+                  className="link"
                   href={googleSetup}
                   target="_blank"
                   rel="noreferrer"
@@ -150,7 +150,7 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
                 type="file"
                 aria-label="Google OAuth client"
                 accept=".json,application/json"
-                className="block max-w-full file:mr-2 file:rounded-lg file:bg-zinc-800 file:p-2 file:text-zinc-200"
+                className="block max-w-full file:mr-2 file:rounded-lg file:bg-active file:p-2 file:text-ink"
                 onChange={(e) => void chooseClient(e.target.files?.[0])}
               />
             </>
@@ -159,7 +159,7 @@ function ServiceDetails({ item, state, close }: { item: ServiceConnection; state
         </>
       )}
       {(problem || item.problem) && (
-        <p role="alert" className="text-rose-300">
+        <p role="alert" className="text-danger">
           {problem || item.problem}
         </p>
       )}
@@ -190,8 +190,8 @@ export function Connections({ state }: { state: BreezeState }) {
   return (
     <section className={cardClass} aria-label="Connections">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-        <h2 className="text-sm font-semibold text-zinc-100">Connections</h2>
-        <label className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-black/20 px-2 py-1.5 text-xs text-zinc-400">
+        <h2 className="text-sm font-semibold text-ink">Connections</h2>
+        <label className="flex items-center gap-2 rounded-lg border border-line bg-well px-2 py-1.5 text-xs text-dim">
           <Search size={13} />
           <input
             aria-label="Find a service"
@@ -202,7 +202,7 @@ export function Connections({ state }: { state: BreezeState }) {
           />
         </label>
       </div>
-      <div className="divide-y divide-white/[.065]">
+      <div className="divide-y divide-line">
         {items.map((item) => {
           const Icon = icons[item.id] || Globe;
           const open = expanded === item.id;
@@ -218,15 +218,15 @@ export function Connections({ state }: { state: BreezeState }) {
                   if (!open) w.refresh();
                 }}
               >
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-white/5 bg-white/[.035] text-zinc-300 group-hover:text-amber-300">
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line bg-hover text-soft group-hover:text-accent">
                   <Icon size={17} />
                 </span>
                 <span className="min-w-0 grow">
-                  <span className="block text-sm font-medium text-zinc-100">{item.name}</span>
-                  <span className="block truncate text-xs text-zinc-400">{item.account || item.description}</span>
+                  <span className="block text-sm font-medium text-ink">{item.name}</span>
+                  <span className="block truncate text-xs text-dim">{item.account || item.description}</span>
                 </span>
                 <span
-                  className={'flex items-center gap-1 text-xs ' + (item.revision && !item.problem ? 'text-emerald-300' : 'text-amber-300')}
+                  className={'flex items-center gap-1 text-xs ' + (item.revision && !item.problem ? 'text-good' : 'text-accent')}
                 >
                   {item.revision && !item.problem && <Check size={13} />}
                   {status}
@@ -238,7 +238,7 @@ export function Connections({ state }: { state: BreezeState }) {
           );
         })}
         {!items.length && (
-          <p className="py-4 text-xs text-zinc-400">{filter ? 'No matching service.' : 'Connection directory unavailable.'}</p>
+          <p className="py-4 text-xs text-dim">{filter ? 'No matching service.' : 'Connection directory unavailable.'}</p>
         )}
       </div>
       {!filter && <LocalTools state={state} />}

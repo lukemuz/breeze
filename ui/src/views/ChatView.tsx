@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   Bookmark,
-  Bot,
   ChevronDown,
   FileText,
   Loader2,
@@ -23,11 +22,11 @@ import { Markdown } from '../components/Markdown';
 import { chatDefaults } from '../lib/connections';
 import { ManageUsage } from '../components/ChatGPT';
 import { SaveSuggestion } from '../components/SaveSuggestion';
-import { FollowBar, WakeDivider } from '../components/Follow';
+import { WakeDivider } from '../components/Follow';
 import { ChatSurfaces } from '../components/ChatSurfaces';
 import { ToolPicker } from '../components/ToolPicker';
-import { ModelPicker } from '../components/ModelPicker';
-import { ReplyActions, RetryButtons } from '../components/ReplyActions';
+import { ModelSheet } from '../components/ModelPicker';
+import { iconAction, ReplyActions, RetryMenu } from '../components/ReplyActions';
 import { AttachedNotes, NotePicker } from '../components/ChatNotes';
 import { Menu } from '../components/Menu';
 import { Remembered } from '../components/Remembered';
@@ -100,15 +99,15 @@ function Activity({ calls }: { calls: ChatMessage[] }) {
   const summary =
     calls.length === 1 ? calls[0].body : calls.length + ' tool calls' + (failed ? ' · ' + failed + ' declined or failed' : '');
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 break-words text-xs text-zinc-400">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 break-words text-xs text-dim">
       {calls.length === 1 ? (
         <span>{summary}</span>
       ) : (
         <details className="min-w-0">
-          <summary className="cursor-pointer hover:text-zinc-200">{summary}</summary>
-          <ol className="space-y-1 border-l border-white/10 pl-3 mt-2">
+          <summary className="cursor-pointer hover:text-ink">{summary}</summary>
+          <ol className="space-y-1 border-l border-line pl-3 mt-2">
             {calls.map((c) => (
-              <li className={c.tool_error ? 'text-amber-200' : ''} key={c.id}>
+              <li className={c.tool_error ? 'text-accent' : ''} key={c.id}>
                 {c.body}
               </li>
             ))}
@@ -118,14 +117,14 @@ function Activity({ calls }: { calls: ChatMessage[] }) {
       {w.notes
         .filter((n) => inChat(n) && notes.has(n.id))
         .map((n) => (
-          <button type="button" key={n.id} className="text-left text-amber-300" onClick={() => w.openNote(n.id)}>
+          <button type="button" key={n.id} className="text-left link" onClick={() => w.openNote(n.id)}>
             {n.title} →
           </button>
         ))}
       {w.state?.artifacts
         .filter((a) => dashboards.has(a.slug))
         .map((a) => (
-          <button type="button" key={a.slug} className="text-left text-amber-300" onClick={() => w.openArtifact(a.slug)}>
+          <button type="button" key={a.slug} className="text-left link" onClick={() => w.openArtifact(a.slug)}>
             {a.title} →
           </button>
         ))}
@@ -186,7 +185,7 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
       {showJump && !empty && (
         <button
           type="button"
-          className="absolute bottom-3 left-1/2 inline-flex min-h-10 -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/40 bg-zinc-900 px-4 text-sm font-medium whitespace-nowrap text-amber-200 shadow-lg shadow-black/50 hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-amber-400"
+          className="absolute bottom-3 left-1/2 inline-flex min-h-10 -translate-x-1/2 items-center gap-2 rounded-full border border-primary/40 bg-control px-4 text-sm font-medium whitespace-nowrap text-accent shadow-lg shadow-shade hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
           onClick={() => {
             const view = transcript.current!;
             following.current = true;
@@ -254,7 +253,8 @@ export function ChatView({
     (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) || (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const notePicker = useRef<HTMLDialogElement | null>(null);
+  const [pickingNotes, setPickingNotes] = useState(false);
+  const [pickingModel, setPickingModel] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
 
@@ -318,7 +318,7 @@ export function ChatView({
   const unanswered = !busy && !!last && !Array.isArray(last) && last.role === 'user';
   return (
     <div
-      className={'relative flex min-h-0 flex-1 ' + (dragging ? 'ring-2 ring-inset ring-amber-400/60' : '')}
+      className={'relative flex min-h-0 flex-1 ' + (dragging ? 'ring-2 ring-inset ring-primary/60' : '')}
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -335,25 +335,24 @@ export function ChatView({
       }}
     >
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#0d0e11]/80 backdrop-blur-xs">
-          <div className="rounded-2xl border border-dashed border-amber-400/60 bg-amber-500/10 px-6 py-4 text-sm font-medium text-amber-200">
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-page/80 backdrop-blur-xs">
+          <div className="rounded-2xl border border-dashed border-primary/60 bg-primary/10 px-6 py-4 text-sm font-medium text-accent">
             Drop images, PDFs, or text files to attach
           </div>
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        {w.state?.chat_follow && <FollowBar chat={w.state.session_id} follow={w.state.chat_follow} asking={approvals.length > 0} />}
         <ChatTranscript sent={sent} empty={empty}>
             {empty && (
               <div className="space-y-4 text-center">
-                <Sparkles size={26} className="mx-auto text-amber-300" />
-                <h1 className="text-3xl font-semibold tracking-tight text-zinc-50 sm:text-4xl">What’s on your mind?</h1>
+                <Sparkles size={26} className="mx-auto text-primary" />
+                <h1 className="text-3xl font-semibold tracking-tight text-strong sm:text-4xl">What’s on your mind?</h1>
                 {unconfigured ? (
-                  <button type="button" className="text-sm text-amber-300" onClick={w.settings}>
+                  <button type="button" className="text-sm text-accent" onClick={w.settings}>
                     Choose a model to start chatting →
                   </button>
                 ) : (
-                  <p className="text-sm text-zinc-400">
+                  <p className="text-sm text-dim">
                     {provider === 'mock'
                       ? 'Demo mode · replies and checks are simulated.'
                       : 'Think through a decision, look something up, or ask me to keep an eye on something.'}
@@ -366,6 +365,7 @@ export function ChatView({
               if (Array.isArray(m)) {
                 const calls = m.filter((call) => !cards.has(call.id) && !hasReceipt(call, receipts));
                 const saved = m.flatMap((call) => call.saved ?? []);
+                if (!calls.length && !saved.length && !turnSurfaces && !m.some((call) => cards.has(call.id))) return null;
                 return (
                   <div key={m[0].id} className="space-y-3">
                     {calls.length > 0 && <Activity calls={calls} />}
@@ -389,7 +389,7 @@ export function ChatView({
                 return <UserMessage key={m.id} message={m} latest={m.id === lastQuestion} busy={busy || unconfigured} onEdit={(text) => edit(m.id, text)} />;
               const report = reports.get(m.id);
               const reply = (
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0">
                   <Markdown content={report?.body ?? m.body} />
                   <ReplyActions
                     message={m}
@@ -400,13 +400,13 @@ export function ChatView({
                   >
                     <Menu
                       label="Save this reply"
-                      className="inline-flex min-h-8 items-center gap-1 rounded-lg hover:text-amber-300"
+                      className={iconAction}
                       items={[
                         { label: 'Save as a note', icon: NotebookText, onSelect: () => void saveNote(m.body) },
                         { label: 'Save as a decision', icon: Scale, onSelect: () => w.decision(m.body) },
                       ]}
                     >
-                      <Bookmark size={13} /> Save
+                      <Bookmark size={15} />
                     </Menu>
                   </ReplyActions>
                   {m.remembered && <Remembered changes={m.remembered} />}
@@ -419,12 +419,7 @@ export function ChatView({
                   {report ? (
                     <JobReportCard report={report}>{reply}</JobReportCard>
                   ) : (
-                    <div className="flex gap-3">
-                      <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/25">
-                        <Bot className="h-3.5 w-3.5" />
-                      </div>
-                      {reply}
-                    </div>
+                    reply
                   )}
                   {turnSurfaces && (
                     <ChatSurfaces
@@ -438,38 +433,34 @@ export function ChatView({
             })}
 
             {unanswered && (
-              <div className="flex flex-wrap items-center justify-end gap-x-4 text-xs text-zinc-400">
+              <div className="flex items-center justify-end gap-x-2 text-xs text-dim">
                 <span>No reply yet.</span>
-                <RetryButtons busy={busy || unconfigured} onRetry={retry} />
+                <RetryMenu busy={busy || unconfigured} onRetry={retry} />
               </div>
             )}
 
             {(busy || draft || activity) && (
-              <div className="flex gap-3">
-                <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/25">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  {draft ? (
-                    <div>
-                      <Markdown content={draft} />
-                      <span className="inline-block h-4 w-1.5 animate-pulse rounded-sm bg-amber-400 align-middle" />
-                    </div>
-                  ) : (
-                    <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-[#14161b] px-3 py-1 text-xs text-zinc-400">
-                      <span>{activity || 'Thinking…'}</span>
-                      {elapsedSec > 0 && <span className="font-mono text-zinc-500">{elapsedSec}s</span>}
-                    </div>
-                  )}
-                </div>
+              <div className="min-w-0">
+                {draft ? (
+                  <>
+                    <Markdown content={draft} />
+                    <span className="inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
+                  </>
+                ) : (
+                  <div className="inline-flex items-center gap-2 text-sm text-dim">
+                    <Loader2 size={15} className="animate-spin text-faint" />
+                    <span>{activity || 'Thinking…'}</span>
+                    {elapsedSec > 0 && <span className="text-faint tabular-nums">{elapsedSec}s</span>}
+                  </div>
+                )}
               </div>
             )}
         </ChatTranscript>
 
         <div
           className={
-            'max-h-[60%] overflow-auto bg-[#0d0e11]/95 px-4 py-3 backdrop-blur ' +
-            (empty ? 'mb-[24dvh]' : 'border-t border-zinc-800/70 pb-safe')
+            'max-h-[70%] shrink-0 overflow-y-auto bg-page px-3 pt-1 pb-3 sm:px-4 ' +
+            (empty ? 'mb-[24dvh]' : 'pb-safe')
           }
         >
           <div className="mx-auto max-w-3xl space-y-3">
@@ -477,25 +468,25 @@ export function ChatView({
               <ApprovalCard key={a.id} item={a} busy={approvalBusy} onResolve={onResolveApproval} />
             ))}
             <AttachedNotes notes={notes} onChange={onNotes} />
-            <NotePicker dialog={notePicker} attached={notes.map((n) => n.id)} onChange={onNotes} />
+            <NotePicker open={pickingNotes} onClose={() => setPickingNotes(false)} attached={notes.map((n) => n.id)} onChange={onNotes} />
             {!!attachments.length && (
               <div className="flex flex-wrap gap-2">
                 {attachments.map((att, i) => (
                   <div
                     key={`${att.name}-${i}`}
-                    className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-[#14161b] px-2.5 py-1.5 text-xs text-zinc-200"
+                    className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
                   >
                     {att.previewUrl ? (
                       <img src={att.previewUrl} alt={att.name} className="h-8 w-8 rounded-md object-cover" />
                     ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-amber-300" />
+                      <FileText className="h-4 w-4 shrink-0 text-dim" />
                     )}
                     <span className="max-w-44 truncate">{att.name}</span>
                     <button
                       type="button"
                       aria-label={`Remove ${att.name}`}
                       onClick={() => setAttachments((cur) => cur.filter((_, idx) => idx !== i))}
-                      className="rounded p-0.5 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                      className="rounded p-0.5 text-faint hover:bg-hover hover:text-ink"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -514,23 +505,7 @@ export function ChatView({
                 e.target.value = '';
               }}
             />
-            <div className="flex items-end gap-1.5 rounded-2xl border border-zinc-800 bg-[#14161b] p-2 pl-2.5 transition focus-within:border-amber-500/50">
-              <Menu
-                label="Add files or notes"
-                disabled={busy}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40"
-                items={[
-                  {
-                    label: 'Photo or file',
-                    icon: Paperclip,
-                    disabled: attachments.length >= MAX_ATTACHMENTS,
-                    onSelect: () => fileInputRef.current?.click(),
-                  },
-                  { label: 'Notes', icon: NotebookText, onSelect: () => notePicker.current?.showModal() },
-                ]}
-              >
-                <Plus className="h-5 w-5" />
-              </Menu>
+            <div className="rounded-2xl border border-edge bg-surface p-1.5 transition focus-within:border-primary/60">
               <textarea
                 ref={composerRef}
                 rows={Math.min(6, Math.max(1, composer.split('\n').length))}
@@ -558,72 +533,95 @@ export function ChatView({
                 }}
                 placeholder="Ask Breeze…"
                 aria-label="Message Breeze"
-                className="min-w-0 max-h-36 min-h-[28px] flex-1 resize-none bg-transparent py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-[15px] text-ink placeholder:text-faint focus:outline-none"
               />
-              {!busy && (
-                <VoiceButton
-                  disabled={busy || unconfigured}
-                  onTranscript={(text, autoSend) => {
-                    const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
-                    if (autoSend) void send(combined);
-                    else {
-                      setComposer(combined);
-                      composerRef.current?.focus();
-                    }
-                  }}
-                />
-              )}
-              {busy ? (
-                <button
-                  type="button"
-                  onClick={onStop}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/40 transition hover:bg-rose-500/30"
+              <div className="flex items-center gap-0.5">
+                <Menu
+                  label="Add files or notes"
+                  disabled={busy}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-dim transition hover:bg-hover hover:text-ink disabled:opacity-40"
+                  items={[
+                    {
+                      label: 'Photo or file',
+                      icon: Paperclip,
+                      disabled: attachments.length >= MAX_ATTACHMENTS,
+                      onSelect: () => fileInputRef.current?.click(),
+                    },
+                    { label: 'Notes', icon: NotebookText, onSelect: () => setPickingNotes(true) },
+                  ]}
                 >
-                  <Square className="h-3 w-3 fill-current" />
-                  Stop
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={(!composer.trim() && !attachments.length) || unconfigured}
-                  onClick={() => void send()}
-                  aria-label="Send message"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-zinc-950 transition hover:bg-amber-400 disabled:bg-zinc-800 disabled:text-zinc-600"
-                >
-                  <ArrowUp className="h-4 w-4 stroke-[2.5]" />
-                </button>
-              )}
+                  <Plus className="h-5 w-5" />
+                </Menu>
+                {provider !== 'mock' && (
+                  <button
+                    type="button"
+                    aria-label={'Change model. Now using ' + modelName(model)}
+                    title="Change model"
+                    className="inline-flex h-9 min-w-0 items-center gap-1 rounded-xl px-2 text-xs text-dim hover:bg-hover hover:text-ink"
+                    onClick={() => setPickingModel(true)}
+                  >
+                    <span className="truncate">{modelName(model) || 'Choose a model'}</span>
+                    <ChevronDown size={13} className="shrink-0" />
+                  </button>
+                )}
+                {provider !== 'mock' && <ToolPicker disabled={busy} value={tools} change={setTools} />}
+                <span className="flex-1" />
+                {!busy && (
+                  <VoiceButton
+                    disabled={busy || unconfigured}
+                    onTranscript={(text, autoSend) => {
+                      const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
+                      if (autoSend) void send(combined);
+                      else {
+                        setComposer(combined);
+                        composerRef.current?.focus();
+                      }
+                    }}
+                  />
+                )}
+                {busy ? (
+                  <button
+                    type="button"
+                    onClick={onStop}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-danger/20 px-3 text-xs font-semibold text-danger ring-1 ring-danger/40 transition hover:bg-danger/30"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={(!composer.trim() && !attachments.length) || unconfigured}
+                    onClick={() => void send()}
+                    aria-label="Send message"
+                    className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary transition hover:bg-primary-hover disabled:bg-active disabled:text-faint"
+                  >
+                    <ArrowUp className="h-4 w-4 stroke-[2.5]" />
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
-              {provider !== 'mock' && (
-                <ModelPicker
-                  title="Model for this chat"
-                  label={'Change model. Now using ' + modelName(model)}
-                  current={model}
-                  className="inline-flex min-h-8 max-w-full items-center gap-1 text-xs text-zinc-300 hover:text-amber-200"
-                  onPick={onModel}
-                  onReset={model && !model.default ? () => onModel() : undefined}
-                >
-                  <span className="truncate">{modelName(model) || 'Choose a model'}</span>
-                  <ChevronDown size={13} className="shrink-0" />
-                </ModelPicker>
-              )}
-              {provider !== 'mock' && <ToolPicker disabled={busy} value={tools} change={setTools} />}
-            </div>
+            <ModelSheet
+              open={pickingModel}
+              onClose={() => setPickingModel(false)}
+              title="Model for this chat"
+              current={model}
+              onPick={onModel}
+              onReset={model && !model.default ? () => onModel() : undefined}
+            />
             {usingPlan && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
                 {unconfigured ? (
-                  <button type="button" className="text-amber-300" onClick={w.settings}>
+                  <button type="button" className="text-accent" onClick={w.settings}>
                     Connect ChatGPT in Settings →
                   </button>
                 ) : (
-                  <>
-                    <span>Using ChatGPT plan</span>
-                    <ManageUsage />
-                  </>
+                  <span className="hidden sm:inline">
+                    Using ChatGPT plan · <ManageUsage />
+                  </span>
                 )}
                 {w.state?.chatgpt?.problem && (
-                  <button type="button" onClick={w.settings} className="text-left text-amber-200">
+                  <button type="button" onClick={w.settings} className="text-left text-accent">
                     {w.state.chatgpt.problem}
                   </button>
                 )}

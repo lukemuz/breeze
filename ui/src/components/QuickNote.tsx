@@ -58,22 +58,22 @@ export function QuickNote() {
       <button
         type="button" aria-label="Quick note" title="Quick note (Ctrl or ⌘ + Shift + Y)"
         aria-keyshortcuts="Control+Shift+Y Meta+Shift+Y"
-        className="shrink-0 rounded-lg p-2 text-zinc-400 hover:bg-white/5 hover:text-amber-300" onClick={open}
+        className="shrink-0 rounded-lg p-2 text-dim hover:bg-hover hover:text-ink" onClick={open}
       >
         <NotebookPen size={17} />
       </button>
       <dialog ref={dialog} aria-label="Capture a note" onCancel={(e) => { if (busy) e.preventDefault(); }}
-        className="m-auto w-[min(94vw,34rem)] rounded-2xl border border-zinc-700 bg-[#14161b] p-5 text-sm text-zinc-100 shadow-xl backdrop:bg-black/70">
+        className="m-auto w-[min(94vw,34rem)] rounded-2xl border border-edge bg-surface p-5 text-sm text-ink shadow-xl backdrop:bg-scrim">
         <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <fieldset disabled={busy} className="min-w-0 space-y-4">
             <div className="flex items-center gap-2">
-              <NotebookPen size={17} className="text-amber-300" />
+              <NotebookPen size={17} className="text-dim" />
               <h2 className="flex-1 text-base font-semibold">Quick note</h2>
               <button type="button" aria-label="Close and keep draft" onClick={() => dialog.current?.close()}><X size={18} /></button>
             </div>
-            <input className="w-full text-base font-medium outline-none placeholder:text-zinc-500" placeholder="Title (optional)" aria-label="Note title"
+            <input className="w-full text-base font-medium outline-none placeholder:text-faint" placeholder="Title (optional)" aria-label="Note title"
               value={title} onChange={(e) => setTitle(e.target.value)} maxLength={240} />
-            <textarea ref={editor} className="block max-h-[40dvh] w-full resize-y text-[15px] leading-6 outline-none placeholder:text-zinc-500"
+            <textarea ref={editor} className="block max-h-[40dvh] w-full resize-y text-[15px] leading-6 outline-none placeholder:text-faint"
               aria-label="Quick note text" placeholder="Write something down…" rows={6} value={body} onChange={(e) => setBody(e.target.value)}
               onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void save(); } }} />
             <input className={inputClass} placeholder="Project (optional)" list="quick-projects" aria-label="Note project"
@@ -81,10 +81,10 @@ export function QuickNote() {
             <datalist id="quick-projects">
               {[...new Set(w.notes.map((n) => n.project).filter(Boolean))].map((p) => <option key={p} value={p} />)}
             </datalist>
-            {problem && <p role="alert" className="text-rose-300">{problem}</p>}
-            <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-4">
+            {problem && <p role="alert" className="text-danger">{problem}</p>}
+            <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
               <div className="mr-auto w-full sm:w-auto"><SharingSelect value={access} onChange={setAccess} hint={false} /></div>
-              <button type="button" className="ml-auto text-xs text-zinc-400" onClick={clear}>Discard</button>
+              <button type="button" className="ml-auto text-xs text-dim" onClick={clear}>Discard</button>
               <button className={primaryButton} disabled={!body.trim()} title="Ctrl or ⌘ + Enter">Save note</button>
             </div>
           </fieldset>

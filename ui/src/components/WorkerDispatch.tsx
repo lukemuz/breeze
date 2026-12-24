@@ -26,13 +26,13 @@ export function WorkerDispatch({
   return (
     <div className="space-y-4">
       <div className={`${cardClass} p-5`}>
-        <h2 className="text-base font-semibold text-zinc-100">Hand off to a coding CLI</h2>
-        <p className="mt-0.5 text-xs text-zinc-400">
+        <h2 className="text-base font-semibold text-ink">Hand off to a coding CLI</h2>
+        <p className="mt-0.5 text-xs text-dim">
           Runs a one-off job with a CLI you already pay for. Folders must be inside{' '}
-          <code className="font-mono text-zinc-300">{workspaceRoot || '(set a workspace in Settings)'}</code>.
+          <code className="font-mono text-soft">{workspaceRoot || '(set a workspace in Settings)'}</code>.
         </p>
         {usable.length === 0 ? (
-          <p className="mt-3 text-xs text-zinc-500">No CLI workers are installed and enabled. Turn one on in Settings.</p>
+          <p className="mt-3 text-xs text-faint">No CLI workers are installed and enabled. Turn one on in Settings.</p>
         ) : (
           <>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -42,10 +42,10 @@ export function WorkerDispatch({
                   type="button"
                   onClick={() => setWorker(w.id)}
                   className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                    worker === w.id ? 'border-amber-500/60 bg-amber-500/15 text-amber-200' : 'border-zinc-800 bg-zinc-900/70 text-zinc-300'
+                    worker === w.id ? 'border-primary/60 bg-primary/15 text-ink' : 'border-line bg-control text-soft'
                   }`}
                 >
-                  {w.name} <span className="font-mono text-[10px] text-zinc-500">{w.mode}</span>
+                  {w.name} <span className="font-mono text-xs text-faint">{w.mode}</span>
                 </button>
               ))}
             </div>
@@ -79,7 +79,7 @@ export function WorkerDispatch({
         )}
       </div>
       <SectionTitle>Recent jobs ({jobs.length})</SectionTitle>
-      {jobs.length === 0 && <p className="text-xs text-zinc-500">No jobs yet.</p>}
+      {jobs.length === 0 && <p className="text-xs text-faint">No jobs yet.</p>}
       {jobs.map((j) => (
         <JobCard key={j.id} job={j} onCancel={onCancel} />
       ))}

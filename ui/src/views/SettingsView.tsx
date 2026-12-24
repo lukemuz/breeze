@@ -2,12 +2,14 @@ import { ChatGPTSettings } from '../components/ChatGPT';
 import { Connections } from '../components/Connections';
 import { Accounts } from '../components/Accounts';
 import { useState } from 'react';
-import { Cpu, FolderTree, Globe, Mic, Sparkles } from 'lucide-react';
+import { Cpu, FolderTree, Globe, Mic, Moon, Sparkles, Sun, SunMoon } from 'lucide-react';
 import type { BreezeState } from '../lib/api';
+import { setTheme, type Theme, useTheme } from '../lib/theme';
 import type { Connection } from '../lib/connection';
 import { NotificationSettings } from '../components/Notifications';
 import { PhoneSettings } from '../components/Phone';
 import { cardClass, inputClass, primaryButton, secondaryButton } from '../components/Cards';
+import { Select } from '../components/Fields';
 
 export type Save = (payload: Record<string, unknown>, message?: string) => Promise<boolean>;
 
@@ -27,11 +29,11 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
   return (
     <section className={`${cardClass} space-y-4 p-5`}>
       <div className="flex items-center gap-2">
-        <Cpu className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Model</h2>
+        <Cpu className="h-4 w-4 text-dim" />
+        <h2 className="text-base font-semibold text-ink">Model</h2>
         <button
           type="button"
-          className={'ml-auto text-xs ' + (s.provider === 'mock' ? 'text-amber-300' : 'text-zinc-400 hover:text-zinc-200')}
+          className={'ml-auto text-xs ' + (s.provider === 'mock' ? 'text-ink' : 'text-dim hover:text-ink')}
           onClick={() => save({ provider: 'mock' }, 'Switched to Demo')}
         >
           {s.provider === 'mock' ? 'Demo mode · scripted replies' : 'Try Demo'}
@@ -46,10 +48,10 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
               type="button"
               aria-pressed={active}
               onClick={() => save({ provider: p.id }, `Switched to ${p.label}`)}
-              className={`min-w-0 rounded-xl border px-2.5 py-3 text-left transition ${active ? 'border-amber-500/60 bg-amber-500/10' : 'border-zinc-800 bg-[#0d0e11] hover:border-zinc-700'}`}
+              className={`min-w-0 rounded-xl border px-2.5 py-3 text-left transition ${active ? 'border-primary/60 bg-primary/10' : 'border-line bg-page hover:border-edge'}`}
             >
-              <div className={`text-sm font-medium ${active ? 'text-amber-200' : 'text-zinc-200'}`}>{p.label}</div>
-              <div className="text-[11px] text-zinc-500">{p.sub}</div>
+              <div className={`text-sm font-medium ${active ? 'text-ink' : 'text-ink'}`}>{p.label}</div>
+              <div className="text-xs text-faint">{p.sub}</div>
             </button>
           );
         })}
@@ -60,24 +62,24 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
           <ChatGPTSettings plan={state.chatgpt} selected />
         ) : (
           <details>
-            <summary className="cursor-pointer text-xs text-zinc-400">Manage connected ChatGPT account</summary>
+            <summary className="cursor-pointer text-xs text-dim">Manage connected ChatGPT account</summary>
             <ChatGPTSettings plan={state.chatgpt} selected={false} />
           </details>
         ))}
       {s.provider !== 'mock' && (
-        <label className="flex cursor-pointer items-start gap-3 border-t border-white/5 pt-4 text-xs leading-relaxed text-zinc-400">
+        <label className="flex cursor-pointer items-start gap-3 border-t border-line pt-4 text-xs leading-relaxed text-dim">
           <input
             type="checkbox"
-            className="mt-1 accent-amber-400"
+            className="mt-1"
             checked={!!s.ai_briefing}
             onChange={(e) => save({ ai_briefing: e.target.checked }, 'Today preferences saved')}
           />
           <span>
-            <strong className="block text-sm font-medium text-zinc-100">Generate a daily briefing for Today</strong>
+            <strong className="block text-sm font-medium text-ink">Generate a daily briefing for Today</strong>
             Use this provider for a short summary of shared tasks and chats with news. Breeze checks for changes from 8 am
             and when you open Today. Model usage applies. Private notes and local mail and calendar details stay on this device.
             {s.provider === 'chatgpt' && !state.chatgpt?.background && (
-              <span className="mt-1 block text-amber-200">This needs “Let Breeze use your plan while you’re away” above.</span>
+              <span className="mt-1 block text-accent">This needs “Let Breeze use your plan while you’re away” above.</span>
             )}
           </span>
         </label>
@@ -85,7 +87,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
       <div className="grid gap-3 sm:grid-cols-2">
         {s.provider === 'openrouter' && (
           <>
-            <label className="block text-xs text-zinc-400">
+            <label className="block text-xs text-dim">
               OpenRouter model
               <input
                 value={orModel}
@@ -94,7 +96,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
                 className={`${inputClass} mt-1 text-xs`}
               />
             </label>
-            <label className="block text-xs text-zinc-400">
+            <label className="block text-xs text-dim">
               OpenRouter API key {s.has_openrouter_api_key ? '(saved)' : '(not set)'}
               <input
                 type="password"
@@ -108,7 +110,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
         )}
         {s.provider === 'local' && (
           <>
-            <label className="block text-xs text-zinc-400">
+            <label className="block text-xs text-dim">
               Local server URL
               <input
                 value={localUrl}
@@ -117,7 +119,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
                 className={`${inputClass} mt-1 font-mono text-xs`}
               />
             </label>
-            <label className="block text-xs text-zinc-400">
+            <label className="block text-xs text-dim">
               Local model
               <input
                 value={localModel}
@@ -126,7 +128,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
                 className={`${inputClass} mt-1 font-mono text-xs`}
               />
             </label>
-            <label className="block text-xs text-zinc-400">
+            <label className="block text-xs text-dim">
               Local API key {s.has_local_api_key ? '(saved)' : '(optional)'}
               <input
                 type="password"
@@ -139,7 +141,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
             </label>
           </>
         )}
-        <label className="block text-xs text-zinc-400">
+        <label className="block text-xs text-dim">
           Assistant name
           <input value={name} onChange={(e) => setName(e.target.value)} className={`${inputClass} mt-1 text-xs`} />
         </label>
@@ -192,18 +194,18 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
   return (
     <section className={`${cardClass} space-y-4 p-5`}>
       <div className="flex items-center gap-2">
-        <Sparkles className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Coding CLIs</h2>
+        <Sparkles className="h-4 w-4 text-dim" />
+        <h2 className="text-base font-semibold text-ink">Coding CLIs</h2>
       </div>
-      <p className="text-xs text-zinc-400">
+      <p className="text-xs text-dim">
         Breeze starts jobs in your workspace. Each CLI runs under your user account with its own sign-in, permissions and usage limits. Only
         enable tools you trust.
       </p>
-      <label className="block text-xs text-zinc-400">
+      <label className="block text-xs text-dim">
         Delegate substantial work
-        <select
+        <Select
           aria-label="Delegate substantial work"
-          className={inputClass + ' mt-1'}
+          className="mt-1"
           value={state.settings.preferred_worker || ''}
           onChange={(e) => save({ preferred_worker: e.target.value }, 'Delegation preference saved')}
         >
@@ -215,12 +217,12 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
                 Prefer {w.name}
               </option>
             ))}
-        </select>
+        </Select>
         <span className="block mt-1">
           Encourages Chat to hand off longer research, comparisons and coding early. Quick questions stay in Chat.
         </span>
       </label>
-      <label className="block text-xs text-zinc-400">
+      <label className="block text-xs text-dim">
         <span className="inline-flex items-center gap-1">
           <FolderTree className="h-3.5 w-3.5" />
           Workspace folder
@@ -241,19 +243,18 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
         {state.workers.map((w) => (
           <div
             key={w.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#0d0e11] p-3.5"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-page p-3.5"
           >
             <div>
               <div className="flex items-center gap-2">
-                <span className={`h-2 w-2 rounded-full ${w.installed ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
-                <span className="text-sm font-medium text-zinc-100">{w.name}</span>
-                <span className="font-mono text-[11px] text-zinc-500">{w.installed ? 'installed' : 'not found'}</span>
+                <span className={`h-2 w-2 rounded-full ${w.installed ? 'bg-good' : 'bg-faint'}`} />
+                <span className="text-sm font-medium text-ink">{w.name}</span>
+                <span className="font-mono text-xs text-faint">{w.installed ? 'installed' : 'not found'}</span>
               </div>
-              <p className="mt-0.5 text-xs text-zinc-500">{w.description}</p>
+              <p className="mt-0.5 text-xs text-faint">{w.description}</p>
               {w.installed && w.enabled && ['claude', 'codex'].includes(w.id) && (
-                <label className="mt-2 flex items-start gap-2 text-xs text-zinc-400">
+                <label className="mt-2 flex items-start gap-2 text-xs text-dim">
                   <input
-                    className="accent-amber-400"
                     aria-label={'Allow ' + w.name + ' to request Breeze reads'}
                     type="checkbox"
                     checked={!!w.share_reads}
@@ -270,19 +271,19 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
                 </label>
               )}
               {!w.installed && (
-                <p className="mt-2 text-xs text-zinc-400">
+                <p className="mt-2 text-xs text-dim">
                   Install <code>{w.binary}</code> on the computer running Breeze. Sign in from the terminal and restart Breeze.
                 </p>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <Select
                 value={w.timeout_minutes}
                 onChange={(e) =>
                   save({ toggle_worker: { id: w.id, timeout_minutes: Number(e.target.value) } }, `${w.name} time limit updated`)
                 }
                 title="How long one job may run before Breeze stops it"
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-300"
+                size="small"
               >
                 {[...new Set([10, 30, 60, 120, 240, w.timeout_minutes])]
                   .sort((a, b) => a - b)
@@ -291,21 +292,21 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
                       {m < 60 ? `${m} min` : `${m / 60} h`} limit
                     </option>
                   ))}
-              </select>
-              <select
+              </Select>
+              <Select
                 value={w.mode}
                 onChange={(e) => save({ toggle_worker: { id: w.id, mode: e.target.value } })}
-                className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-300"
+                size="small"
               >
                 <option value="read-only">read-only</option>
                 <option value="plan">plan</option>
                 <option value="accept-edits">accept-edits</option>
-              </select>
+              </Select>
               <button
                 type="button"
                 onClick={() => save({ toggle_worker: { id: w.id, require_approval: !w.require_approval } })}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] ${
-                  w.require_approval ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-zinc-800 bg-zinc-900 text-zinc-400'
+                className={`rounded-lg border px-2.5 py-1 text-xs ${
+                  w.require_approval ? 'border-edge bg-active text-ink' : 'border-line bg-control text-dim'
                 }`}
                 title="When Breeze delegates from chat"
               >
@@ -315,7 +316,7 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
                 type="button"
                 onClick={() => save({ toggle_worker: { id: w.id, enabled: !w.enabled } })}
                 className={`rounded-lg px-3 py-1 text-xs font-semibold ${
-                  w.enabled ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40' : 'bg-zinc-800 text-zinc-400'
+                  w.enabled ? 'bg-good/20 text-good ring-1 ring-good/40' : 'bg-active text-dim'
                 }`}
               >
                 {w.enabled ? 'On' : 'Off'}
@@ -334,12 +335,12 @@ function ConnectionSettings({ connection, onApply }: { connection: Connection; o
   return (
     <section className={`${cardClass} space-y-3 p-5`}>
       <div className="flex items-center gap-2">
-        <Globe className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Breeze server</h2>
+        <Globe className="h-4 w-4 text-dim" />
+        <h2 className="text-base font-semibold text-ink">Breeze server</h2>
       </div>
-      <p className="text-xs text-zinc-400">
+      <p className="text-xs text-dim">
         The address of your Breeze server and its token. The token is in{' '}
-        <code className="font-mono text-zinc-300">~/.breeze/token</code> on the machine running breezed, and breezed prints a sign-in
+        <code className="font-mono text-soft">~/.breeze/token</code> on the machine running breezed, and breezed prints a sign-in
         link when it starts.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -375,16 +376,16 @@ function VoiceSettings({ state, save }: { state: BreezeState; save: Save }) {
   return (
     <section className={`${cardClass} space-y-4 p-5`}>
       <div className="flex items-center gap-2">
-        <Mic className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Voice input</h2>
+        <Mic className="h-4 w-4 text-dim" />
+        <h2 className="text-base font-semibold text-ink">Voice input</h2>
       </div>
-      <p className="text-xs text-zinc-400">
-        Press the mic button or <kbd className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-[11px]">Alt+V</kbd> in Chat. Uses browser
+      <p className="text-xs text-dim">
+        Press the mic button or <kbd className="rounded bg-active px-1 py-0.5 font-mono text-xs">Alt+V</kbd> in Chat. Uses browser
         speech recognition when available, or point to any OpenAI-compatible <code>/v1/audio/transcriptions</code> server (such as local{' '}
         <code>whisper.cpp</code> or Faster-Whisper).
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-zinc-400">
+        <label className="block text-xs text-dim">
           Speech-to-text server URL (optional)
           <input
             value={url}
@@ -393,7 +394,7 @@ function VoiceSettings({ state, save }: { state: BreezeState; save: Save }) {
             className={`${inputClass} mt-1 font-mono text-xs`}
           />
         </label>
-        <label className="block text-xs text-zinc-400">
+        <label className="block text-xs text-dim">
           Model (optional)
           <input
             value={model}
@@ -402,7 +403,7 @@ function VoiceSettings({ state, save }: { state: BreezeState; save: Save }) {
             className={`${inputClass} mt-1 font-mono text-xs`}
           />
         </label>
-        <label className="block text-xs text-zinc-400">
+        <label className="block text-xs text-dim">
           API key {v?.has_stt_api_key ? '(saved)' : '(optional)'}
           <input
             type="password"
@@ -412,8 +413,8 @@ function VoiceSettings({ state, save }: { state: BreezeState; save: Save }) {
             className={`${inputClass} mt-1 font-mono text-xs`}
           />
         </label>
-        <label className="flex items-center gap-2 self-end pb-2 text-xs text-zinc-300">
-          <input type="checkbox" checked={autoSend} onChange={(e) => setAutoSend(e.target.checked)} className="accent-amber-500" />
+        <label className="flex items-center gap-2 self-end pb-2 text-xs text-soft">
+          <input type="checkbox" checked={autoSend} onChange={(e) => setAutoSend(e.target.checked)} />
           Send automatically after transcription (off: review text first)
         </label>
       </div>
@@ -456,13 +457,13 @@ function SearchSettings({ state, save }: { state: BreezeState; save: Save }) {
   return (
     <section className={`${cardClass} space-y-4 p-5`}>
       <div className="flex items-center gap-2">
-        <Globe className="h-4 w-4 text-amber-400" />
-        <h2 className="text-base font-semibold text-zinc-100">Web search</h2>
+        <Globe className="h-4 w-4 text-dim" />
+        <h2 className="text-base font-semibold text-ink">Web search</h2>
       </div>
-      <label className="block text-xs text-zinc-400">
+      <label className="block text-xs text-dim">
         Search with
-        <select
-          className={`${inputClass} mt-1`}
+        <Select
+          className="mt-1"
           value={mode}
           onChange={(e) => void save({ search: { mode: e.target.value } }, 'Web search updated')}
         >
@@ -472,9 +473,9 @@ function SearchSettings({ state, save }: { state: BreezeState; save: Save }) {
               {m.id === 'brave' && !saved ? ' (add a key below)' : ''}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
-      <p className="text-xs leading-relaxed text-zinc-400">
+      <p className="text-xs leading-relaxed text-dim">
         {mode === ''
           ? 'ChatGPT and OpenRouter models use their own search. OpenRouter charges your account for each search. Local models use ' +
             (saved ? 'Brave.' : 'Exa’s free service, which has a usage limit.')
@@ -490,7 +491,7 @@ function SearchSettings({ state, save }: { state: BreezeState; save: Save }) {
           if (key.trim() && (await save({ search: { brave_api_key: key.trim() } }, 'Brave key saved'))) setKey('');
         }}
       >
-        <label className="block min-w-52 flex-1 text-xs text-zinc-400">
+        <label className="block min-w-52 flex-1 text-xs text-dim">
           Brave Search API key {saved ? '(saved)' : '(optional)'}
           <input
             type="password"
@@ -510,6 +511,38 @@ function SearchSettings({ state, save }: { state: BreezeState; save: Save }) {
           Save key
         </button>
       </form>
+    </section>
+  );
+}
+
+const themes: { id: Theme; label: string; icon: typeof Sun }[] = [
+  { id: 'system', label: 'Automatic', icon: SunMoon },
+  { id: 'light', label: 'Light', icon: Sun },
+  { id: 'dark', label: 'Dark', icon: Moon },
+];
+
+function Appearance() {
+  const current = useTheme();
+  return (
+    <section className={`${cardClass} space-y-3 p-5`} aria-label="Appearance">
+      <h2 className="text-base font-semibold text-ink">Appearance</h2>
+      <div className="flex rounded-xl border border-line bg-well p-1">
+        {themes.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={current === id}
+            onClick={() => setTheme(id)}
+            className={
+              'flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs font-medium ' +
+              (current === id ? 'bg-raised text-ink shadow-sm shadow-shade' : 'text-dim hover:text-ink')
+            }
+          >
+            <Icon size={15} className="shrink-0" /> {label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-faint">Automatic follows this device’s own setting. Your choice only changes this device.</p>
     </section>
   );
 }
@@ -536,15 +569,16 @@ export function SettingsView({
             <NotificationSettings state={state} save={save} />
             <Connections state={state} />
             <details>
-              <summary className="cursor-pointer px-1 text-sm text-zinc-300">Local calendar and mail</summary>
+              <summary className="cursor-pointer px-1 text-sm text-soft">Local calendar and mail</summary>
               <Accounts />
             </details>
             <VoiceSettings state={state} save={save} />
             <WorkerSettings state={state} save={save} />
           </>
         ) : (
-          <p className="text-sm text-zinc-400">Connect to breezed to change settings.</p>
+          <p className="text-sm text-dim">Connect to breezed to change settings.</p>
         )}
+        <Appearance />
         <ConnectionSettings connection={connection} onApply={applyConnection} />
       </div>
     </div>

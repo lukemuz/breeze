@@ -7,7 +7,7 @@ import { useWorkspace } from '../../lib/workspace';
 import { inputClass, primaryButton, secondaryButton } from '../Cards';
 import { changeText } from '../Remembered';
 
-const iconButton = 'shrink-0 rounded-lg p-2 text-zinc-500 hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40';
+const iconButton = 'shrink-0 rounded-lg p-2 text-faint hover:bg-hover hover:text-ink disabled:opacity-40';
 
 /** What every chat knows about the user, one fact per row. */
 export function AboutMe({ doc, onDirty }: { doc: MemoryDoc; onDirty: (dirty: boolean) => void }) {
@@ -50,7 +50,7 @@ export function AboutMe({ doc, onDirty }: { doc: MemoryDoc; onDirty: (dirty: boo
     <>
       <header>
         <h1 className="text-2xl font-semibold">About me</h1>
-        <p className="mt-2 text-sm leading-6 text-zinc-400">
+        <p className="mt-2 text-sm leading-6 text-dim">
           Every chat knows this, whichever model you use. Breeze adds to it as you talk and shows you each change with an Undo button. You
           can edit anything here.
         </p>
@@ -102,7 +102,7 @@ export function AboutMe({ doc, onDirty }: { doc: MemoryDoc; onDirty: (dirty: boo
               Add
             </button>
           </form>
-          <ul className="divide-y divide-white/5">
+          <ul className="divide-y divide-line">
             {lines.map(({ line, text, heading }) => (
               <li key={line} className="flex items-start gap-1 py-1">
                 {editing?.line === line ? (
@@ -131,7 +131,7 @@ export function AboutMe({ doc, onDirty }: { doc: MemoryDoc; onDirty: (dirty: boo
                 ) : (
                   <>
                     <span
-                      className={'min-w-0 flex-1 py-2 text-[15px] leading-6 break-words ' + (heading ? 'font-semibold' : 'text-zinc-200')}
+                      className={'min-w-0 flex-1 py-2 text-[15px] leading-6 break-words ' + (heading ? 'font-semibold' : 'text-ink')}
                     >
                       {text}
                     </span>
@@ -152,27 +152,27 @@ export function AboutMe({ doc, onDirty }: { doc: MemoryDoc; onDirty: (dirty: boo
               </li>
             ))}
           </ul>
-          {!lines.length && <p className="text-sm text-zinc-500">Nothing here yet. Add a fact above, or just start chatting.</p>}
-          <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t border-white/5 pt-3 text-xs text-zinc-400">
+          {!lines.length && <p className="text-sm text-faint">Nothing here yet. Add a fact above, or just start chatting.</p>}
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t border-line pt-3 text-xs text-dim">
             <button
               type="button"
-              className="py-1 hover:text-amber-300"
+              className="py-1 hover:text-ink"
               onClick={() => setRaw({ text: doc.content, revision: doc.revision })}
             >
               Edit as text
             </button>
             {changes.length > 0 && (
               <details className="min-w-0 flex-1">
-                <summary className="w-fit cursor-pointer py-1 hover:text-amber-300">What Breeze changed</summary>
+                <summary className="w-fit cursor-pointer py-1 hover:text-ink">What Breeze changed</summary>
                 <ul className="mt-2 max-h-72 space-y-2 overflow-y-auto">
                   {changes.slice(0, 50).map((c) => (
                     <li key={c.id} className="flex flex-wrap items-baseline gap-x-2">
-                      <span className={'break-words ' + (c.undone ? 'text-zinc-500 line-through' : 'text-zinc-300')}>{changeText(c)}</span>
-                      <span className="text-zinc-500">{relativeTime(c.at)}</span>
+                      <span className={'break-words ' + (c.undone ? 'text-faint line-through' : 'text-soft')}>{changeText(c)}</span>
+                      <span className="text-faint">{relativeTime(c.at)}</span>
                       {!c.undone && (
                         <button
                           type="button"
-                          className="text-amber-300"
+                          className="link"
                           disabled={busy}
                           onClick={() => void run(() => w.client.undoMemory(doc.key, c.id))}
                         >

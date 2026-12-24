@@ -7,9 +7,9 @@ import { inputClass, primaryButton } from './Cards';
 
 function Page({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <main className="flex h-full w-full flex-col items-center overflow-y-auto bg-[#0d0e11] px-6 pt-safe pb-safe text-zinc-100">
+    <main className="flex h-full w-full flex-col items-center overflow-y-auto bg-page px-6 pt-safe pb-safe text-ink">
       <div className="my-auto w-full max-w-sm space-y-6 py-8">
-        <Wind aria-hidden="true" className="size-9 text-amber-400" />
+        <Wind aria-hidden="true" className="size-9 text-primary" />
         <h1 className="text-2xl font-semibold">{title}</h1>
         {children}
       </div>
@@ -26,20 +26,20 @@ export function AddToHomeScreen({ code, onSkip }: { code: string; onSkip: () => 
     document.querySelector('link[rel=manifest]')?.setAttribute('href', '/phone.webmanifest');
   }, []);
   const step = 'flex items-start gap-3';
-  const icon = 'mt-0.5 size-5 shrink-0 text-amber-300';
+  const icon = 'mt-0.5 size-5 shrink-0 text-dim';
   return (
     <Page title="Add Breeze to your Home Screen">
-      <ol className="space-y-4 text-[15px] leading-relaxed text-zinc-300">
+      <ol className="space-y-4 text-[15px] leading-relaxed text-soft">
         <li className={step}>
           <Share aria-hidden="true" className={icon} />
           <span>
-            Tap <b className="text-zinc-100">Share</b>. It may be behind the <b className="text-zinc-100">•••</b> button.
+            Tap <b className="text-ink">Share</b>. It may be behind the <b className="text-ink">•••</b> button.
           </span>
         </li>
         <li className={step}>
           <SquarePlus aria-hidden="true" className={icon} />
           <span>
-            Choose <b className="text-zinc-100">Add to Home Screen</b>. Keep <b className="text-zinc-100">Open as Web App</b> on if you see
+            Choose <b className="text-ink">Add to Home Screen</b>. Keep <b className="text-ink">Open as Web App</b> on if you see
             it.
           </span>
         </li>
@@ -48,10 +48,10 @@ export function AddToHomeScreen({ code, onSkip }: { code: string; onSkip: () => 
           <span>Open Breeze from your Home Screen. If it asks for a code, enter this one.</span>
         </li>
       </ol>
-      <p className="rounded-2xl border border-white/10 bg-white/[.04] py-4 text-center font-mono text-2xl tracking-widest select-all">
+      <p className="rounded-2xl border border-line bg-hover py-4 text-center font-mono text-2xl tracking-widest select-all">
         {pretty(code)}
       </p>
-      <button type="button" className="text-sm text-zinc-400 underline underline-offset-4" onClick={onSkip}>
+      <button type="button" className="text-sm text-dim underline underline-offset-4" onClick={onSkip}>
         Use it in the browser instead
       </button>
     </Page>
@@ -106,7 +106,7 @@ export function SignIn({ connection, code, onToken }: { connection: Connection; 
           void redeem(text);
         }}
       >
-        <label className="block text-sm text-zinc-400">
+        <label className="block text-sm text-dim">
           Code
           <input
             autoCapitalize="characters"
@@ -120,7 +120,7 @@ export function SignIn({ connection, code, onToken }: { connection: Connection; 
           />
         </label>
         {problem && (
-          <p role="alert" className="text-sm text-rose-300">
+          <p role="alert" className="text-sm text-danger">
             {problem}
           </p>
         )}
@@ -128,9 +128,9 @@ export function SignIn({ connection, code, onToken }: { connection: Connection; 
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-      <p className="text-sm leading-relaxed text-zinc-400">
-        Get a code where you already use Breeze, under <b className="text-zinc-300">Settings → Phone</b>. On the computer that runs Breeze,
-        you can enter the token from <code className="font-mono text-zinc-300">~/.breeze/token</code> instead.
+      <p className="text-sm leading-relaxed text-dim">
+        Get a code where you already use Breeze, under <b className="text-soft">Settings → Phone</b>. On the computer that runs Breeze,
+        you can enter the token from <code className="font-mono text-soft">~/.breeze/token</code> instead.
       </p>
     </Page>
   );

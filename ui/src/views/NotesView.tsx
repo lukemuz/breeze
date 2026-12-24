@@ -16,7 +16,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import type { Note } from '../lib/api';
-import { errorMessage, relativeTime } from '../lib/format';
+import { errorMessage, noteTitle, relativeTime } from '../lib/format';
 import { aboutLines, sharing, type Sharing, sharingOptions } from '../lib/notes';
 import { dayKey, useWorkspace } from '../lib/workspace';
 import { Markdown } from '../components/Markdown';
@@ -24,8 +24,9 @@ import { Menu } from '../components/Menu';
 import { AboutMe } from '../components/notes/AboutMe';
 import { SharingSelect } from '../components/notes/Sharing';
 import { primaryButton, secondaryButton, inputClass, SectionTitle } from '../components/Cards';
+import { Select } from '../components/Fields';
 
-const iconButton = 'inline-flex size-10 items-center justify-center rounded-xl text-zinc-400 hover:bg-white/5 hover:text-zinc-100';
+const iconButton = 'inline-flex size-10 items-center justify-center rounded-xl text-dim hover:bg-hover hover:text-ink';
 
 function links(note: Note) {
   return Array.from(note.body.matchAll(/\[\[([^\]\n]+)\]\]/g), (m) => m[1].trim().toLowerCase());
@@ -148,14 +149,14 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
     <div className="flex min-h-0 flex-1">
       <aside
         className={
-          'w-full shrink-0 flex-col border-r border-zinc-800 bg-[#111318] p-4 md:w-64 lg:w-72 ' + (open ? 'hidden md:flex' : 'flex')
+          'w-full shrink-0 flex-col p-4 md:w-64 md:border-r md:border-line md:bg-bar lg:w-72 ' + (open ? 'hidden md:flex' : 'flex')
         }
       >
         <header className="mb-3 flex items-center gap-1">
           {archive ? (
             <button
               type="button"
-              className="mr-auto inline-flex items-center gap-1 text-sm text-amber-300"
+              className="mr-auto inline-flex items-center gap-1 text-sm text-ink"
               onClick={() => {
                 setArchive(false);
                 setQ('');
@@ -216,7 +217,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
           />
         </header>
         <div className="relative">
-          <Search size={14} className="absolute top-3 left-3 text-zinc-500" />
+          <Search size={14} className="absolute top-3 left-3 text-faint" />
           <input
             type="search"
             aria-label="Search notes"
@@ -227,9 +228,9 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
           />
         </div>
         {projects.length > 1 && (
-          <select
+          <Select
             aria-label="Filter by project"
-            className={inputClass + ' mt-2'}
+            className="mt-2"
             value={project}
             onChange={(e) => setProject(e.target.value)}
           >
@@ -237,11 +238,11 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
             {projects.map((p) => (
               <option key={p}>{p}</option>
             ))}
-          </select>
+          </Select>
         )}
         <div className="mt-3 flex-1 space-y-1 overflow-y-auto">
           {w.problem && (
-            <p role="alert" className="text-xs text-rose-300">
+            <p role="alert" className="text-xs text-danger">
               {w.problem}
             </p>
           )}
@@ -251,14 +252,14 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
               aria-current={showAbout ? 'page' : undefined}
               onClick={() => go('memory:profile')}
               className={
-                'mb-2 flex w-full items-center gap-3 rounded-xl border border-amber-400/20 p-3 text-left ' +
-                (showAbout ? 'bg-amber-400/10' : 'hover:bg-amber-400/5')
+                'mb-2 flex w-full items-center gap-3 rounded-xl border border-line p-3 text-left ' +
+                (showAbout ? 'bg-active' : 'hover:bg-hover')
               }
             >
-              <UserRound size={18} className="shrink-0 text-amber-300" />
+              <UserRound size={18} className="shrink-0 text-dim" />
               <span className="min-w-0">
                 <span className="block text-sm font-medium">About me</span>
-                <span className="block truncate text-xs text-zinc-400">
+                <span className="block truncate text-xs text-dim">
                   {aboutLines(about.content)
                     .filter((l) => !l.heading)
                     .map((l) => l.text)
@@ -268,17 +269,17 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
             </button>
           )}
           {!shown.length && (
-            <p className="p-2 text-sm text-zinc-500">
+            <p className="p-2 text-sm text-faint">
               {list.length ? 'No matching notes.' : archive ? 'Nothing archived.' : 'No notes yet.'}
             </p>
           )}
           {archive
             ? shown.map((n) => (
-                <div key={n.id} className="flex items-center gap-2 rounded-xl px-3 py-1 hover:bg-zinc-800/50">
-                  <span className="min-w-0 flex-1 truncate text-sm">{n.title}</span>
+                <div key={n.id} className="flex items-center gap-2 rounded-xl px-3 py-1 hover:bg-hover">
+                  <span className="min-w-0 flex-1 truncate text-sm">{noteTitle(n)}</span>
                   <button
                     type="button"
-                    className="p-2 text-xs text-amber-300"
+                    className="p-2 text-xs link"
                     onClick={async () => {
                       const saved = await w.save({ ...n, archived: false });
                       if (saved) {
@@ -297,10 +298,10 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                   key={n.id}
                   aria-current={n.id === id ? 'page' : undefined}
                   onClick={() => go(n.id)}
-                  className={'block w-full rounded-xl p-3 text-left ' + (n.id === id ? 'bg-zinc-800' : 'hover:bg-zinc-800/50')}
+                  className={'block w-full rounded-xl p-3 text-left ' + (n.id === id ? 'bg-active' : 'hover:bg-hover')}
                 >
-                  <span className="block truncate text-sm font-medium">{n.title}</span>
-                  <span className="mt-1 block truncate text-xs text-zinc-400">
+                  <span className="block truncate text-sm font-medium">{noteTitle(n)}</span>
+                  <span className="mt-1 block truncate text-xs text-dim">
                     {[
                       relativeTime(n.updated),
                       n.project,
@@ -316,7 +317,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
       <section className={'min-w-0 flex-1 flex-col overflow-y-auto px-5 py-6 lg:px-10 ' + (open ? 'flex' : 'hidden md:flex')}>
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5">
           {open && (
-            <button type="button" className="inline-flex items-center gap-1 text-sm text-zinc-400 md:hidden" onClick={() => go('')}>
+            <button type="button" className="inline-flex items-center gap-1 text-sm text-dim md:hidden" onClick={() => go('')}>
               <ArrowLeft size={15} />
               Notes
             </button>
@@ -346,12 +347,12 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                 value={draft.body}
                 onChange={(e) => change({ body: e.target.value })}
                 placeholder="Write anything. Markdown works."
-                className="min-h-60 flex-1 resize-y rounded-xl border border-zinc-800 bg-zinc-950/50 p-4 text-[15px] leading-7 outline-none focus:border-amber-500/40"
+                className="min-h-60 flex-1 resize-y rounded-xl border border-line bg-field p-4 text-[15px] leading-7 outline-none focus:border-primary/40"
               />
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-faint">
                 <button
                   type="button"
-                  className="rounded-lg py-1 text-amber-300"
+                  className="rounded-lg py-1 link"
                   onClick={() => {
                     change({ body: (draft.body ? draft.body.trimEnd() + '\n' : '') + '- [ ] ' });
                     editor.current?.focus();
@@ -361,9 +362,9 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                 </button>
                 <span>Type @2027-01-31 after a task to give it a due date, or [[Note title]] to link a note.</span>
               </div>
-              <div className="grid gap-4 border-t border-white/5 pt-4 sm:grid-cols-2">
+              <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
                 <SharingSelect value={sharing(draft.access)} onChange={(v) => change({ access: v })} />
-                <label className="text-xs text-zinc-400">
+                <label className="text-xs text-dim">
                   Project (optional)
                   <input
                     className={inputClass + ' mt-1'}
@@ -399,7 +400,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
             <>
               <header className="space-y-3">
                 <div className="flex items-start gap-1">
-                  <h1 className="mr-auto min-w-0 text-2xl font-semibold tracking-tight break-words sm:text-3xl">{note.title}</h1>
+                  <h1 className="mr-auto min-w-0 text-2xl font-semibold tracking-tight break-words sm:text-3xl">{noteTitle(note)}</h1>
                   <button
                     type="button"
                     className={iconButton + ' shrink-0'}
@@ -425,12 +426,12 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                     <MoreHorizontal size={18} />
                   </Menu>
                 </div>
-                <p className="text-xs text-zinc-500">
+                <p className="text-xs text-faint">
                   Updated {relativeTime(note.updated)}
                   {note.project && ' · ' + note.project}
                   {note.origin === 'assistant' && ' · Written by Breeze'}
                   {note.source_chat && (
-                    <a className="ml-2 text-amber-300 hover:underline" href={'#conversation=' + note.source_chat}>
+                    <a className="ml-2 link" href={'#conversation=' + note.source_chat}>
                       From this chat
                     </a>
                   )}
@@ -446,17 +447,17 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                 </div>
               </header>
               {versions && (
-                <div className="max-h-44 overflow-y-auto rounded-xl bg-zinc-900 p-3 text-sm">
+                <div className="max-h-44 overflow-y-auto rounded-xl bg-control p-3 text-sm">
                   {versions.length ? 'Open a version to look at it before restoring.' : 'No earlier versions.'}
                   {versions.map((v) => (
-                    <button type="button" key={v} onClick={() => version(v)} className="block py-1 text-xs text-amber-300">
+                    <button type="button" key={v} onClick={() => version(v)} className="block py-1 text-xs link">
                       {new Date(Number(v.slice(0, 13))).toLocaleString()}
                     </button>
                   ))}
                 </div>
               )}
               <div
-                className="border-t border-white/5 pt-4 break-words"
+                className="border-t border-line pt-4 break-words"
               >
                 <Markdown content={note.body || '*This note is empty.*'} tasks={note.tasks} onToggle={(t) => void w.toggle(note, t)} />
               </div>
@@ -466,7 +467,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                   {related.map((n) => (
                     <button type="button" key={n.id} className={secondaryButton} onClick={() => go(n.id)}>
                       <Link2 size={13} />
-                      {n.title}
+                      {noteTitle(n)}
                     </button>
                   ))}
                 </div>
@@ -474,9 +475,9 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
             </>
           ) : (
             <div className="m-auto max-w-sm text-center">
-              <BookOpen className="mx-auto mb-4 text-amber-400" size={32} />
+              <BookOpen className="mx-auto mb-4 text-dim" size={32} />
               <h2 className="text-xl font-semibold">Give Breeze something to work with</h2>
-              <p className="my-3 text-sm leading-6 text-zinc-400">
+              <p className="my-3 text-sm leading-6 text-dim">
                 Write down what’s worth keeping, then add it to any chat. You decide which notes Breeze can use, and how.
               </p>
               <button type="button" className={primaryButton} onClick={() => create()}>

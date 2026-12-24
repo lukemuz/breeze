@@ -20,29 +20,29 @@ export function ApprovalCard({
   const rows = item.editor === 'json' ? argumentRows(item.detail) : [];
   const worker = item.editor === 'prompt' ? JSON.parse(item.detail) : undefined;
   return (
-    <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] p-4 shadow-lg shadow-black/20">
+    <div className="rounded-2xl border border-primary/35 bg-primary/[0.06] p-4 shadow-lg shadow-shade">
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-amber-300">
+        <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-accent">
           <ShieldAlert className="h-4 w-4" />
 <span>{follow ? 'Breeze suggests' : 'Needs your OK'}</span>
         </div>
-        <span className="text-xs text-zinc-500">{relativeTime(item.created_at)}</span>
+        <span className="text-xs text-faint">{relativeTime(item.created_at)}</span>
       </div>
-      <p className="mt-1.5 text-sm font-medium text-zinc-100">{rows.length ? item.title.replaceAll('_', ' ') : item.title}</p>
+      <p className="mt-1.5 text-sm font-medium text-ink">{rows.length ? item.title.replaceAll('_', ' ') : item.title}</p>
       {note && (
-        <div className="mt-2 text-xs leading-relaxed text-zinc-300">
+        <div className="mt-2 text-xs leading-relaxed text-soft">
           <p>{note.project ? note.project + ' · ' : ''}This reply used outside sources, so check the text first.</p>
           {note.before && (
             <>
-              <p className="mt-2 text-zinc-400">Current text</p>
+              <p className="mt-2 text-dim">Current text</p>
               <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{note.before}</pre>
-              <p className="mt-2 text-zinc-400">Replacement</p>
+              <p className="mt-2 text-dim">Replacement</p>
             </>
           )}
         </div>
       )}
       {edit !== undefined ? (
-        <label className="mt-3 block text-xs text-zinc-300">
+        <label className="mt-3 block text-xs text-soft">
           {note ? 'Note text' : worker ? 'Worker brief' : 'Tool arguments (JSON)'}
           {worker?.work_dir && <span> · Folder {worker.work_dir}</span>}
           <textarea
@@ -56,13 +56,13 @@ export function ApprovalCard({
         </label>
       ) : (
         !follow && (
-          <div className="mt-2 max-h-32 overflow-y-auto sm:max-h-56 rounded-xl border border-zinc-800/80 bg-[#0d0e11]/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
+          <div className="mt-2 max-h-32 overflow-y-auto sm:max-h-56 rounded-xl border border-line bg-page/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-soft">
             {rows.length ? (
               <dl className="space-y-2">
                 {rows.map((r) => (
                   <div key={r.name}>
-                    <dt className="text-zinc-500">{r.name}</dt>
-                    <dd className="break-words text-zinc-200">{r.value}</dd>
+                    <dt className="text-faint">{r.name}</dt>
+                    <dd className="break-words text-ink">{r.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -74,10 +74,10 @@ export function ApprovalCard({
           </div>
         )
       )}
-      {follow && <p className="mt-1 text-xs text-zinc-400">It would look again on its own and write here when something matters. You can stop it anytime.</p>}
+      {follow && <p className="mt-1 text-xs text-dim">It would look again on its own and write here when something matters. You can stop it anytime.</p>}
       {item.can_always && edit === undefined && (
-        <p className="mt-2 text-xs text-zinc-500">
-          “Always” also covers this chat while you’re away. Change it under the message box.
+        <p className="mt-2 text-xs text-faint">
+          “Always” also covers this chat while you’re away. End it with the plug in the message box.
         </p>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -85,7 +85,7 @@ export function ApprovalCard({
           type="button"
           disabled={busy || (edit !== undefined && !edit.trim() && !note?.before)}
           onClick={() => onResolve(item.id, true, edit)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-on-primary transition hover:bg-primary-hover disabled:opacity-50"
         >
           <Check className="h-3.5 w-3.5" />
           {follow ? 'Keep going' : edit !== undefined ? 'Allow with edits' : item.can_always ? 'Allow once' : 'Allow'}
@@ -99,7 +99,7 @@ export function ApprovalCard({
           type="button"
           disabled={busy}
           onClick={() => onResolve(item.id, false)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-edge bg-control px-3.5 py-1.5 text-xs font-medium text-soft transition hover:bg-hover hover:text-ink disabled:opacity-50"
         >
           <X className="h-3.5 w-3.5" />
           {follow ? 'No thanks' : 'Don’t allow'}
@@ -120,17 +120,17 @@ export function ApprovalCard({
 }
 
 const jobStatusStyles: Record<string, string> = {
-  running: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  done: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  failed: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-  canceled: 'bg-zinc-700/40 text-zinc-400 border-zinc-700',
+  running: 'bg-news/15 text-news border-news/30',
+  done: 'bg-good/15 text-good border-good/30',
+  failed: 'bg-danger/15 text-danger border-danger/30',
+  canceled: 'bg-active text-dim border-edge',
 };
 
 function JobStatus({ status }: { status: JobItem['status'] | JobReport['status'] }) {
   const style = jobStatusStyles[status === 'finished' ? 'done' : status] ?? jobStatusStyles.canceled;
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${style}`}>
-      {status === 'running' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />}
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${style}`}>
+      {status === 'running' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-news" />}
       {status}
     </span>
   );
@@ -139,20 +139,20 @@ function JobStatus({ status }: { status: JobItem['status'] | JobReport['status']
 export function JobReportCard({ report, children }: { report: JobReport; children: React.ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <div className="rounded-2xl border border-zinc-800/80 bg-[#14161b] break-words">
+    <div className="rounded-2xl border border-line bg-surface break-words">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((open) => !open)}
-        className="flex w-full flex-wrap items-center gap-2 rounded-2xl p-3 text-left text-xs hover:bg-zinc-800/50"
+        className="flex w-full flex-wrap items-center gap-2 rounded-2xl p-3 text-left text-xs hover:bg-hover"
       >
-        <span className="font-mono font-semibold text-zinc-200">{report.worker}</span>
+        <span className="font-mono font-semibold text-ink">{report.worker}</span>
         <JobStatus status={report.status} />
-        <span className="ml-auto text-amber-300">{expanded ? 'Hide details' : 'View details'}</span>
+        <span className="ml-auto text-dim">{expanded ? 'Hide details' : 'View details'}</span>
       </button>
       {expanded && (
-        <div className="max-h-[45dvh] overflow-y-auto border-t border-zinc-800/80 p-3">
-          <div className="mb-2 font-mono text-[11px] text-zinc-400">{report.jobId}</div>
+        <div className="max-h-[45dvh] overflow-y-auto border-t border-line p-3">
+          <div className="mb-2 font-mono text-xs text-dim">{report.jobId}</div>
           {children}
         </div>
       )}
@@ -169,7 +169,7 @@ export function JobCard({ job, onCancel, compact = false }: { job: JobItem; onCa
     <button
       type="button"
       onClick={() => setExpanded((v) => !v)}
-      className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+      className="rounded-lg p-2 text-dim hover:bg-hover hover:text-ink"
       aria-label={`Toggle ${job.worker} job details for ${job.id}`}
       aria-expanded={expanded}
     >
@@ -177,21 +177,21 @@ export function JobCard({ job, onCancel, compact = false }: { job: JobItem; onCa
     </button>
   );
   return (
-    <div className={`rounded-2xl border border-zinc-800/80 bg-[#14161b] break-words transition hover:border-zinc-700/80 ${compact ? 'p-3' : 'p-4'}`}>
+    <div className={`rounded-2xl border border-line bg-surface break-words transition hover:border-edge ${compact ? 'p-3' : 'p-4'}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-zinc-200">{job.worker}</span>
+            <span className="font-mono text-xs font-semibold text-ink">{job.worker}</span>
             <JobStatus status={job.status} />
-            {compact && <span className="font-mono text-[11px] text-zinc-400">{job.id}</span>}
-            <span className="text-xs text-zinc-500">{relativeTime(job.finished_at || job.started_at)}</span>
+            {compact && <span className="font-mono text-xs text-dim">{job.id}</span>}
+            <span className="text-xs text-faint">{relativeTime(job.finished_at || job.started_at)}</span>
           </div>
           {compact ? (
-            !expanded && preview && <p className="mt-1.5 truncate text-xs text-zinc-300">{preview}</p>
+            !expanded && preview && <p className="mt-1.5 truncate text-xs text-soft">{preview}</p>
           ) : (
             <>
-              <p className="mt-2 text-sm text-zinc-200">{job.prompt}</p>
-              {job.last_log && <p className="mt-1.5 truncate font-mono text-xs text-zinc-400">{job.last_log}</p>}
+              <p className="mt-2 text-sm text-ink">{job.prompt}</p>
+              {job.last_log && <p className="mt-1.5 truncate font-mono text-xs text-dim">{job.last_log}</p>}
             </>
           )}
         </div>
@@ -201,7 +201,7 @@ export function JobCard({ job, onCancel, compact = false }: { job: JobItem; onCa
               type="button"
               aria-label={`Cancel ${job.worker} job ${job.id}`}
               onClick={() => onCancel(job.id)}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+              className="inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger/20"
             >
               <Square className="h-3 w-3 fill-current" />
               Cancel
@@ -211,21 +211,21 @@ export function JobCard({ job, onCancel, compact = false }: { job: JobItem; onCa
         </div>
       </div>
       {expanded && (
-        <div className={`mt-3 space-y-3 border-t border-zinc-800/80 pt-3 ${compact ? 'max-h-[45dvh] overflow-y-auto' : ''}`}>
-          {compact && job.prompt && <p className="text-sm whitespace-pre-wrap text-zinc-200">{job.prompt}</p>}
-          {job.work_dir && <div className="font-mono text-[11px] text-zinc-500">{job.work_dir}</div>}
-          {job.error && <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{job.error}</div>}
+        <div className={`mt-3 space-y-3 border-t border-line pt-3 ${compact ? 'max-h-[45dvh] overflow-y-auto' : ''}`}>
+          {compact && job.prompt && <p className="text-sm whitespace-pre-wrap text-ink">{job.prompt}</p>}
+          {job.work_dir && <div className="font-mono text-xs text-faint">{job.work_dir}</div>}
+          {job.error && <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-xs text-danger">{job.error}</div>}
           {job.summary && (
-            <div className="rounded-xl bg-[#0d0e11] p-3.5">
+            <div className="rounded-xl bg-page p-3.5">
               <Markdown content={job.summary} />
             </div>
           )}
           {compact && job.status === 'running' && job.last_log && job.last_log !== logs?.[0] && (
-            <p className="font-mono text-xs text-zinc-300">{job.last_log}</p>
+            <p className="font-mono text-xs text-soft">{job.last_log}</p>
           )}
-          {compact && job.status === 'done' && !job.summary && <p className="text-sm text-zinc-400">Completed without output.</p>}
+          {compact && job.status === 'done' && !job.summary && <p className="text-sm text-dim">Completed without output.</p>}
           {!!logs?.length && (
-            <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl bg-[#0b0c0f] p-2.5 font-mono text-[11px] text-zinc-400">
+            <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl bg-well p-2.5 font-mono text-xs text-dim">
               {logs.map((line, idx) => (
                 <div key={idx} className={compact ? 'whitespace-pre-wrap' : 'truncate'}>
                   {line}
@@ -239,18 +239,14 @@ export function JobCard({ job, onCancel, compact = false }: { job: JobItem; onCa
   );
 }
 
-export function SectionTitle({ children, tone = 'muted' }: { children: React.ReactNode; tone?: 'muted' | 'amber' }) {
-  return (
-    <h2 className={`text-xs font-semibold uppercase tracking-wider ${tone === 'amber' ? 'text-amber-400' : 'text-zinc-500'}`}>
-      {children}
-    </h2>
-  );
+export function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <h2 className="text-sm font-semibold text-ink">{children}</h2>;
 }
 
 export const inputClass =
-  'w-full rounded-xl border border-zinc-800 bg-[#0d0e11] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/50 focus:outline-none';
+  'w-full rounded-xl border border-line bg-field px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-primary/50 focus:outline-none';
 export const primaryButton =
-  'inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-40';
+  'inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-on-primary transition hover:bg-primary-hover disabled:opacity-40';
 export const secondaryButton =
-  'inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-40';
-export const cardClass = 'rounded-2xl border border-zinc-800/80 bg-[#14161b] p-4';
+  'inline-flex items-center gap-1.5 rounded-xl border border-edge bg-control px-3 py-1.5 text-xs font-medium text-soft transition hover:bg-active hover:text-ink disabled:opacity-40';
+export const cardClass = 'rounded-2xl border border-line bg-surface p-4';

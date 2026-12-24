@@ -30,7 +30,7 @@ export function Menu({
   const panel = useRef<HTMLDivElement>(null);
   const close = () => panel.current?.hidePopover();
   const row =
-    'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm hover:bg-white/5 disabled:opacity-40 sm:min-h-9 ';
+    'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm hover:bg-hover disabled:opacity-40 sm:min-h-9 ';
   return (
     <>
       <button
@@ -51,7 +51,7 @@ export function Menu({
         popover="auto"
         role="menu"
         aria-label={label}
-        className="fixed inset-auto m-0 min-w-48 rounded-xl border border-zinc-700 bg-[#191b21] p-1 text-zinc-200 shadow-2xl shadow-black/60"
+        className="fixed inset-auto m-0 min-w-48 rounded-xl border border-edge bg-raised p-1 text-ink shadow-2xl shadow-shade"
         // Hidden until it has a size to position with.
         onBeforeToggle={(e) => {
           if (e.newState === 'open') e.currentTarget.style.opacity = '0';
@@ -76,7 +76,7 @@ export function Menu({
               {label}
             </>
           );
-          const look = row + (danger ? 'text-rose-300' : '');
+          const look = row + (danger ? 'text-danger' : '');
           return download ? (
             <a key={label} role="menuitem" className={look} download={download.name} href={download.href} onClick={close}>
               {content}

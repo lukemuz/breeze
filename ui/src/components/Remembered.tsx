@@ -25,20 +25,20 @@ export function Remembered({ changes }: { changes: MemoryChange[] }) {
     }
   };
   return (
-    <ul aria-label="Saved to About me" className="mt-2 space-y-1 text-xs text-zinc-400">
+    <ul aria-label="Saved to About me" className="mt-2 space-y-1 text-xs text-dim">
       {changes.map((c) => (
         <li key={c.id} className="flex items-start gap-2">
-          <UserRound size={13} className="mt-1 shrink-0 text-amber-300/80" />
+          <UserRound size={13} className="mt-1 shrink-0 text-dim" />
           <button
             type="button"
             title="Open About me"
-            className={'min-h-6 text-left break-words hover:text-zinc-200 ' + (c.undone ? 'text-zinc-500 line-through' : '')}
+            className={'min-h-6 text-left break-words hover:text-ink ' + (c.undone ? 'text-faint line-through' : '')}
             onClick={() => w.openNote('memory:profile')}
           >
             {changeText(c)}
           </button>
           {!c.undone && (
-            <button type="button" className="min-h-6 shrink-0 px-1 text-amber-300" disabled={!!busy} onClick={() => void undo(c.id)}>
+            <button type="button" className="min-h-6 shrink-0 px-1 link" disabled={!!busy} onClick={() => void undo(c.id)}>
               Undo
             </button>
           )}

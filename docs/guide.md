@@ -16,17 +16,17 @@ This guide covers the current build. See the [product vision](vision.md) for the
 | Chat | Ask what needs your attention, find and update project decisions, delegate work, or have a chat keep going on its own. Interactive checklists, Today cards and live dashboards appear inline. Your other chats are in the list beside it. |
 | Today | A short personal briefing with decisions, today’s agenda and the latest meaningful changes. |
 | Library | Your notes, tasks, projects and everything that is **Ongoing**. **About me** sits at the top of Notes. |
-| Settings gear | Configure models, external tools, local accounts, notifications and workers. |
+| Settings gear | Configure models, external tools, local accounts, notifications, workers and the light or dark theme. |
 
 ## Choose a model
 
 In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, **Local** for an OpenAI-compatible server, or **OpenRouter** for a hosted model with your API key. [Local and OpenRouter examples](../README.md#models) show the startup settings. Demo simulates replies.
 
-**Settings → Model** sets the default. To use a different model in one chat, choose its name below the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. A chat that keeps going uses its own model too. The daily briefing uses the default.
+**Settings → Model** sets the default. To use a different model in one chat, choose its name in the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. A chat that keeps going uses its own model too. The daily briefing uses the default.
 
-Under the latest answer, choose **Retry** to ask again or **Retry with…** to compare another model once. Use **‹ 1/2 ›** under the answer to switch between them. The chat continues from the one you can see, and the others are not sent to the model. If an answer already changed something, such as saving a note, send a follow-up instead. Each new answer shows which model wrote it.
+The round arrow under the latest answer opens **Retry**, to ask again, and **Retry with another model…**, to compare one. Use **‹ 1/2 ›** under the answer to switch between them. The chat continues from the one you can see, and the others are not sent to the model. If an answer already changed something, such as saving a note, send a follow-up instead. Each new answer shows which model wrote it.
 
-Choose **Edit** under any message you sent to reword it and get a new answer. The chat continues from there. Use **‹ 1/2 ›** under the message to go back to the earlier wording and everything that followed it.
+Choose the pencil under any message you sent to reword it and get a new answer. The chat continues from there. Use **‹ 1/2 ›** under the message to go back to the earlier wording and everything that followed it.
 
 When a chat outgrows what a model can read, Breeze asks that model to condense the oldest messages and sends the notes in their place. This uses a little of your allowance. You still see and can search every original message.
 
@@ -142,7 +142,7 @@ This is the same when a chat continues on its own. If Breeze needs you, it notif
 
 **Undo** takes back one change and keeps later ones where it can. Undoing a new note moves it to the archive. If you have edited the same text since, open the note and choose an earlier version. Breeze remembers what you undid in a chat, so it doesn’t save it again.
 
-**Always in this chat** covers one tool in one chat, also while you’re away. End it under the message box, in the list of tools, with **Ask again**. It also ends when you disconnect the service or the tool changes.
+**Always in this chat** covers one tool in one chat, also while you’re away. To end it, choose the plug in the message box, then **Ask again**. It also ends when you disconnect the service or the tool changes.
 
 If Breeze restarts while it waits, it looks again and asks again. If a run or process fails during an action, check its effects before asking again.
 
@@ -154,7 +154,7 @@ A CLI working directory sets the starting folder. CLI workers and custom stdio s
 
 - Use **Settings → Connections** for Gmail, Google Calendar, GitHub and Web search. Review the [permissions and setup steps](connectors.md) before connecting. External tools are optional.
 - **Library → Tasks → Week view → Calendar files** imports one-off event summaries as draft checkboxes, using the start date in the source file. Review all dates before saving. Recurring and cancelled events are skipped. Export includes visible tasks for the week as all-day events. Files are snapshots and repeat imports into another calendar may create duplicates.
-- Ask in Chat for a custom dashboard when you need a reusable interactive view. Find it in **Library → Dashboards**. Pinning places it near the top of the selector. Sandboxed apps can call `await breeze.getData()` and `await breeze.setData(object)` for app-specific JSON. Use the HTML editor to swap the current HTML or data with its previous version. Only one previous version of each is retained. Existing installs keep their original dashboards and data.
+- Ask in Chat for a custom dashboard when you need a reusable interactive view. Find it in **Library → Dashboards**. Pinning places it near the top of the selector. Sandboxed apps can call `await breeze.getData()` and `await breeze.setData(object)` for app-specific JSON. Use the HTML editor to swap the current HTML or data with its previous version. Only one previous version of each is retained. An update renews the two starter dashboards unless you changed them. Breeze sets `data-theme` to `light` or `dark` on the page; a dashboard that ignores it stays dark.
 - `await breeze.getTasks()` returns an empty array until the user chooses a checklist. Each task has a zero-based `line`, `text`, `done` and optional `due`. Sharing a checklist lets the app call `await breeze.setTaskDone(line, boolean)`. The host checks the exact shared note revision. Changing views clears access. Apps should render task strings with `textContent` and avoid copying them into app data.
 
 ### Phone notifications
@@ -194,7 +194,7 @@ The lists under the summary come directly from local records. Empty sections dis
 
 ## From a conversation to a decision
 
-Choose **Save → Save as a decision** below a Chat answer to open the decision editor in **Library → Projects**. Keep your own reasoning, alternatives, counterargument, assumptions and open questions above the quoted answer. Add a concrete next task with an optional due date. **Save as a note** keeps the answer as it is.
+Choose the bookmark below a Chat answer, then **Save as a decision**, to open the decision editor in **Library → Projects**. Keep your own reasoning, alternatives, counterargument, assumptions and open questions above the quoted answer. Add a concrete next task with an optional due date. **Save as a note** keeps the answer as it is.
 
 Choose when Breeze can use the note before saving, or change it later on the note’s page. To have Breeze keep working on it, choose **Chat about this** and ask.
 

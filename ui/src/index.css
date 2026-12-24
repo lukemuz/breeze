@@ -1,24 +1,121 @@
 @import 'tailwindcss';
 
+/*
+ * Every colour in the app, as light and dark. Components use these names only:
+ * the default Tailwind palette is switched off.
+ */
+@theme static {
+  --color-*: initial;
+
+  /* Surfaces, from the back to the front */
+  --color-page: light-dark(#f8f7f4, #0d0e11);
+  --color-bar: light-dark(#f1efea, #111318);
+  --color-surface: light-dark(#ffffff, #15171c);
+  --color-raised: light-dark(#ffffff, #1b1d23);
+  --color-field: light-dark(#ffffff, #0d0e11);
+  --color-well: light-dark(#f1efea, #0b0c0f);
+  --color-bubble: light-dark(#ece9e2, #26282f);
+  --color-control: light-dark(#ffffff, #1a1c22);
+  --color-hover: light-dark(rgb(40 34 20 / 0.05), rgb(255 255 255 / 0.05));
+  --color-active: light-dark(rgb(40 34 20 / 0.08), rgb(255 255 255 / 0.09));
+  --color-scrim: light-dark(rgb(30 26 18 / 0.4), rgb(0 0 0 / 0.7));
+  --color-shade: light-dark(rgb(40 34 20 / 0.16), rgb(0 0 0 / 0.5));
+
+  /* Lines */
+  --color-line: light-dark(rgb(40 34 20 / 0.11), rgb(255 255 255 / 0.085));
+  --color-edge: light-dark(rgb(40 34 20 / 0.22), rgb(255 255 255 / 0.17));
+
+  /* Text, from the strongest to the quietest. All reach 4.5:1 on every surface. */
+  --color-strong: light-dark(#17160f, #fafafa);
+  --color-ink: light-dark(#26241d, #ececef);
+  --color-soft: light-dark(#45423a, #d4d4d8);
+  --color-dim: light-dark(#57544b, #a9a9b2);
+  --color-faint: light-dark(#6a675d, #8e8e98);
+
+  /* Amber is for the main action and for anything that needs you */
+  --color-primary: light-dark(#f0a30a, #f59e0b);
+  --color-primary-hover: light-dark(#e09400, #fbb32f);
+  --color-on-primary: #17130a;
+  --color-accent: light-dark(#8f4e00, #fcd34d);
+
+  --color-danger: light-dark(#b3203f, #fda4af);
+  --color-good: light-dark(#0b6b4b, #6ee7b7);
+  --color-news: light-dark(#0a659f, #38bdf8);
+
+  /* The smallest text in the app */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: calc(1.2 / 0.8125);
+}
+
+@utility link {
+  color: var(--color-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--color-edge);
+  text-underline-offset: 3px;
+  &:hover {
+    color: var(--color-strong);
+    text-decoration-color: currentColor;
+  }
+}
+
 @layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  :root[data-theme='light'] {
+    color-scheme: light;
+  }
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--color-page);
+    color: var(--color-ink);
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  }
   button:not(:disabled),
   summary,
   select {
     cursor: pointer;
   }
   :focus-visible {
-    outline: 2px solid #fbbf24;
+    outline: 2px solid var(--color-primary);
     outline-offset: 3px;
   }
-  :root {
-    color-scheme: dark;
+  input[type='checkbox'] {
+    appearance: none;
+    flex-shrink: 0;
+    width: 1.125rem;
+    height: 1.125rem;
+    border: 1.5px solid var(--color-faint);
+    border-radius: 0.375rem;
+    background: var(--color-field) center / 0.75rem no-repeat;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  input[type='checkbox']:checked,
+  input[type='checkbox']:indeterminate {
+    border-color: var(--color-primary);
+    background-color: var(--color-primary);
+  }
+  input[type='checkbox']:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2317130a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.5 4.8 9 10 3.2'/%3E%3C/svg%3E");
+  }
+  input[type='checkbox']:indeterminate {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2317130a' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M2.5 6h7'/%3E%3C/svg%3E");
+  }
+  input[type='checkbox']:disabled {
+    cursor: default;
+    opacity: 0.5;
   }
   .breeze-md {
     overflow-wrap: anywhere;
   }
   .breeze-md input[type='checkbox'] {
-    accent-color: #f59e0b;
     margin-right: 6px;
+    vertical-align: -0.2em;
   }
   html,
   body,
@@ -39,11 +136,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.22);
+  background: var(--color-edge);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.38);
+  background: var(--color-faint);
 }
 
 /* Safe-area utility for iOS */
@@ -55,6 +152,15 @@
 }
 .pt-safe {
   padding-top: env(safe-area-inset-top);
+}
+/* An installed iPhone app always gets a white clock, which needs a dark strip in the light theme. */
+.status-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 60;
+  height: env(safe-area-inset-top);
+  background: light-dark(#2b2820, transparent);
+  pointer-events: none;
 }
 
 /* iOS zooms the page when a smaller field gets focus. */

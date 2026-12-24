@@ -3,6 +3,8 @@ import { useWorkspace } from '../lib/workspace';
 import type { Project } from '../lib/api';
 import { errorMessage } from '../lib/format';
 import { cardClass, inputClass, primaryButton, secondaryButton, SectionTitle } from '../components/Cards';
+import { noteTitle, plainPreview } from '../lib/format';
+import { DateField, Select } from '../components/Fields';
 import { SharingSelect } from '../components/notes/Sharing';
 import { TaskList } from '../components/TaskList';
 import { sharing, sharingOptions, type Sharing } from '../lib/notes';
@@ -101,7 +103,7 @@ export function ProjectsView({
     <main className="flex-1 overflow-auto p-5">
       <div className="mx-auto max-w-4xl space-y-5 text-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="mr-auto text-2xl font-semibold">Projects</h1>
+          <h1 className="mr-auto text-xl font-semibold">Projects</h1>
           <button className={secondaryButton} disabled={busy || !!draft} onClick={() => setRenaming({ value: '' })}>
             New project
           </button>
@@ -122,7 +124,7 @@ export function ProjectsView({
               void save(renaming.project ? { ...renaming.project, title: name } : { name, title: name });
             }}
           >
-            <label className="block text-xs text-zinc-400">
+            <label className="block text-xs text-dim">
               {renaming.project ? 'New name' : 'Project name. Notes with this project appear together.'}
               <input
                 autoFocus
@@ -143,12 +145,12 @@ export function ProjectsView({
           </form>
         )}
         {problem && (
-          <p role="alert" className="text-rose-300">
+          <p role="alert" className="text-danger">
             {problem}
           </p>
         )}
         {decision && draft && (
-          <p className="text-xs text-amber-200">Another conversation is waiting. Finish or cancel this draft to open it.</p>
+          <p className="text-xs text-accent">Another conversation is waiting. Finish or cancel this draft to open it.</p>
         )}
         {draft ? (
           <section className={cardClass + ' space-y-3'}>
@@ -189,12 +191,11 @@ export function ProjectsView({
                 value={draft.task}
                 onChange={(e) => setDraft({ ...draft, task: e.target.value })}
               />
-              <input
-                className={inputClass + ' max-w-44'}
-                type="date"
+              <DateField
+                placeholder="Due date"
                 aria-label="Next task due"
                 value={draft.due}
-                onChange={(e) => setDraft({ ...draft, due: e.target.value })}
+                onChange={(due) => setDraft({ ...draft, due })}
               />
             </div>
             <SharingSelect value={draft.access} disabled={busy} onChange={(access) => setDraft({ ...draft, access })} />
@@ -214,9 +215,9 @@ export function ProjectsView({
         ) : project ? (
           <div className="space-y-4" key={project.id}>
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <Select
                 aria-label="Project"
-                className={inputClass + ' min-w-40 flex-1'}
+                className="min-w-40 flex-1"
                 value={project.id}
                 onChange={(e) => setCurrent(e.target.value)}
               >
@@ -226,22 +227,22 @@ export function ProjectsView({
                     {p.title !== p.name ? ' · ' + p.name : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button className={secondaryButton} disabled={busy} onClick={() => setRenaming({ project, value: project.title })}>
                 Rename
               </button>
             </div>
             <section className={cardClass + ' space-y-2'}>
               <SectionTitle>Notes</SectionTitle>
-              {!notes.length && <p className="text-zinc-400">No notes yet. Set a note’s project to {project.name} to see it here.</p>}
+              {!notes.length && <p className="text-dim">No notes yet. Set a note’s project to {project.name} to see it here.</p>}
               {notes.map((n) => (
-                <div key={n.id} className="flex flex-wrap items-center gap-2 border-t border-white/5 py-2">
+                <div key={n.id} className="flex flex-wrap items-center gap-2 border-t border-line py-2">
                   <button className="min-w-40 flex-1 text-left" onClick={() => w.openNote(n.id)}>
-                    <strong>{n.title}</strong>
+                    <strong>{noteTitle(n)}</strong>
                     {sharing(n.access) !== 'private' && (
-                      <small className="text-zinc-500"> · {sharingOptions.find((o) => o.id === n.access)?.label}</small>
+                      <small className="text-faint"> · {sharingOptions.find((o) => o.id === n.access)?.label}</small>
                     )}
-                    <p className="line-clamp-2 text-xs whitespace-pre-line text-zinc-400">{n.body.replace(/^## Decision\s*/, '')}</p>
+                    <p className="line-clamp-2 text-xs whitespace-pre-line text-dim">{plainPreview(n.body.replace(/^## Decision\s*/, ''))}</p>
                   </button>
                   {n.access !== 'local' && (
                     <button className={secondaryButton} onClick={() => w.discuss(n)}>
@@ -270,7 +271,7 @@ export function ProjectsView({
                     ))}
                 </div>
                 <details>
-                  <summary className="cursor-pointer text-xs text-zinc-400">Choose dashboards</summary>
+                  <summary className="cursor-pointer text-xs text-dim">Choose dashboards</summary>
                   {apps.map((a) => (
                     <label className="mt-2 flex gap-2" key={a.slug}>
                       <input
@@ -292,7 +293,7 @@ export function ProjectsView({
             )}
           </div>
         ) : (
-          <p className="text-zinc-400">
+          <p className="text-dim">
             A project gathers its notes and tasks in one place. Create one here, or type a project name on any note.
           </p>
         )}
