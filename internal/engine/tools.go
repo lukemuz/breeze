@@ -165,7 +165,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 	type artListIn struct{}
 	artListTool, artListFn := luft.NewTypedTool(
 		"artifact_list",
-		"List saved HTML artifacts (dashboards, trackers, planners).",
+		"List saved artifacts: small apps and pages such as trackers, planners, calculators and games.",
 		luft.Object(),
 		func(_ context.Context, _ artListIn) (string, error) {
 			items, err := e.Artifacts.List()
@@ -204,7 +204,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 	}
 	artWriteTool, artWriteFn := luft.NewTypedTool(
 		"artifact_write",
-		"Create or replace a self-contained HTML artifact. Artifacts run in a sandbox with NO network access: inline all CSS and JS, no external scripts, fonts or images (data: URIs are fine). "+
+		"Create an artifact, or replace all of its HTML. Use artifact_edit for a small change. Artifacts run in a sandbox with NO network access: inline all CSS and JS, no external scripts, fonts or images (data: URIs are fine). "+
 			"For task views always use the shared data API `await breeze.getTasks()` (array of {line,text,due?,done}, empty until the user shares a note above the app) and `await breeze.setTaskDone(line, boolean)` (user confirmation required). Display task strings with textContent. Never duplicate shared tasks in app data. For app-specific state: `await breeze.getData()` returns the saved JSON object, `await breeze.setData(obj)` saves it, `await breeze.readMemory('profile')` requests approval for the user's profile as text. "+
 			"Default style: responsive, readable on a phone, with CSS variables for both themes. The host sets data-theme=\"light\" or \"dark\" on <html>. Dark: #0d0e11 background, #15171c cards, #ececef text. Light: #f8f7f4 background, #ffffff cards, #26241d text. Accent #f59e0b, used sparingly. Write dates in words, not as 2027-01-31.",
 		luft.Object(
@@ -216,14 +216,52 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		),
 		func(ctx context.Context, in artWriteIn) (string, error) {
 			slug := artifacts.SanitizeSlug(cmp.Or(in.Slug, in.Title))
-			art, err := e.changeDashboard(ctx, session, slug, "html", func() (artifacts.Meta, error) {
-				a, err := e.Artifacts.Put(artifacts.Meta{Slug: slug, Title: in.Title, Description: in.Description, RefreshPrompt: in.RefreshPrompt}, in.HTML)
+			art, err := e.changeArtifact(ctx, session, slug, "html", func() (artifacts.Meta, error) {
+				a, err := e.Artifacts.Put(artifacts.Meta{Slug: slug, Title: in.Title, Description: in.Description, RefreshPrompt: in.RefreshPrompt, Chat: session}, in.HTML)
 				return a.Meta, err
 			})
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Saved artifact %q (slug=%s). Open it in Library → Dashboards.", art.Title, art.Slug), nil
+			return fmt.Sprintf("Saved artifact %q (slug=%s). The user can open it from this chat.", art.Title, art.Slug), nil
+		},
+	)
+
+	type artEditIn struct {
+		Slug  string           `json:"slug"`
+		Edits []artifacts.Edit `json:"edits"`
+	}
+	text := func(about string) luft.SchemaProperty { return luft.SchemaProperty{Type: "string", Description: about} }
+	artEditTool, artEditFn := luft.NewTypedTool(
+		"artifact_edit",
+		"Change parts of an artifact's HTML. Faster than artifact_write, and it leaves the rest alone. Read the artifact first unless its current HTML is in this conversation. Put everything one request needs into one call, because each call becomes a version the user can step back to.",
+		luft.Object(
+			luft.String("slug", "Artifact slug", luft.Required()),
+			luft.Array("edits", "Replacements, made in order", luft.SchemaProperty{
+				Type:     "object",
+				Required: []string{"before", "after"},
+				Properties: map[string]luft.SchemaProperty{
+					"before": text("Exact text to replace. It must occur once."),
+					"after":  text("Text to put in its place"),
+				},
+			}, luft.Required()),
+		),
+		func(ctx context.Context, in artEditIn) (string, error) {
+			art, err := e.Artifacts.Get(in.Slug)
+			if err != nil {
+				return "", errNoArtifact
+			}
+			html, err := artifacts.Apply(art.HTML, in.Edits)
+			if err != nil {
+				return "", err
+			}
+			if _, err := e.changeArtifact(ctx, session, in.Slug, "html", func() (artifacts.Meta, error) {
+				a, err := e.Artifacts.Put(artifacts.Meta{Slug: in.Slug, Chat: session}, html)
+				return a.Meta, err
+			}); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("Changed artifact %q.", in.Slug), nil
 		},
 	)
 
@@ -246,9 +284,9 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 			}
 			art, err := e.Artifacts.Get(in.Slug)
 			if err != nil {
-				return "", errors.New("no such dashboard. Create it with artifact_write first")
+				return "", errNoArtifact
 			}
-			if _, err := e.changeDashboard(ctx, session, in.Slug, "data", func() (artifacts.Meta, error) {
+			if _, err := e.changeArtifact(ctx, session, in.Slug, "data", func() (artifacts.Meta, error) {
 				return art.Meta, e.Artifacts.PutData(in.Slug, raw)
 			}); err != nil {
 				return "", err
@@ -261,9 +299,12 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		{Tool: artListTool, Func: artListFn, Meta: luft.ToolMetadata{Source: "artifacts", ReadOnly: true}},
 		{Tool: artReadTool, Func: artReadFn, Meta: luft.ToolMetadata{Source: "artifacts", ReadOnly: true}},
 		{Tool: artWriteTool, Func: artWriteFn, Meta: luft.ToolMetadata{Source: "artifacts", Filesystem: true}},
+		{Tool: artEditTool, Func: artEditFn, Meta: luft.ToolMetadata{Source: "artifacts", Filesystem: true}},
 		{Tool: artDataWriteTool, Func: artDataWriteFn, Meta: luft.ToolMetadata{Source: "artifacts", Filesystem: true}},
 	}
 }
+
+var errNoArtifact = errors.New("no such artifact. Create it with artifact_write first")
 
 // Worker job errors.
 var (

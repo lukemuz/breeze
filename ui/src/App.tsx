@@ -11,6 +11,7 @@ import { NotifyPrompt } from './components/Notifications';
 import {
   BreezeClient,
   MAIN_SESSION,
+  type ArtifactMeta,
   type AttachmentInput,
   type BreezeState,
   type ModelChoice,
@@ -23,6 +24,8 @@ import { chatTitle } from './lib/notes';
 import { ChatView } from './views/ChatView';
 import { TodayView, type TodayActions } from './views/TodayView';
 import { OngoingView } from './views/OngoingView';
+import { ArtifactPanel } from './components/ArtifactPanel';
+import { isWide, useWide } from './lib/screen';
 import { ArtifactsView } from './views/ArtifactsView';
 import { SettingsView } from './views/SettingsView';
 
@@ -38,6 +41,7 @@ const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove',
 export default function App({ connection, setConnection }: { connection: Connection; setConnection: (c: Connection) => void }) {
   const client = useMemo(() => new BreezeClient(connection.url, connection.token), [connection]);
 
+  const wide = useWide();
   const [tab, setTab] = useState<Tab>('chat');
   const [shelf, setShelf] = useState<Tab>('notes');
   const inLibrary = tab !== 'chat' && tab !== 'today' && tab !== 'settings';
@@ -68,8 +72,13 @@ export default function App({ connection, setConnection }: { connection: Connect
   const [elapsedSec, setElapsedSec] = useState(0);
   const [approvalBusy, setApprovalBusy] = useState(false);
 
-  const [selectedSlug, setSelectedSlug] = useState('');
-  const [artifactRev, setArtifactRev] = useState(1);
+  // Counts the changes to each artifact, so that an open one shows them.
+  const [artifactRevs, setArtifactRevs] = useState<Record<string, number>>({});
+  const artifactChanged = useCallback((slug: string) => setArtifactRevs((all) => ({ ...all, [slug]: (all[slug] ?? 0) + 1 })), []);
+  const [libraryArtifact, setLibraryArtifact] = useState('');
+  // The artifact last opened in a chat. On a phone, going back to the chat
+  // hides it, and the next message can still be about it.
+  const [panel, setPanel] = useState<{ chat: string; slug: string; shown: boolean } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -110,9 +119,6 @@ export default function App({ connection, setConnection }: { connection: Connect
         setDraft('');
         setActivity('');
       }
-      setSelectedSlug((cur) =>
-        s.artifacts.some((a) => a.slug === cur) ? cur : (s.artifacts.find((a) => a.pinned)?.slug ?? s.artifacts[0]?.slug ?? ''),
-      );
     } catch (err) {
       if (seq !== snapshot.current) return;
       const status = (err as { status?: number }).status;
@@ -182,9 +188,13 @@ export default function App({ connection, setConnection }: { connection: Connect
           refreshState();
           break;
         case 'artifact_updated':
-          setArtifactRev((n) => n + 1);
-          if (msg.detail) setSelectedSlug(msg.detail);
-          if (msg.text) showToast(`Updated ${msg.text}`);
+          if (msg.detail) artifactChanged(msg.detail);
+          // It opens by itself only next to the chat that made it. A phone
+          // shows a card instead of covering the reply.
+          if (msg.detail && msg.session_id === session) {
+            const slug = msg.detail;
+            setPanel((p) => ({ chat: session, slug, shown: isWide() || (p?.shown === true && p.chat === session) }));
+          } else if (msg.text) showToast(`Updated ${msg.text}`);
           refreshState();
           break;
         case 'state_changed':
@@ -266,7 +276,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       document.removeEventListener('visibilitychange', onVisibility);
       ws?.close();
     };
-  }, [client, loadState, refreshState, showToast, session, book.reload]);
+  }, [client, loadState, refreshState, showToast, session, book.reload, artifactChanged]);
 
   useEffect(() => {
     if (!busySince) {
@@ -326,13 +336,13 @@ export default function App({ connection, setConnection }: { connection: Connect
   }, [client]);
 
   const sendChat = useCallback(
-    async (text: string, target = session, tools: string[] = [], attachments: AttachmentInput[] = []) => {
+    async (text: string, target = session, tools: string[] = [], attachments: AttachmentInput[] = [], artifact?: string) => {
       setBusy(true);
       setBusySince(Date.now());
       setDraft('');
       setActivity('Thinking…');
       try {
-        await client.sendChat(text, target, tools, attachments);
+        await client.sendChat(text, target, tools, attachments, artifact);
         refreshState();
         return true;
       } catch (err) {
@@ -377,10 +387,14 @@ export default function App({ connection, setConnection }: { connection: Connect
   }, [unread, !state]);
   const newChat = async () => {
     const unused = threads.find((t) => t.empty && !composers[t.id]);
-    if (unused) return openChat(unused.id);
+    if (unused) {
+      openChat(unused.id);
+      return unused.id;
+    }
     try {
       const { thread } = await client.createThread();
       openChat(thread.id);
+      return thread.id;
     } catch (err) {
       showToast(errorMessage(err, 'Could not start a new chat'));
     }
@@ -407,12 +421,21 @@ export default function App({ connection, setConnection }: { connection: Connect
     setApprovalBusy(false);
   };
 
-  const openArtifact = (slug?: string) => {
-    if (slug) {
-      setSelectedSlug(slug);
-      setArtifactRev((n) => n + 1);
-    }
+  const openArtifact = (slug: string) => {
+    if (tab === 'chat') return setPanel({ chat: session, slug, shown: true });
+    setLibraryArtifact(slug);
     setTab('artifacts');
+  };
+  // Back to the chat that made it, or a new one.
+  const discussArtifact = async ({ slug, chat }: ArtifactMeta) => {
+    const known = threads.some((t) => t.id === chat) ? chat : undefined;
+    if (known) openChat(known);
+    const id = known ?? (await newChat());
+    if (id) setPanel({ chat: id, slug, shown: isWide() });
+  };
+  const artifactEdited = (slug: string) => {
+    artifactChanged(slug);
+    refreshState();
   };
 
   const todayActions: TodayActions = {
@@ -421,13 +444,11 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
 
   const refreshArtifact = (slug: string) =>
-    void attempt(
-      () => client.refreshArtifact(slug),
-      'Asked Breeze to refresh it',
-      () => {
-        openChat(MAIN_SESSION);
-      },
-    );
+    void attempt(async () => {
+      const { session_id } = await client.refreshArtifact(slug);
+      openChat(session_id);
+      setPanel({ chat: session_id, slug, shown: isWide() });
+    });
 
   const applyConnection = (url: string, token: string) => {
     const clean = url.trim().replace(/\/+$/, '') || 'http://127.0.0.1:8787';
@@ -443,7 +464,8 @@ export default function App({ connection, setConnection }: { connection: Connect
     setConnectionRevision((n) => n + 1);
     setDraft('');
     setActivity('');
-    setSelectedSlug('');
+    setLibraryArtifact('');
+    setPanel(null);
     setConnection({ url: clean, token: token.trim() });
     showToast(`Connecting to ${clean}`);
   };
@@ -451,6 +473,8 @@ export default function App({ connection, setConnection }: { connection: Connect
   const pendingApprovals = (state?.approvals ?? []).filter((a) => a.status === 'pending');
   const chatApprovals = pendingApprovals.filter((a) => !a.session_id || a.session_id === session);
   const artifacts = state?.artifacts ?? [];
+  const inPanel = panel?.chat === session ? artifacts.find((a) => a.slug === panel.slug) : undefined;
+  const panelShown = !!inPanel && !!panel?.shown;
   const attention = pendingApprovals.length;
 
   const libraryTabs: { id: Tab; label: string }[] = [
@@ -459,7 +483,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     { id: 'ongoing', label: 'Ongoing' },
     { id: 'projects', label: 'Projects' },
   ];
-  if (artifacts.length || tab === 'artifacts') libraryTabs.push({ id: 'artifacts', label: 'Dashboards' });
+  if (artifacts.length || tab === 'artifacts') libraryTabs.push({ id: 'artifacts', label: 'Artifacts' });
   const chats = {
     threads,
     active: session,
@@ -556,7 +580,10 @@ export default function App({ connection, setConnection }: { connection: Connect
               {libraryTabs.map(({ id, label }) => (
                 <button
                   key={id}
-                  onClick={() => setTab(id)}
+                  onClick={() => {
+                    if (id === 'artifacts') setLibraryArtifact('');
+                    setTab(id);
+                  }}
                   aria-current={tab === id ? 'page' : undefined}
                   className={
                     'rounded-lg px-2.5 py-1.5 text-sm sm:px-3 font-medium transition ' +
@@ -598,16 +625,17 @@ export default function App({ connection, setConnection }: { connection: Connect
           </div>
           {tab === 'chat' && (
             <div className="flex min-h-0 flex-1">
-              <aside className="hidden w-64 shrink-0 flex-col border-r border-line bg-bar lg:flex">
+              <aside className={'hidden w-64 shrink-0 flex-col border-r border-line bg-bar ' + (panelShown ? 'xl:flex' : 'lg:flex')}>
                 <ChatList key={connectionRevision} {...chats} />
               </aside>
-              <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex min-w-0 flex-1 flex-col" inert={panelShown && !wide}>
                 <ChatHeader
                   chat={session}
                   title={chatTitle(threads.find((t) => t.id === session))}
                   news={threads.some((t) => t.id !== session && (t.unread || t.asking))}
                   follow={state?.session_id === session ? state.chat_follow : undefined}
                   asking={chatApprovals.length > 0}
+                  narrow={panelShown}
                   onChats={() => setDrawer(true)}
                   onNew={() => void newChat()}
                 />
@@ -623,12 +651,13 @@ export default function App({ connection, setConnection }: { connection: Connect
                   elapsedSec={elapsedSec}
                   approvals={chatApprovals}
                   approvalBusy={approvalBusy}
-                  artifactRev={artifactRev}
+                  artifact={inPanel?.title}
+                  openArtifact={panelShown ? inPanel.slug : undefined}
                   notes={state?.session_id === session ? (state.chat_notes ?? []) : []}
                   onNotes={(ids) => void attempt(() => client.setChatNotes(session, ids))}
-                  onSend={(text, tools, attachments) => sendChat(text, session, tools, attachments)}
-                  onRetry={(tools, model) => void redo(() => client.retryChat(session, tools, model))}
-                  onEdit={(id, text, tools) => redo(() => client.editChat(session, id, text, tools))}
+                  onSend={(text, tools, attachments) => sendChat(text, session, tools, attachments, inPanel?.slug)}
+                  onRetry={(tools, model) => void redo(() => client.retryChat(session, tools, model, inPanel?.slug))}
+                  onEdit={(id, text, tools) => redo(() => client.editChat(session, id, text, tools, inPanel?.slug))}
                   onModel={(model) => void attempt(() => client.setChatModel(session, model))}
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
                   onCancelJob={todayActions.cancelJob}
@@ -636,6 +665,15 @@ export default function App({ connection, setConnection }: { connection: Connect
                   onOpenToday={() => setTab('today')}
                 />
               </div>
+              {panelShown && (
+                <ArtifactPanel
+                  artifact={inPanel}
+                  rev={artifactRevs[inPanel.slug] ?? 0}
+                  onRefresh={() => refreshArtifact(inPanel.slug)}
+                  onChanged={() => artifactEdited(inPanel.slug)}
+                  onClose={() => setPanel(wide ? null : { ...panel, shown: false })}
+                />
+              )}
             </div>
           )}
 
@@ -654,19 +692,13 @@ export default function App({ connection, setConnection }: { connection: Connect
           {tab === 'tasks' && <Agenda />}
           {tab === 'artifacts' && (
             <ArtifactsView
-              key={artifactRev}
-              client={client}
               artifacts={artifacts}
-              selectedSlug={selectedSlug}
-              onSelect={setSelectedSlug}
-              rev={artifactRev}
-              chatBusy={session === MAIN_SESSION && busy}
-              notify={showToast}
-              refresh={() => {
-                setArtifactRev((n) => n + 1);
-                refreshState();
-              }}
-              onRefreshArtifact={refreshArtifact}
+              open={libraryArtifact}
+              rev={artifactRevs[libraryArtifact] ?? 0}
+              onOpen={setLibraryArtifact}
+              onDiscuss={(a) => void discussArtifact(a)}
+              onRefresh={refreshArtifact}
+              onChanged={artifactEdited}
             />
           )}
 

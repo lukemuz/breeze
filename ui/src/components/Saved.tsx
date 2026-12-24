@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { LayoutDashboard, NotebookText } from 'lucide-react';
+import { AppWindow, NotebookText } from 'lucide-react';
 import type { SavedChange } from '../lib/api';
 import { errorMessage } from '../lib/format';
 import { useWorkspace } from '../lib/workspace';
@@ -23,7 +23,7 @@ export function Saved({ changes }: { changes: SavedChange[] }) {
   return (
     <ul aria-label="Saved changes" className="mt-2 space-y-1 text-xs text-dim">
       {changes.map((c) => {
-        const Icon = c.kind === 'dashboard' ? LayoutDashboard : NotebookText;
+        const Icon = c.kind === 'note' ? NotebookText : AppWindow;
         return (
           <li key={c.id} className="flex items-start gap-2">
             <Icon size={13} className="mt-1.5 shrink-0 text-dim" />
@@ -31,7 +31,7 @@ export function Saved({ changes }: { changes: SavedChange[] }) {
               type="button"
               disabled={c.undone && c.action === 'Created'}
               className={'min-h-6 py-0.5 text-left break-words ' + (c.undone ? 'text-faint line-through' : 'hover:text-ink')}
-              onClick={() => (c.kind === 'dashboard' ? w.openArtifact(c.target) : w.openNote(c.target))}
+              onClick={() => (c.kind === 'note' ? w.openNote(c.target) : w.openArtifact(c.target))}
             >
               {c.action} <span className={c.undone ? '' : 'text-ink'}>{c.title}</span>
             </button>

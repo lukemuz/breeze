@@ -27,6 +27,8 @@ type Meta struct {
 	Pinned        bool   `json:"pinned"`
 	RefreshPrompt string `json:"refresh_prompt"`
 	UpdatedAt     string `json:"updated_at"`
+	// Chat is where Breeze last worked on it.
+	Chat string `json:"chat,omitempty"`
 }
 
 // Artifact pairs Meta with its full HTML source.
@@ -67,7 +69,7 @@ type Store struct {
 	dir string
 }
 
-// Open initializes dataDir/artifacts and seeds helpful starter dashboards if empty.
+// Open initializes dataDir/artifacts and seeds helpful starter artifacts if empty.
 func Open(dataDir string) (*Store, error) {
 	dir := filepath.Join(dataDir, "artifacts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -94,7 +96,7 @@ func Open(dataDir string) (*Store, error) {
 			Title:         "Project progress",
 			Description:   "Completion and deadlines for a task list you share.",
 			Pinned:        true,
-			RefreshPrompt: "Refine my project progress dashboard. Keep using breeze.getTasks and setTaskDone.",
+			RefreshPrompt: "Refine my project progress artifact. Keep using breeze.getTasks and setTaskDone.",
 		}, strings.Replace(sharedTasks, "IS_WEEK", "false", 1))
 
 		_, _ = s.Put(Meta{
@@ -114,13 +116,13 @@ func Open(dataDir string) (*Store, error) {
 	return s, nil
 }
 
-// Starter dashboards as earlier versions shipped them.
+// Starter artifacts as earlier versions shipped them.
 var oldStarters = map[string]bool{
 	"74b8ffa0611ec720477587fa69d977bf40c37fcc6876c4ed80b0a7dfc48eff26": true,
 	"a96bc9ab98bc741d043f6cc90c71b290e5f6c6d929906870a2a43a3f19a384fa": true,
 }
 
-// renewStarter brings a starter dashboard nobody has changed up to date.
+// renewStarter brings a starter artifact nobody has changed up to date.
 func (s *Store) renewStarter(slug, html string) {
 	path := filepath.Join(s.dir, slug+".html")
 	old, err := os.ReadFile(path)
@@ -221,11 +223,15 @@ func (s *Store) Get(slug string) (Artifact, error) {
 func (s *Store) Put(meta Meta, html string) (Artifact, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.put(meta, html)
+}
+
+func (s *Store) put(meta Meta, html string) (Artifact, error) {
 	slug := SanitizeSlug(meta.Slug)
 	if meta.Slug == "" {
 		slug = SanitizeSlug(meta.Title)
 	}
-	htmlPath, metaPath, _, err := s.paths(slug)
+	_, metaPath, _, err := s.paths(slug)
 	if err != nil {
 		return Artifact{}, err
 	}
@@ -242,6 +248,9 @@ func (s *Store) Put(meta Meta, html string) (Artifact, error) {
 		if meta.RefreshPrompt == "" {
 			meta.RefreshPrompt = existing.RefreshPrompt
 		}
+		if meta.Chat == "" {
+			meta.Chat = existing.Chat
+		}
 	}
 
 	meta.Slug = slug
@@ -250,7 +259,7 @@ func (s *Store) Put(meta Meta, html string) (Artifact, error) {
 	}
 	meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	if err := replace(htmlPath, []byte(html)); err != nil {
+	if err := s.writeHTML(slug, html); err != nil {
 		return Artifact{}, err
 	}
 	mb, err := json.MarshalIndent(meta, "", "  ")
@@ -286,7 +295,7 @@ func (s *Store) SetPinned(slug string, pinned bool) (Meta, error) {
 	return m, nil
 }
 
-// Delete removes an artifact's HTML, metadata, and data files.
+// Delete removes an artifact with its data and every version.
 func (s *Store) Delete(slug string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -306,7 +315,7 @@ func (s *Store) remove(slug string) error {
 			return err
 		}
 	}
-	return nil
+	return os.RemoveAll(s.versionDir(slug))
 }
 
 // GetData returns the optional persisted JSON blob for an interactive HTML artifact.
@@ -395,8 +404,8 @@ func (s *Store) putData(slug string, raw json.RawMessage) error {
 	return replace(dataPath, raw)
 }
 
-// Retain one previous version per surface. Undo swaps it with the current
-// copy, so an accidental rollback can itself be undone.
+// replace keeps one previous copy of the app data. UndoData swaps the two, so
+// going back can itself be undone.
 func replace(path string, data []byte) error {
 	old, err := os.ReadFile(path)
 	if err == nil {
@@ -412,23 +421,17 @@ func replace(path string, data []byte) error {
 	return atomicWrite(path, data)
 }
 
-func (s *Store) Undo(slug, kind string) error {
+// UndoData puts back the app data from before its last change.
+func (s *Store) UndoData(slug string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path, _, data, err := s.paths(slug)
+	_, _, path, err := s.paths(slug)
 	if err != nil {
 		return err
 	}
-	switch kind {
-	case "html":
-	case "data":
-		path = data
-	default:
-		return errors.New("choose html or data")
-	}
 	old, err := os.ReadFile(path + ".previous")
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("no earlier version available")
+		return errors.New("no earlier data available")
 	}
 	if err != nil {
 		return err

@@ -77,7 +77,9 @@ func activityFor(tool string) string {
 		return "Reading a web page…"
 	case tool == "conversation_search":
 		return "Searching past chats…"
-	case tool == saveTool || tool == "artifact_write" || tool == "artifact_data_write":
+	case tool == "artifact_write" || tool == "artifact_edit":
+		return "Working on the artifact…"
+	case tool == saveTool || tool == "artifact_data_write":
 		return "Saving…"
 	case strings.HasPrefix(tool, "notebook_") || strings.HasPrefix(tool, "project_"):
 		return "Looking through your notes…"
@@ -292,7 +294,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	for i, m := range base.path {
 		history[i] = m.Message
 	}
-	system += undoneNotice(base.path)
+	system += undoneNotice(base.path) + e.openArtifact(req.Artifact)
 	prior := condensedIn(base.path, base.Condensed)
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
@@ -330,6 +332,16 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 
 	onToken := func(b luft.ContentBlock) {
+		if b.Type == luft.TypeToolUse && b.Name != "" {
+			// Writing a whole artifact takes a while before it is saved.
+			if text := activityFor(b.Name); text != "Working…" {
+				e.mu.Lock()
+				turn.activity = text
+				e.mu.Unlock()
+				e.publish(WireEvent{Type: "tool_start", SessionID: sessionID, ToolName: b.Name, Text: text})
+			}
+			return
+		}
 		// A check may still decide to say nothing.
 		if b.Type != luft.TypeText || b.Text == "" || turn.wake {
 			return
@@ -740,10 +752,10 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					label = "Read project"
 				case "project_search":
 					label = "Search projects"
-				case "artifact_read", "artifact_write", "artifact_data_write":
-					label = "Dashboard"
+				case "artifact_read", "artifact_write", "artifact_edit", "artifact_data_write":
+					label = "Artifact"
 					if blk.Name == "artifact_read" {
-						label = "Read dashboard"
+						label = "Read artifact"
 					}
 					var link struct{ Slug string }
 					if json.Unmarshal(blk.Input, &link) == nil {
@@ -769,23 +781,42 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 	return out
 }
 
-// RefreshArtifact asks Breeze to refresh an artifact using its refresh_prompt.
-// It returns ErrBusy immediately if a chat turn is running.
-func (e *Engine) RefreshArtifact(ctx context.Context, slug, customPrompt string) error {
+// openArtifact tells the model what the user is looking at.
+func (e *Engine) openArtifact(slug string) string {
+	if slug == "" {
+		return ""
+	}
 	art, err := e.Artifacts.Get(slug)
 	if err != nil {
-		return err
+		return ""
 	}
-	if e.SessionBusy(MainSession) {
-		return ErrBusy
+	return fmt.Sprintf("\nThe user last opened the artifact %q (slug: %s) in this chat. A request to change something without saying what is probably about it.\n", art.Title, art.Slug)
+}
+
+// RefreshArtifact asks Breeze to bring an artifact up to date, in the chat
+// where it was last worked on. It returns that chat, or ErrBusy if the chat
+// is answering.
+func (e *Engine) RefreshArtifact(ctx context.Context, slug, customPrompt string) (string, error) {
+	art, err := e.Artifacts.Get(slug)
+	if err != nil {
+		return "", err
+	}
+	session := MainSession
+	if art.Chat != "" {
+		if c, err := e.chat(ctx, art.Chat); err == nil {
+			session = c.ID
+		}
+	}
+	if e.SessionBusy(session) {
+		return "", ErrBusy
 	}
 	instruction := strings.TrimSpace(customPrompt)
 	if instruction == "" {
 		instruction = art.RefreshPrompt
 	}
 	if instruction == "" {
-		instruction = fmt.Sprintf("Refresh the %q artifact using my latest memory and any relevant live information.", art.Title)
+		instruction = "Bring it up to date with what you know and any relevant live information."
 	}
-	prompt := fmt.Sprintf("Please refresh my artifact %q (slug: %s).\nInstructions: %s\nRead it first with artifact_read, then update its data (artifact_data_write) or HTML (artifact_write).", art.Title, art.Slug, instruction)
-	return e.StartChat(ctx, MainSession, prompt, []string{}...)
+	prompt := fmt.Sprintf("Refresh the artifact “%s”. %s", art.Title, instruction)
+	return session, e.StartChatRequest(ctx, ChatRequest{SessionID: session, Text: prompt, Artifact: art.Slug})
 }

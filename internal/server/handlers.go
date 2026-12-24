@@ -153,6 +153,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		SessionID   string              `json:"session_id"`
 		Message     string              `json:"message"`
 		Attachments []engine.Attachment `json:"attachments"`
+		Artifact    string              `json:"artifact"`
 		Sync        bool                `json:"sync"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -172,6 +173,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		Text:        req.Message,
 		Tools:       req.MCP,
 		Attachments: req.Attachments,
+		Artifact:    req.Artifact,
 	}
 	if !req.Sync {
 		if err := s.engine.StartChatRequest(context.Background(), chatReq); err != nil {
@@ -386,7 +388,7 @@ func (s *Server) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
 }
 
-// handleChatUndo takes back a change to a note or dashboard.
+// handleChatUndo takes back a change to a note or artifact.
 func (s *Server) handleChatUndo(w http.ResponseWriter, r *http.Request) {
 	s.chatAction(w, r, s.engine.UndoSave)
 }

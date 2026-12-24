@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lukemuz/breeze/internal/approvals"
+	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/luft"
@@ -155,17 +156,18 @@ func TestOutsideTextIsReviewedForEveryChat(t *testing.T) {
 	}
 }
 
-func TestDashboardsAreSavedWithUndo(t *testing.T) {
+func TestArtifactsAreSavedWithUndo(t *testing.T) {
 	e := newTestEngine(t)
 	saved := ask(t, e, call("artifact_write", "a", args{"slug": "Bike Plan", "title": "Bikes", "html": "one"}))
-	if len(saved) != 1 || saved[0].Kind != "dashboard" || saved[0].Target != "bike-plan" || saved[0].Action != "Created" {
+	if len(saved) != 1 || saved[0].Kind != "artifact" || saved[0].Target != "bike-plan" || saved[0].Action != "Created" {
 		t.Fatal(saved)
 	}
 	created := saved[0]
 	saved = ask(t, e,
 		call("artifact_read", "r", args{"slug": "bike-plan"}),
 		call("artifact_write", "b", args{"slug": "bike-plan", "title": "Better bikes", "html": "two"}),
-		call("artifact_write", "c", args{"slug": "bike-plan", "title": "Best bikes", "html": "three"}),
+		call("artifact_edit", "c", map[string]any{"slug": "bike-plan", "edits": []args{{"before": "two", "after": "three"}}}),
+		call("artifact_edit", "x", map[string]any{"slug": "bike-plan", "edits": []args{{"before": "gone", "after": "four"}}}),
 		call("artifact_data_write", "d", args{"slug": "bike-plan", "data": `{"n":1}`}),
 		call("artifact_data_write", "e", args{"slug": "missing", "data": `{"n":1}`}))
 	if len(saved) != 3 {
@@ -182,6 +184,9 @@ func TestDashboardsAreSavedWithUndo(t *testing.T) {
 	if err != nil || got.HTML != "one" || got.Title != "Bikes" || string(data) != `{"n":1}` {
 		t.Fatal(got, string(data), err)
 	}
+	if versions, err := e.Artifacts.Versions("bike-plan"); err != nil || len(versions) != 5 || got.Chat != MainSession {
+		t.Fatal("undone versions are gone", versions, got.Chat, err)
+	}
 	undo(t, e, saved[2])
 	if data, _ = e.Artifacts.GetData("bike-plan"); string(data) != "{}" {
 		t.Fatal(string(data))
@@ -189,6 +194,44 @@ func TestDashboardsAreSavedWithUndo(t *testing.T) {
 	undo(t, e, created)
 	if _, err := e.Artifacts.Get("bike-plan"); err == nil {
 		t.Fatal("still there")
+	}
+}
+
+func TestModelKnowsTheOpenArtifact(t *testing.T) {
+	e := newTestEngine(t)
+	for slug, want := range map[string]bool{"focus-board": true, "missing": false, "": false} {
+		if got := strings.Contains(e.openArtifact(slug), `last opened the artifact "Project progress" (slug: focus-board)`); got != want {
+			t.Fatal(slug, got)
+		}
+	}
+	p := &scriptedProvider{turns: []luft.ProviderResponse{say("Blue it is.")}}
+	e.SetCustomProvider(p)
+	if _, err := e.SendChatRequest(t.Context(), ChatRequest{Text: "make it blue", Artifact: "focus-board"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.systems[0], "last opened the artifact") {
+		t.Fatal("not told")
+	}
+}
+
+func TestRefreshHappensWhereTheArtifactWasMade(t *testing.T) {
+	e := newTestEngine(t)
+	e.SetCustomProvider(&scriptedProvider{})
+	thread, err := e.CreateThread(t.Context(), "Trip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for chat, want := range map[string]string{thread.ID: thread.ID, "gone": MainSession, "": MainSession} {
+		if _, err := e.Artifacts.Put(artifacts.Meta{Slug: "s" + chat, Title: "Trip", Chat: chat}, "x"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.RefreshArtifact(t.Context(), "s"+chat, "")
+		if err != nil || got != want {
+			t.Fatal(chat, got, err)
+		}
+		for e.SessionBusy(want) {
+			time.Sleep(time.Millisecond)
+		}
 	}
 }
 

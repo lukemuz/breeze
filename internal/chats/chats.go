@@ -116,7 +116,7 @@ type Details struct {
 	Model      *config.ModelChoice `json:"model,omitempty"`
 	Suggestion *Suggestion         `json:"suggestion,omitempty"`
 	Remembered []memory.Change     `json:"remembered,omitempty"`
-	// Saved are the changes this reply made to notes and dashboards.
+	// Saved are the changes this reply made to notes and artifacts.
 	Saved []Saved `json:"saved,omitempty"`
 	// Surfaces links tool calls to the notes they opened.
 	Surfaces map[string]string `json:"surfaces,omitempty"`
@@ -125,11 +125,11 @@ type Details struct {
 // Saved is one change Breeze made that can be undone.
 type Saved struct {
 	ID     string `json:"id"`
-	Kind   string `json:"kind"`   // "note" or "dashboard"
+	Kind   string `json:"kind"`   // "note" or "artifact"
 	Action string `json:"action"` // "Created", "Added to" or "Changed"
 	Target string `json:"target"`
 	Title  string `json:"title"`
-	// Surface is the part of a dashboard that changed, "html" or "data".
+	// Surface is the part of an artifact that changed, "html" or "data".
 	Surface string `json:"surface,omitempty"`
 	// Before and After name the versions around the change. Before is empty
 	// for something new.

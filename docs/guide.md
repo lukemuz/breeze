@@ -13,7 +13,7 @@ This guide covers the current build. See the [product vision](vision.md) for the
 
 | Place | Purpose |
 | --- | --- |
-| Chat | Ask what needs your attention, find and update project decisions, delegate work, or have a chat keep going on its own. Interactive checklists, Today cards and live dashboards appear inline. Your other chats are in the list beside it. |
+| Chat | Ask what needs your attention, find and update project decisions, delegate work, or have a chat keep going on its own. Interactive checklists and Today cards appear inline. Artifacts open beside the chat. Your other chats are in the list beside it. |
 | Today | A short personal briefing with decisions, today’s agenda and the latest meaningful changes. |
 | Library | Your notes, tasks, projects and everything that is **Ongoing**. **About me** sits at the top of Notes. |
 | Settings gear | Configure models, external tools, local accounts, notifications, workers and the light or dark theme. |
@@ -115,7 +115,7 @@ Try “Save our reasons for moving near family in a Colorado decision note. Add 
 
 Ask for a regular review to carry that decision forward. The chat keeps the notes you attached to it.
 
-Project membership follows the original, case-sensitive project name. Breeze derives a stable ID from that key, so old notes appear without rewriting files. Rename the display title in Projects. Keep using the original key for new notes. Titles and dashboard shortcuts live in `projects.json`. Each item keeps its own grants.
+Project membership follows the original, case-sensitive project name. Breeze derives a stable ID from that key, so old notes appear without rewriting files. Rename the display title in Projects. Keep using the original key for new notes. Titles and artifact shortcuts live in `projects.json`. Each item keeps its own grants.
 
 ### Trust comes first
 
@@ -131,7 +131,7 @@ Breeze does what you can undo right away, and asks before the rest.
 
 | Breeze does | Your say |
 | --- | --- |
-| Save or change a note or dashboard | Done right away. **Undo** is under the reply. |
+| Save or change a note or artifact | Done right away. **Undo** is under the reply. |
 | Read from a connected service you turned on | Done right away. |
 | Act in a connected service, such as adding an event or a Gmail draft | Asks. Choose **Allow once** or **Always in this chat**. |
 | Start a CLI job | Asks, unless you turned that off for the CLI in **Settings**. Sharing connected reads with it always asks. |
@@ -146,16 +146,30 @@ This is the same when a chat continues on its own. If Breeze needs you, it notif
 
 If Breeze restarts while it waits, it looks again and asks again. If a run or process fails during an action, check its effects before asking again.
 
-A successful local note or dashboard write has a confirmed result. A worker exit or tool response can leave the actual outcome uncertain. Review those receipts and interrupted writes before retrying.
+A successful local note or artifact write has a confirmed result. A worker exit or tool response can leave the actual outcome uncertain. Review those receipts and interrupted writes before retrying.
 
 A CLI working directory sets the starting folder. CLI workers and custom stdio servers run locally with the permissions of your user account. Built-in connected services receive requests over HTTPS. Review the command, credentials, destination, mode and proposed input. Keep unused tools disabled. Use **Edit** to revise a worker brief or external tool arguments, including a Gmail draft. **Allow with edits** applies the change once. Editing the brief leaves the worker, folder and read grants fixed. External edits use JSON and keep the same tool and account. A Gmail draft receipt confirms a saved draft. No email is sent.
 
-### Integrations and dashboards
+### Integrations
 
 - Use **Settings → Connections** for Gmail, Google Calendar, GitHub and Web search. Review the [permissions and setup steps](connectors.md) before connecting. External tools are optional.
 - **Library → Tasks → Week view → Calendar files** imports one-off event summaries as draft checkboxes, using the start date in the source file. Review all dates before saving. Recurring and cancelled events are skipped. Export includes visible tasks for the week as all-day events. Files are snapshots and repeat imports into another calendar may create duplicates.
-- Ask in Chat for a custom dashboard when you need a reusable interactive view. Find it in **Library → Dashboards**. Pinning places it near the top of the selector. Sandboxed apps can call `await breeze.getData()` and `await breeze.setData(object)` for app-specific JSON. Use the HTML editor to swap the current HTML or data with its previous version. Only one previous version of each is retained. An update renews the two starter dashboards unless you changed them. Breeze sets `data-theme` to `light` or `dark` on the page; a dashboard that ignores it stays dark.
-- `await breeze.getTasks()` returns an empty array until the user chooses a checklist. Each task has a zero-based `line`, `text`, `done` and optional `due`. Sharing a checklist lets the app call `await breeze.setTaskDone(line, boolean)`. The host checks the exact shared note revision. Changing views clears access. Apps should render task strings with `textContent` and avoid copying them into app data.
+
+### Artifacts
+
+An artifact is a small app or page that Breeze makes for you, such as a trip planner, a calculator, a chart or a game. Ask for one in Chat, then keep chatting to change it.
+
+- **Where it opens.** On a computer it opens beside the chat and updates there. On a phone the chat shows a card. Tap it for full screen, and use the arrow to go back. Your next message can still be about it. All artifacts are in **Library → Artifacts**, where **Change** takes you to the chat that made one.
+- **Versions.** Use **‹ 2/3 ›** to step through earlier versions. Trying one out saves nothing. **Use this version** makes it the newest one, so later versions are kept too. Breeze keeps the last 200.
+- **They are yours.** Each artifact is an ordinary HTML file in `artifacts/` in the data directory, normally `~/.breeze/artifacts/trip.html`. Its versions are in `artifacts/versions/trip/`. Edit the file in any editor and your edit becomes a version. Breeze doesn’t host or upload it anywhere. The model you use does read an artifact to change it.
+- **Save a copy** in the **⋯** menu gives you one HTML file with its current data inside. It opens in any browser without Breeze, and keeps its own data from then on. Shared tasks and **About me** only work inside Breeze. On an iPhone, the Files preview may show the page without running it.
+
+Artifacts run without network access. For anyone who writes or edits one:
+
+- `await breeze.getData()` and `await breeze.setData(object)` load and save the artifact's own JSON. **Edit HTML → Restore data** swaps it with how it was before the last change.
+- `await breeze.getTasks()` returns an empty array until the user chooses a checklist. Each task has a zero-based `line`, `text`, `done` and optional `due`. Sharing a checklist lets the artifact call `await breeze.setTaskDone(line, boolean)`. The host checks the exact shared note revision. Changing views or the code clears access. Render task strings with `textContent` and avoid copying them into the saved data.
+- Breeze sets `data-theme` to `light` or `dark` on the page. An artifact that ignores it stays dark.
+- An update renews the two starter artifacts unless you changed them.
 
 ### Phone notifications
 

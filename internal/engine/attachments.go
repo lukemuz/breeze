@@ -53,6 +53,8 @@ type ChatRequest struct {
 	// Edit is the ID of an earlier user message that Text replaces.
 	Edit  string
 	Model ModelChoice
+	// Artifact is the slug of the one the user has open beside the chat.
+	Artifact string
 
 	wake *wakeRequest
 }

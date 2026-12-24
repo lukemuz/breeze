@@ -379,6 +379,7 @@ func (p *Provider) readStream(reader io.Reader, tools []luft.Tool, onDelta func(
 			Type, Delta, Code string
 			Response          response
 			Error             apiError
+			Item              struct{ Type, Name string }
 		}
 		if json.Unmarshal(event.Bytes(), &item) != nil {
 			return empty, errStream
@@ -388,6 +389,11 @@ func (p *Provider) readStream(reader io.Reader, tools []luft.Tool, onDelta func(
 		case "response.output_text.delta", "response.refusal.delta":
 			if onDelta != nil && item.Delta != "" {
 				onDelta(luft.ContentBlock{Type: luft.TypeText, Text: item.Delta})
+			}
+		case "response.output_item.added":
+			// Says what is being written. The call itself runs only once complete.
+			if onDelta != nil && item.Item.Type == "function_call" {
+				onDelta(luft.ContentBlock{Type: luft.TypeToolUse, Name: item.Item.Name})
 			}
 		case "error", "response.error":
 			if item.Error.Code == "" {

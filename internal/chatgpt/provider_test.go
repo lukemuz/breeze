@@ -89,3 +89,15 @@ func TestHostedSearch(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
+
+func TestStreamSaysWhatIsBeingWritten(t *testing.T) {
+	var got []luft.ContentBlock
+	p := &Provider{}
+	stream := `data: {"type":"response.output_item.added","item":{"type":"function_call","name":"artifact_write"}}` + "\n\n" +
+		`data: {"type":"response.output_item.added","item":{"type":"message"}}` + "\n\n"
+	// The stream ends early, so nothing may run.
+	out, err := p.readStream(strings.NewReader(stream), []luft.Tool{{Name: "artifact_write"}}, func(b luft.ContentBlock) { got = append(got, b) })
+	if err == nil || len(out.Content) != 0 || len(got) != 1 || got[0].Name != "artifact_write" || got[0].Type != luft.TypeToolUse {
+		t.Fatal(out, err, got)
+	}
+}

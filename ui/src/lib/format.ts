@@ -100,5 +100,6 @@ export function argumentRows(raw: string): { name: string; value: string }[] {
 }
 
 export function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
+  const text = (err instanceof Error && err.message) || fallback;
+  return text[0].toUpperCase() + text.slice(1);
 }

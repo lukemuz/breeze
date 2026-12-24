@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/artifacts"
@@ -113,12 +114,41 @@ func (s *Server) handleArtifactDataPut(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, nil)
 }
 
-func (s *Server) handleArtifactUndo(w http.ResponseWriter, r *http.Request) {
-	if err := s.engine.Artifacts.Undo(r.PathValue("slug"), r.PathValue("kind")); err != nil {
+func (s *Server) handleArtifactUndoData(w http.ResponseWriter, r *http.Request) {
+	if err := s.engine.Artifacts.UndoData(r.PathValue("slug")); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeOK(w, http.StatusOK, nil)
+}
+
+func (s *Server) handleArtifactVersions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.engine.Artifacts.Versions(r.PathValue("slug"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleArtifactVersion(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	html, err := s.engine.Artifacts.Version(r.PathValue("slug"), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"html": html})
+}
+
+func (s *Server) handleArtifactRestore(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	art, err := s.engine.Artifacts.Restore(r.PathValue("slug"), id)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, map[string]any{"artifact": art})
 }
 
 func (s *Server) handleArtifactPin(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +172,8 @@ func (s *Server) handleArtifactRefresh(w http.ResponseWriter, r *http.Request) {
 		Prompt string `json:"prompt"`
 	}
 	_ = decodeJSON(r, &req)
-	if err := s.engine.RefreshArtifact(context.Background(), r.PathValue("slug"), req.Prompt); err != nil {
+	session, err := s.engine.RefreshArtifact(context.Background(), r.PathValue("slug"), req.Prompt)
+	if err != nil {
 		status := http.StatusNotFound
 		if errors.Is(err, engine.ErrBusy) {
 			status = http.StatusConflict
@@ -150,5 +181,5 @@ func (s *Server) handleArtifactRefresh(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
-	writeOK(w, http.StatusAccepted, nil)
+	writeOK(w, http.StatusAccepted, map[string]any{"session_id": session})
 }
