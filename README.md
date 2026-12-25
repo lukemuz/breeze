@@ -140,3 +140,7 @@ npm --prefix ui run dev   # UI on :5173 with live reload, using breezed on :8787
 ```
 
 `./bin/breezed -h` lists the startup options. Each also has an environment variable, except `-provider`. `BREEZE_PROVIDER`, `BREEZE_LOCAL_URL`, `BREEZE_LOCAL_MODEL` and `BREEZE_OPENROUTER_MODEL` set the first-run defaults, and `OPENROUTER_API_KEY` supplies a key without saving it.
+
+## License
+
+[MIT](LICENSE)
