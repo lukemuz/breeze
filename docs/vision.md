@@ -82,7 +82,7 @@ Each item should open the evidence and the next useful action. A quiet day is a 
 Imagine saying, “I’m thinking about moving to Colorado next year.”
 
 1. **Explore.** Breeze asks what the move would improve. You decide that being close to family matters more than extra space. You save that reasoning in your own words.
-2. **Investigate.** Together you compare towns, housing costs and commute times. A project dashboard shows the shortlist and which facts still need checking.
+2. **Investigate.** Together you compare towns, housing costs and commute times. A project artifact shows the shortlist and which facts still need checking.
 3. **Watch.** You give Breeze a price ceiling and a commute limit. It keeps track of matching listings. A change in your work arrangements prompts a review of the commute constraint.
 4. **Act.** You choose two properties. Breeze prepares tour requests, asks you to approve the details and tracks the replies. A request remains open until the agent confirms a time.
 5. **Follow through.** Once you pick a home, Breeze helps coordinate movers, utilities and deadlines. You can still see why you ruled out a cheaper neighborhood months earlier.
@@ -91,7 +91,7 @@ The same project carries the reasoning, evidence, permissions and outstanding wo
 
 ## How the app should fit together
 
-**Input is conversation-first (text or voice). Output is whatever communicates and lets you act fastest.** Tell or ask Breeze what you need in **Chat** without filling out forms or hunting through tabs. Breeze responds with the best fit for the moment: concise prose, a structured Markdown comparison, an interactive checklist, an editable approval card, or a live dashboard—right inside the conversation. Direct manipulation stays one tap away where clicking beats talking: checking off a task, tapping Approve/Edit/Decline, snoozing a reminder, or editing a note directly.
+**Input is conversation-first (text or voice). Output is whatever communicates and lets you act fastest.** Tell or ask Breeze what you need in **Chat** without filling out forms or hunting through tabs. Breeze responds with the best fit for the moment: concise prose, a structured Markdown comparison, an interactive checklist, an editable approval card, or a live artifact beside the conversation. Direct manipulation stays one tap away where clicking beats talking: checking off a task, tapping Approve/Edit/Decline, snoozing a reminder, or editing a note directly.
 
 **Today** is a short personal briefing for “What needs me, what’s on my agenda, and what changed today?” **Library** is the filing cabinet for browsing, deep editing, and auditing saved work and its permissions. Settings stays behind the gear.
 
@@ -101,6 +101,6 @@ The agent chooses a method and uses granted tools. Give it reusable instructions
 
 A **project** should bring related conversations, notes, documents, research, tasks and views together. The user chooses what Breeze can read or change. Grouping items never grants blanket access.
 
-Keep the original note, calendar, mailbox or service authoritative for the information it owns. A dashboard can disappear without taking the underlying work with it. Build a new view when it helps someone scan, compare, or get something done faster than prose.
+Keep the original note, calendar, mailbox or service authoritative for the information it owns. An artifact can disappear without taking the underlying work with it. Build a new view when it helps someone scan, compare, or get something done faster than prose.
 
 We prioritize **trust, action, integrations, usefulness and intelligence**, in that order. Start by making the work inspectable. Expand what Breeze can do as it earns permission. Judge improvements by what people can confidently leave in its care.

@@ -13,12 +13,12 @@ import (
 	"time"
 )
 
-// keepCheckpoints is how many earlier states of a dashboard stay on disk.
+// keepCheckpoints is how many earlier states of an artifact stay on disk.
 const keepCheckpoints = 20
 
 var validCheckpoint = regexp.MustCompile(`^[0-9]{19}$`)
 
-// checkpoint is a dashboard as it was. Data is nil if none was saved.
+// checkpoint is an artifact as it was. Data is nil if none was saved.
 type checkpoint struct {
 	HTML string `json:"html"`
 	Meta []byte `json:"meta"`
@@ -38,8 +38,8 @@ func optional(path string) ([]byte, error) {
 	return raw, err
 }
 
-// Checkpoint keeps the current state of a dashboard so that a change can be
-// undone. It returns "" if there is no such dashboard yet.
+// Checkpoint keeps the current state of an artifact so that a change can be
+// undone. It returns "" if there is no such artifact yet.
 func (s *Store) Checkpoint(slug string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,7 +88,7 @@ func (s *Store) checkpoint(slug string) (string, error) {
 	return id, nil
 }
 
-// Revision identifies the current html or data of a dashboard.
+// Revision identifies the current html or data of an artifact.
 func (s *Store) Revision(slug, surface string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -107,13 +107,13 @@ func (s *Store) revision(slug, surface string) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(raw)), err
 }
 
-// Revert takes back one change to a dashboard's html or data and leaves the
-// other alone. Without a checkpoint the change created the dashboard, so it
+// Revert takes back one change to an artifact's html or data and leaves the
+// other alone. Without a checkpoint the change created the artifact, so it
 // is removed.
 func (s *Store) Revert(slug, surface, id, revision string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	htmlPath, metaPath, dataPath, err := s.paths(slug)
+	_, metaPath, dataPath, err := s.paths(slug)
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (s *Store) Revert(slug, surface, id, revision string) error {
 		return err
 	}
 	if current != revision {
-		return errors.New("this dashboard changed since. Open it to see its earlier version")
+		return errors.New("this artifact changed since. Open it to step back to an earlier version")
 	}
 	if id == "" {
 		// Keep a copy on disk, because it may hold data entered since.
@@ -132,7 +132,7 @@ func (s *Store) Revert(slug, surface, id, revision string) error {
 		return s.remove(slug)
 	}
 	if !validCheckpoint.MatchString(id) {
-		return errors.New("unknown dashboard version")
+		return errors.New("unknown artifact version")
 	}
 	var old checkpoint
 	raw, err := optional(filepath.Join(s.history(slug), id))
@@ -151,7 +151,7 @@ func (s *Store) Revert(slug, surface, id, revision string) error {
 		}
 		return replace(dataPath, old.Data)
 	}
-	if err := replace(htmlPath, []byte(old.HTML)); err != nil {
+	if err := s.writeHTML(slug, old.HTML); err != nil {
 		return err
 	}
 	if len(bytes.TrimSpace(old.Meta)) == 0 {

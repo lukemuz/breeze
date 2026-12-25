@@ -16,11 +16,14 @@ import (
 type scriptedProvider struct {
 	mu    sync.Mutex
 	turns []luft.ProviderResponse
+	// systems are the instructions of each call.
+	systems []string
 }
 
-func (p *scriptedProvider) Call(_ context.Context, _ luft.ProviderRequest) (luft.ProviderResponse, error) {
+func (p *scriptedProvider) Call(_ context.Context, req luft.ProviderRequest) (luft.ProviderResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.systems = append(p.systems, req.System)
 	if len(p.turns) == 0 {
 		return luft.ProviderResponse{StopReason: "end_turn"}, nil
 	}

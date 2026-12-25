@@ -116,7 +116,7 @@ export interface MessageVersions {
 
 export interface SavedChange {
   id: string;
-  kind: 'note' | 'dashboard';
+  kind: 'note' | 'artifact';
   action: string;
   target: string;
   title: string;
@@ -129,7 +129,7 @@ export interface ChatMessage {
   versions?: MessageVersions;
   replies?: MessageVersions;
   remembered?: MemoryChange[];
-  /** Notes and dashboards this reply changed. */
+  /** Notes and artifacts this reply changed. */
   saved?: SavedChange[];
   suggestion?: SaveSuggestion;
   id: string;
@@ -334,6 +334,13 @@ export interface ArtifactMeta {
   pinned: boolean;
   refresh_prompt: string;
   updated_at: string;
+  /** The chat where Breeze last worked on it. */
+  chat?: string;
+}
+
+export interface ArtifactVersion {
+  id: number;
+  at: string;
 }
 
 export interface ArtifactFull extends ArtifactMeta {
@@ -460,17 +467,20 @@ export class BreezeClient {
     session = MAIN_SESSION,
     mcp: string[] = [],
     attachments: AttachmentInput[] = [],
+    /** The artifact the user has been looking at in this chat. */
+    artifact = '',
   ): Promise<{ ok: boolean; error?: string }> {
     return this.post('/api/chat', {
       session_id: session,
       message,
       mcp,
       attachments: attachments.length ? attachments : undefined,
+      artifact,
       sync: false,
     });
   }
-  retryChat(session: string, mcp: string[], model?: ModelChoice): Promise<{ ok: boolean }> {
-    return this.post('/api/chat/retry', { session_id: session, mcp, ...model });
+  retryChat(session: string, mcp: string[], model?: ModelChoice, artifact = ''): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/retry', { session_id: session, mcp, artifact, ...model });
   }
   setChatModel(session: string, model?: ModelChoice): Promise<{ ok: boolean }> {
     return this.post('/api/chat/model', { session_id: session, ...model });
@@ -490,8 +500,8 @@ export class BreezeClient {
   renameThread(id: string, title: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
   }
-  editChat(session: string, message: string, text: string, mcp: string[]): Promise<{ ok: boolean }> {
-    return this.post('/api/chat/edit', { session_id: session, message_id: message, text, mcp });
+  editChat(session: string, message: string, text: string, mcp: string[], artifact = ''): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/edit', { session_id: session, message_id: message, text, mcp, artifact });
   }
   setChatNotes(session: string, note_ids: string[]): Promise<{ ok: boolean }> {
     return this.post('/api/chat/notes', { session_id: session, note_ids });
@@ -643,8 +653,18 @@ export class BreezeClient {
   }
 
   // Artifacts
-  undoArtifact(slug: string, kind: 'html' | 'data') {
-    return this.post('/api/artifacts/' + encodeURIComponent(slug) + '/undo/' + kind, {});
+  undoArtifactData(slug: string): Promise<{ ok: boolean }> {
+    return this.post(`/api/artifacts/${encodeURIComponent(slug)}/data/undo`, {});
+  }
+  /** Oldest first. The last one is current. */
+  artifactVersions(slug: string): Promise<ArtifactVersion[]> {
+    return this.request(`/api/artifacts/${encodeURIComponent(slug)}/versions`);
+  }
+  artifactVersion(slug: string, id: number): Promise<{ html: string }> {
+    return this.request(`/api/artifacts/${encodeURIComponent(slug)}/versions/${id}`);
+  }
+  restoreArtifact(slug: string, id: number): Promise<{ ok: boolean }> {
+    return this.post(`/api/artifacts/${encodeURIComponent(slug)}/versions/${id}/restore`, {});
   }
   getArtifact(slug: string): Promise<ArtifactFull> {
     return this.request(`/api/artifacts/${encodeURIComponent(slug)}`);
@@ -667,7 +687,7 @@ export class BreezeClient {
   pinArtifact(slug: string, pinned: boolean): Promise<{ ok: boolean }> {
     return this.post(`/api/artifacts/${encodeURIComponent(slug)}/pin`, { pinned });
   }
-  refreshArtifact(slug: string, prompt = ''): Promise<{ ok: boolean }> {
+  refreshArtifact(slug: string, prompt = ''): Promise<{ session_id: string }> {
     return this.post(`/api/artifacts/${encodeURIComponent(slug)}/refresh`, { prompt });
   }
   deleteArtifact(slug: string): Promise<{ ok: boolean }> {

@@ -405,6 +405,16 @@ func TestArtifactsAreNotServedRawAndDataPersists(t *testing.T) {
 	if resp := e.do(t, http.MethodPost, "/api/artifacts", map[string]any{"slug": "trip", "title": "Trip", "html": "<p>x</p>"}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("create: %d", resp.StatusCode)
 	}
+	for path, want := range map[string]int{
+		"POST /api/artifacts/focus-board/data/undo": 200, "GET /api/artifacts/trip/versions": 200, "GET /api/artifacts/trip/versions/1": 200,
+		"POST /api/artifacts/trip/versions/1/restore": 200, "GET /api/artifacts/trip/versions/7": 404, "GET /api/artifacts/trip/versions/x": 404,
+		"POST /api/artifacts/trip/versions/7/restore": 400, "GET /api/artifacts/nothing/versions": 404,
+	} {
+		method, url, _ := strings.Cut(path, " ")
+		if resp := e.do(t, method, url, nil); resp.StatusCode != want {
+			t.Errorf("%s: %d", path, resp.StatusCode)
+		}
+	}
 	if resp := e.do(t, http.MethodDelete, "/api/artifacts/trip", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete: %d", resp.StatusCode)
 	}

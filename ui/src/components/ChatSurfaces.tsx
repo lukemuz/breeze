@@ -1,11 +1,10 @@
 import { inChat } from '../lib/notes';
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
+import { AppWindow, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
 import type { ArtifactMeta, Note, Task } from '../lib/api';
 import type { TurnSurfaces } from '../lib/chat';
 import { dayLabel, noteTitle } from '../lib/format';
 import { dayKey, useWorkspace } from '../lib/workspace';
-import { ArtifactFrame } from './ArtifactFrame';
 import { Briefing } from './Briefing';
 import { cardClass } from './Cards';
 
@@ -102,64 +101,58 @@ function InlineTodayCard({ onOpenToday }: { onOpenToday: () => void }) {
   );
 }
 
-function InlineDashboardCard({ artifact, rev }: { artifact: ArtifactMeta; rev: number }) {
+function ArtifactCard({ artifact, open }: { artifact: ArtifactMeta; open: boolean }) {
   const w = useWorkspace();
-  const [expanded, setExpanded] = useState(true);
   return (
-    <section className="overflow-hidden rounded-2xl border border-line bg-surface" aria-label={`Dashboard: ${artifact.title}`}>
-      <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-ink hover:text-ink"
-        >
-          {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-dim" /> : <ChevronRight className="h-4 w-4 shrink-0 text-dim" />}
-          <span className="truncate">{artifact.title}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => w.openArtifact(artifact.slug)}
-          className="inline-flex shrink-0 items-center gap-1 text-xs link"
-        >
-          Open full screen
-          <ExternalLink className="h-3 w-3" />
-        </button>
-      </div>
-      {expanded && (
-        <div className="flex h-[380px] flex-col">
-          <ArtifactFrame client={w.client} slug={artifact.slug} title={artifact.title} rev={rev} />
-        </div>
-      )}
-    </section>
+    <button
+      type="button"
+      aria-label={`Open ${artifact.title}`}
+      aria-expanded={open}
+      onClick={() => w.openArtifact(artifact.slug)}
+      className={
+        'flex w-full items-center gap-3 rounded-2xl border bg-surface p-3 text-left hover:bg-hover sm:max-w-md ' +
+        (open ? 'border-edge' : 'border-line')
+      }
+    >
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-well text-dim">
+        <AppWindow size={18} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-ink">{artifact.title}</span>
+        <span className="block truncate text-xs text-dim">{artifact.description || 'Artifact'}</span>
+      </span>
+      <span className="shrink-0 pr-1 text-xs text-dim">{open ? 'Showing' : <ChevronRight size={16} />}</span>
+    </button>
   );
 }
 
 export function ChatSurfaces({
   surfaces,
-  artifactRev,
+  openArtifact,
   onOpenToday,
 }: {
   surfaces: TurnSurfaces;
-  artifactRev: number;
+  /** The artifact now shown beside the chat. */
+  openArtifact?: string;
   onOpenToday: () => void;
 }) {
   const w = useWorkspace();
   const notes = surfaces.notes
     .map((id) => w.notes.find((n) => n.id === id && inChat(n) && n.tasks.length > 0))
     .filter((n): n is Note => Boolean(n));
-  const dashboards = surfaces.dashboards
+  const artifacts = surfaces.artifacts
     .map((slug) => w.state?.artifacts.find((a) => a.slug === slug))
     .filter((a): a is ArtifactMeta => Boolean(a));
 
-  if (!surfaces.briefing && !notes.length && !dashboards.length) return null;
+  if (!surfaces.briefing && !notes.length && !artifacts.length) return null;
   return (
     <div className="space-y-3">
       {surfaces.briefing && <InlineTodayCard onOpenToday={onOpenToday} />}
       {notes.map((n) => (
         <InlineChecklistCard key={n.id} note={n} />
       ))}
-      {dashboards.map((a) => (
-        <InlineDashboardCard key={a.slug} artifact={a} rev={artifactRev} />
+      {artifacts.map((a) => (
+        <ArtifactCard key={a.slug} artifact={a} open={a.slug === openArtifact} />
       ))}
     </div>
   );

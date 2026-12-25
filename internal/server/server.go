@@ -201,7 +201,10 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/artifacts/{slug}", s.handleArtifactDelete)
 	m.HandleFunc("GET /api/artifacts/{slug}/data", s.handleArtifactDataGet)
 	m.HandleFunc("PUT /api/artifacts/{slug}/data", s.handleArtifactDataPut)
-	m.HandleFunc("POST /api/artifacts/{slug}/undo/{kind}", s.handleArtifactUndo)
+	m.HandleFunc("POST /api/artifacts/{slug}/data/undo", s.handleArtifactUndoData)
+	m.HandleFunc("GET /api/artifacts/{slug}/versions", s.handleArtifactVersions)
+	m.HandleFunc("GET /api/artifacts/{slug}/versions/{id}", s.handleArtifactVersion)
+	m.HandleFunc("POST /api/artifacts/{slug}/versions/{id}/restore", s.handleArtifactRestore)
 	m.HandleFunc("POST /api/artifacts/{slug}/pin", s.handleArtifactPin)
 	m.HandleFunc("POST /api/artifacts/{slug}/refresh", s.handleArtifactRefresh)
 

@@ -35,13 +35,14 @@ func (s *Server) handleChatRetry(w http.ResponseWriter, r *http.Request) {
 		engine.ModelChoice
 		SessionID string   `json:"session_id"`
 		MCP       []string `json:"mcp"`
+		Artifact  string   `json:"artifact"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	turnError(w, s.engine.StartChatRequest(context.Background(), engine.ChatRequest{
-		SessionID: req.SessionID, Tools: req.MCP, Retry: true, Model: req.ModelChoice,
+		SessionID: req.SessionID, Tools: req.MCP, Retry: true, Model: req.ModelChoice, Artifact: req.Artifact,
 	}), http.StatusAccepted)
 }
 
@@ -64,6 +65,7 @@ func (s *Server) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 		MessageID string   `json:"message_id"`
 		Text      string   `json:"text"`
 		MCP       []string `json:"mcp"`
+		Artifact  string   `json:"artifact"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -74,7 +76,7 @@ func (s *Server) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turnError(w, s.engine.StartChatRequest(context.Background(), engine.ChatRequest{
-		SessionID: req.SessionID, Tools: req.MCP, Edit: req.MessageID, Text: req.Text,
+		SessionID: req.SessionID, Tools: req.MCP, Edit: req.MessageID, Text: req.Text, Artifact: req.Artifact,
 	}), http.StatusAccepted)
 }
 

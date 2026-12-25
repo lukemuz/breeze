@@ -310,7 +310,7 @@ func TestEditMessage(t *testing.T) {
 func TestEditRefusesToUndoActions(t *testing.T) {
 	e, ctx := newTestEngine(t), t.Context()
 	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{call("artifact_write", "g", map[string]string{"slug": "bikes", "title": "Bikes", "html": "x"}), say("ok")}})
-	if _, err := e.SendMessage(ctx, MainSession, "make a dashboard"); err != nil {
+	if _, err := e.SendMessage(ctx, MainSession, "make a planner"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.SendChatRequest(ctx, ChatRequest{SessionID: MainSession, Edit: storedMessages(t, e, MainSession)[0].ID, Text: "never mind"}); !errors.Is(err, errEditActed) {

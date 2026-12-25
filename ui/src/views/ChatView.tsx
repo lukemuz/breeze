@@ -94,7 +94,7 @@ function readFileAsAttachment(file: File): Promise<PendingAttachment> {
 
 function Activity({ calls }: { calls: ChatMessage[] }) {
   const w = useWorkspace();
-  const { notes, dashboards } = activityTargets(calls);
+  const { notes, artifacts } = activityTargets(calls);
   const failed = calls.filter((c) => c.tool_error).length;
   const summary =
     calls.length === 1 ? calls[0].body : calls.length + ' tool calls' + (failed ? ' · ' + failed + ' declined or failed' : '');
@@ -122,7 +122,7 @@ function Activity({ calls }: { calls: ChatMessage[] }) {
           </button>
         ))}
       {w.state?.artifacts
-        .filter((a) => dashboards.has(a.slug))
+        .filter((a) => artifacts.has(a.slug))
         .map((a) => (
           <button type="button" key={a.slug} className="text-left link" onClick={() => w.openArtifact(a.slug)}>
             {a.title} →
@@ -211,7 +211,8 @@ export function ChatView({
   elapsedSec,
   approvals,
   approvalBusy,
-  artifactRev,
+  artifact,
+  openArtifact,
   onSend,
   onRetry,
   onEdit,
@@ -232,7 +233,10 @@ export function ChatView({
   elapsedSec: number;
   approvals: ApprovalItem[];
   approvalBusy: boolean;
-  artifactRev: number;
+  /** The artifact last opened in this chat, by title. Messages may be about it. */
+  artifact?: string;
+  /** The artifact now shown beside the chat. */
+  openArtifact?: string;
   onSend: (text: string, tools: string[], attachments: AttachmentInput[]) => Promise<boolean>;
   onRetry: (tools: string[], model?: ModelChoice) => void;
   onEdit: (id: string, text: string, tools: string[]) => Promise<boolean>;
@@ -315,7 +319,7 @@ export function ChatView({
   const last = rows.at(-1);
   // There is no question to answer again after a message Breeze started.
   const woke = messages.filter((m) => m.role === 'user' || m.role === 'wake').at(-1)?.role === 'wake';
-  const unanswered = !busy && !!last && !Array.isArray(last) && last.role === 'user';
+  const unanswered = !busy && !draft && !!last && !Array.isArray(last) && last.role === 'user';
   return (
     <div
       className={'relative flex min-h-0 flex-1 ' + (dragging ? 'ring-2 ring-inset ring-primary/60' : '')}
@@ -377,7 +381,7 @@ export function ChatView({
                     {turnSurfaces && (
                       <ChatSurfaces
                         surfaces={turnSurfaces}
-                        artifactRev={artifactRev}
+                        openArtifact={openArtifact}
                         onOpenToday={onOpenToday}
                       />
                     )}
@@ -424,7 +428,7 @@ export function ChatView({
                   {turnSurfaces && (
                     <ChatSurfaces
                       surfaces={turnSurfaces}
-                      artifactRev={artifactRev}
+                      openArtifact={openArtifact}
                       onOpenToday={onOpenToday}
                     />
                   )}
@@ -531,7 +535,7 @@ export function ChatView({
                     void send();
                   }
                 }}
-                placeholder="Ask Breeze…"
+                placeholder={artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…'}
                 aria-label="Message Breeze"
                 className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-[15px] text-ink placeholder:text-faint focus:outline-none"
               />

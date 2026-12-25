@@ -67,11 +67,11 @@ export function conversationRows(messages: ChatMessage[]) {
 }
 
 const NOTE_TOOLS = new Set(['notebook_save', 'notebook_propose', 'notebook_read']);
-const DASHBOARD_TOOLS = new Set(['artifact_write', 'artifact_data_write', 'artifact_read']);
+const ARTIFACT_TOOLS = new Set(['artifact_write', 'artifact_edit', 'artifact_data_write', 'artifact_read']);
 
-const SAVE_TOOLS = new Set(['notebook_save', 'artifact_write', 'artifact_data_write']);
+const SAVE_TOOLS = new Set(['notebook_save', 'artifact_write', 'artifact_edit', 'artifact_data_write']);
 
-/** The notes and dashboards whose changes are listed with an Undo. */
+/** The notes and artifacts whose changes are listed with an Undo. */
 export function savedTargets(messages: ChatMessage[]) {
   return new Set(messages.flatMap((m) => m.saved?.map((s) => s.target) ?? []));
 }
@@ -83,21 +83,21 @@ export function hasReceipt(call: ChatMessage, receipts: Set<string>) {
 
 export function activityTargets(calls: ChatMessage[]) {
   const notes = new Set<string>(),
-    dashboards = new Set<string>();
+    artifacts = new Set<string>();
   let briefing = false;
   for (const call of calls) {
     if (call.tool_error) continue;
     if (call.tool_name === 'briefing_read') briefing = true;
     if (!call.target) continue;
     if (NOTE_TOOLS.has(call.tool_name || '')) notes.add(call.target);
-    if (DASHBOARD_TOOLS.has(call.tool_name || '')) dashboards.add(call.target);
+    if (ARTIFACT_TOOLS.has(call.tool_name || '')) artifacts.add(call.target);
   }
-  return { notes, dashboards, briefing };
+  return { notes, artifacts, briefing };
 }
 
 export interface TurnSurfaces {
   notes: string[];
-  dashboards: string[];
+  artifacts: string[];
   briefing: boolean;
 }
 
@@ -105,7 +105,7 @@ export interface TurnSurfaces {
 // so long threads stay clean instead of stacking duplicate live widgets.
 export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<number, TurnSurfaces> {
   const lastNote = new Map<string, number>();
-  const lastDash = new Map<string, number>();
+  const lastArtifact = new Map<string, number>();
   let lastBriefing = -1;
 
   const anchorFor = (i: number) => {
@@ -119,7 +119,7 @@ export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<numbe
     const anchor = anchorFor(i);
     const t = activityTargets(row);
     for (const id of t.notes) lastNote.set(id, anchor);
-    for (const slug of t.dashboards) lastDash.set(slug, anchor);
+    for (const slug of t.artifacts) lastArtifact.set(slug, anchor);
     if (t.briefing) lastBriefing = anchor;
   }
 
@@ -127,13 +127,13 @@ export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<numbe
   const slot = (idx: number) => {
     let s = out.get(idx);
     if (!s) {
-      s = { notes: [], dashboards: [], briefing: false };
+      s = { notes: [], artifacts: [], briefing: false };
       out.set(idx, s);
     }
     return s;
   };
   for (const [id, idx] of lastNote) slot(idx).notes.push(id);
-  for (const [slug, idx] of lastDash) slot(idx).dashboards.push(slug);
+  for (const [slug, idx] of lastArtifact) slot(idx).artifacts.push(slug);
   if (lastBriefing >= 0) slot(lastBriefing).briefing = true;
   return out;
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/lukemuz/luft"
 )
 
-// Breeze saves notes and dashboards right away, because the user can see and
+// Breeze saves notes and artifacts right away, because the user can see and
 // undo each change in the chat. It asks first only when something cannot be
 // undone, or when text from outside would reach every chat.
 
@@ -206,8 +206,8 @@ func (e *Engine) saved(session string, s chats.Saved) {
 	}
 }
 
-// changeDashboard saves a dashboard and keeps what was there before.
-func (e *Engine) changeDashboard(ctx context.Context, session, slug, surface string, change func() (artifacts.Meta, error)) (artifacts.Meta, error) {
+// changeArtifact saves an artifact and keeps what was there before.
+func (e *Engine) changeArtifact(ctx context.Context, session, slug, surface string, change func() (artifacts.Meta, error)) (artifacts.Meta, error) {
 	if err := e.claimSave(ctx, session); err != nil {
 		return artifacts.Meta{}, err
 	}
@@ -227,8 +227,15 @@ func (e *Engine) changeDashboard(ctx context.Context, session, slug, surface str
 	if before == "" {
 		action = "Created"
 	}
-	e.saved(session, chats.Saved{Kind: "dashboard", Action: action, Target: slug, Title: meta.Title, Surface: surface, Before: before, After: after})
-	e.publish(WireEvent{Type: "artifact_updated", Text: meta.Title, Detail: slug})
+	e.saved(session, chats.Saved{Kind: "artifact", Action: action, Target: slug, Title: meta.Title, Surface: surface, Before: before, After: after})
+	event := WireEvent{Type: "artifact_updated", SessionID: session, Text: meta.Title, Detail: slug}
+	e.mu.Lock()
+	if turn := e.turns[session]; turn != nil && turn.wake {
+		// Nobody asked just now, so it should not open by itself.
+		event.SessionID = ""
+	}
+	e.mu.Unlock()
+	e.publish(event)
 	return meta, nil
 }
 
@@ -253,7 +260,7 @@ func (e *Engine) UndoSave(ctx context.Context, session, id string) error {
 		switch {
 		case s.Undone:
 			return errUndone
-		case s.Kind == "dashboard":
+		case s.Kind != "note":
 			if err := e.Artifacts.Revert(s.Target, s.Surface, s.Before, s.After); err != nil {
 				return err
 			}

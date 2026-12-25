@@ -260,7 +260,7 @@ export function ProjectsView({
             )}
             {!!apps.length && (
               <section className={cardClass + ' space-y-3'}>
-                <SectionTitle>Dashboards</SectionTitle>
+                <SectionTitle>Artifacts</SectionTitle>
                 <div className="flex flex-wrap gap-2">
                   {apps
                     .filter((a) => project.apps?.includes(a.slug))
@@ -271,7 +271,7 @@ export function ProjectsView({
                     ))}
                 </div>
                 <details>
-                  <summary className="cursor-pointer text-xs text-dim">Choose dashboards</summary>
+                  <summary className="cursor-pointer text-xs text-dim">Choose artifacts</summary>
                   {apps.map((a) => (
                     <label className="mt-2 flex gap-2" key={a.slug}>
                       <input

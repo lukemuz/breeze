@@ -153,7 +153,7 @@ export function ChatDrawer({ open, onClose, ...props }: ChatListProps & { open: 
       onClick={(e) => {
         if (e.target === e.currentTarget || (e.target as HTMLElement).closest('a[href="#search"]')) onClose();
       }}
-      className="m-0 h-dvh max-h-none w-[min(20rem,85vw)] max-w-none border-r border-line bg-bar text-ink backdrop:bg-scrim lg:hidden"
+      className="m-0 h-dvh max-h-none w-[min(20rem,85vw)] max-w-none border-r border-line bg-bar text-ink backdrop:bg-scrim xl:hidden"
     >
       {open && (
         <div className="flex h-full flex-col pt-safe pb-safe">

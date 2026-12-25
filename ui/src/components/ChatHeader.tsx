@@ -17,6 +17,7 @@ export function ChatHeader({
   news,
   follow,
   asking,
+  narrow,
   onChats,
   onNew,
 }: {
@@ -26,6 +27,8 @@ export function ChatHeader({
   news: boolean;
   follow?: ChatFollow;
   asking: boolean;
+  /** An open artifact takes the place of the chat list until the screen is extra wide. */
+  narrow: boolean;
   onChats: () => void;
   onNew: () => void;
 }) {
@@ -35,13 +38,14 @@ export function ChatHeader({
     <span className={'min-w-0 truncate text-xs ' + (follow.failing || asking ? 'text-accent' : 'text-dim')}>{followStatus(follow, asking)}</span>
   );
   const chevron = <ChevronDown size={14} className={'shrink-0 text-faint ' + (open ? 'rotate-180' : '')} />;
+  const slim = narrow ? 'xl:hidden' : 'lg:hidden';
   const Section = follow ? 'section' : 'div';
   return (
     <Section
       aria-label={follow && 'What Breeze keeps doing here'}
-      className={'shrink-0 border-b border-line text-sm ' + (follow ? '' : 'lg:hidden')}
+      className={'shrink-0 border-b border-line text-sm ' + (follow ? '' : slim)}
     >
-      <div className="flex items-center px-1 lg:hidden">
+      <div className={'flex items-center px-1 ' + slim}>
         <button type="button" aria-label="Show chats" title="Chats" className={icon} onClick={onChats}>
           <PanelLeft size={18} />
           {news && (
@@ -77,7 +81,7 @@ export function ChatHeader({
             type="button"
             aria-expanded={open}
             onClick={() => setOpen(!open)}
-            className="hidden min-h-10 w-full items-center gap-2.5 text-left lg:flex"
+            className={'hidden min-h-10 w-full items-center gap-2.5 text-left ' + (narrow ? 'xl:flex' : 'lg:flex')}
           >
             <Repeat size={14} className="shrink-0 text-faint" />
             <span className="min-w-0 flex-1 truncate text-soft">{open ? 'Ongoing' : follow.what}</span>
