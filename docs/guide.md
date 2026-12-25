@@ -20,7 +20,7 @@ This guide covers the current build. See the [product vision](vision.md) for the
 
 ## Choose a model
 
-In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, **Local** for an OpenAI-compatible server, or **OpenRouter** for a hosted model with your API key. [Local and OpenRouter examples](../README.md#models) show the startup settings. Demo simulates replies.
+In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, **Local** for an OpenAI-compatible server, or **OpenRouter** for a hosted model with your API key. The [README](../README.md#choose-a-model) says what each one needs. Demo simulates replies.
 
 **Settings → Model** sets the default. To use a different model in one chat, choose its name in the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. A chat that keeps going uses its own model too. The daily briefing uses the default.
 
@@ -38,7 +38,7 @@ Breeze encrypts saved OpenRouter and local model keys in `settings.json`. OAuth 
 
 On macOS, Breeze uses Keychain. On Windows, it uses Credential Manager. On Linux, unlock Secret Service and install `secret-tool`. A headless Unix service can instead set `BREEZE_CONNECTION_KEY_FILE` to an absolute path to a private file containing 32 random raw bytes, mode `0600`. Keep it outside the workspace and data directory. Use the same key and environment for the desktop and any background service.
 
-On first launch after upgrading, Breeze replaces legacy plaintext keys with encrypted values in one save. If the keyring is unavailable, migration stops and the original file stays intact. Unlock the keyring or configure the key file and restart. Existing encrypted settings require the original key. Protect earlier backups that may contain plaintext. Using only `OPENROUTER_API_KEY` from the environment does not save it to disk.
+The first start after an update from an older version moves chats into `~/.breeze/chats.db` and keeps the old files in `~/.breeze/sessions-imported`. Breeze also replaces legacy plaintext keys with encrypted values in one save. If the keyring is unavailable, migration stops and the original file stays intact. Unlock the keyring or configure the key file and restart. Existing encrypted settings require the original key. Protect earlier backups that may contain plaintext. Using only `OPENROUTER_API_KEY` from the environment does not save it to disk.
 
 ### Use your ChatGPT plan
 
@@ -193,7 +193,7 @@ For a morning report from specific accounts, [connect Gmail and Google Calendar]
 
 > Every morning at 8, check Gmail and Google Calendar. Tell me what needs a reply before noon, what to prepare for each meeting and what you couldn’t check. Link to the messages and meetings.
 
-The time is in the time zone of the computer running Breeze. For a preview, open the bar at the top of the chat and choose **Check now**. Keep Breeze running or use the [background service](../README.md#keep-breeze-running).
+The time is in the time zone of the computer running Breeze. For a preview, open the bar at the top of the chat and choose **Check now**. Keep Breeze running or use the [background service](../README.md#keep-it-running).
 
 Breeze is told to say what it could not read. The bar at the top of the chat lists recent checks and any trouble. Deadlines on private tasks appear separately in Today. Breeze does not give that task list to the model.
 

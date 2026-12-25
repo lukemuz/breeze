@@ -1,35 +1,51 @@
 # Breeze
 
-> **Work in progress.** Breeze is under active development. Features and setup instructions may change.
+A personal AI assistant that you host yourself. Use whichever model you like, from your computer or phone, and keep your chats, notes and everything it makes on your own machine.
 
-Breeze is a personal agent for thinking through decisions, researching options and following up. Start in **Chat**. Ask a question, or ask Breeze to keep working on something. It comes back to the same chat. **Today** brings back the changes, deadlines and decisions that need you. **Library** keeps the original notes, projects, tasks and artifacts together.
+> **Work in progress.** Breeze is built for one person, and features and setup may change.
 
-The agent can use [tools you select](docs/connectors.md) in your chats, including while you’re away. Editable Markdown guides cover research, shopping, travel, decisions, meetings, inbox work and briefings. Breeze manages permissions, scheduling, approvals and receipts. The notebook, deadlines and local account views also work without a model.
+- **Any model.** Use your ChatGPT plan, any model on OpenRouter, or one running on your computer. Switch in the middle of a chat, or ask another model the same question and compare.
+- **Chats that keep going.** Say “tell me when fares to Lisbon drop” and the chat checks back on its own. It writes when something matters and stays quiet otherwise.
+- **Artifacts.** Ask for a trip planner, a calculator or a small game. It opens beside the chat, and you change it by talking. Each one, with every version, is a plain HTML file that you own.
+- **Memory you can read.** A short **About me** list follows you to every model. Decisions, lists and tasks go into Markdown notes. You choose which notes chats can use.
+- **Undo instead of asking.** Changes to your notes and artifacts happen right away and can be undone. Breeze asks before it acts in a connected service, such as adding a calendar event.
+- **Connections.** Search the web without any setup. Connect Gmail, Google Calendar, GitHub or your own MCP servers.
 
-- `breezed` is the Go service built on [luft](https://github.com/lukemuz/luft). It owns the data, scheduling, approvals and HTTP and WebSocket APIs.
-- `ui/` is the React and TypeScript interface for Chat, Today and Library.
+## The app
 
-Start with the [five-minute walkthrough](docs/guide.md), [local account setup](docs/guide.md#calendar-and-mail) or [connector setup](docs/connectors.md).
+| Place | What it is for |
+| --- | --- |
+| **Chat** | Where nearly everything happens. |
+| **Today** | A short briefing: what needs a decision, what is due and what changed. |
+| **Library** | Your notes, tasks, projects, artifacts and every chat that keeps going. |
 
-See the [product vision](docs/vision.md) for who Breeze serves and the [delivery plan](docs/roadmap.md) for pilot scenarios, including [purchases with approval](docs/roadmap.md#purchasing-pilot).
+The [guide](docs/guide.md) explains each part. The [vision](docs/vision.md) and [roadmap](docs/roadmap.md) say where Breeze is heading.
 
-## Quickstart
+## Install
+
+You need Git, Make, [Go](https://go.dev/dl/) 1.26 or newer and [Node.js](https://nodejs.org) 22.6 or newer. Breeze builds on Linux, macOS and Windows. The background service below is for Linux.
+
+On Arch or Omarchy:
 
 ```bash
-make            # builds bin/breezed and ui/dist (needs Go and Node)
-make dev        # runs breezed serving the UI
+sudo pacman -S --needed git make go nodejs npm libsecret
 ```
 
-`breezed` prints a link like `http://127.0.0.1:8787/#token=…`. Open it once; the UI saves the token.
-Then pick a model under **Settings → Model**, or start in demo mode with `-provider mock`.
+To let Breeze read PDFs, add `poppler`. `libsecret` lets it encrypt your sign-ins and API keys with a key from the desktop keyring, which has to be running and unlocked. [Credential storage](docs/guide.md#credential-storage) covers other systems and computers without a desktop.
 
-With a real model, chats can already [search the web](docs/guide.md#web-search). Open **Settings → Connections** to [set up Gmail, Google Calendar and GitHub](docs/connectors.md). Connected services are available in your chats. For example, after connecting Gmail and Calendar, ask in Chat for a [daily briefing](docs/guide.md#reading-the-morning-briefing).
+### Try it
 
-> Every day at 8 AM, check Google Calendar and Gmail. Tell me what to prepare for, which messages need a reply and what you couldn’t check.
+```bash
+git clone https://github.com/lukemuz/breeze.git
+cd breeze
+make dev
+```
 
-### Keep Breeze running
+Open the link it prints, which looks like `http://127.0.0.1:8787/#token=…`. The browser remembers the token, so you need the link only once. Press Ctrl+C in the terminal to stop.
 
-Scheduled checks need the computer awake and `breezed` running. On Linux with systemd, stop any other copy and install it as a service that starts when you log in.
+### Keep it running
+
+Breeze can only check on things while it runs and the computer is awake. On Linux with systemd, stop the copy from the last step, then install it as a service:
 
 ```bash
 make install-service
@@ -37,38 +53,36 @@ systemctl --user daemon-reload
 systemctl --user enable --now breezed.service
 ```
 
-Then open `http://127.0.0.1:8787`. If it asks for a token, find it in `~/.breeze/token`. The service uses the default data directory and inherits your systemd user environment. On a fresh setup it starts with a dedicated workspace. Check Settings for worker paths and model credentials. After an update, run `make install-service` again and restart the service. Chats that were due while it was off are checked on startup.
+It starts when you log in, at `http://127.0.0.1:8787`. If it asks for a token, use the one in `~/.breeze/token`. To start it with the computer, before you log in, also run `loginctl enable-linger`. Saved sign-ins may not work until the keyring is unlocked.
 
-To use Breeze as an app on a desktop, open it in Chrome or Edge and choose **Install**, or in Safari choose **File → Add to Dock**.
+To see what it is doing, run `journalctl --user -u breezed -f`.
 
-### Models
-
-Choose **ChatGPT**, **Local** or **OpenRouter** under **Settings → Model**. With an eligible ChatGPT plan, choose **Continue with ChatGPT** on this computer. No API key is required for that option. See [model setup and CLI delegation](docs/guide.md#choose-a-model) for permissions, storage and optional use of Claude Code or Codex.
+### Update
 
 ```bash
-# OpenRouter: any hosted model
-export OPENROUTER_API_KEY="sk-or-..."
-./bin/breezed -static ui/dist
-
-# Local model through any OpenAI-compatible server (Ollama, llama.cpp, LM Studio)
-BREEZE_PROVIDER=local BREEZE_LOCAL_URL=http://127.0.0.1:8080 BREEZE_LOCAL_MODEL=ornith-9b \
-  ./bin/breezed -static ui/dist
+git pull
+make install-service
+systemctl --user daemon-reload
+systemctl --user restart breezed.service
 ```
 
-Example llama.cpp server for the local option:
+Your data stays where it is, and checks that were due in the meantime run after the restart. Copy `~/.breeze` first if you want a backup.
 
-```bash
-~/.local/share/local-llm/llama.cpp-b12503/llama-server \
-  -m ~/.local/share/local-llm/models/Ornith-1.5-9B-Q4_K_M.gguf \
-  --alias ornith-9b -ngl 999 -t 8 -c 16384 \
-  --jinja --reasoning-budget 0 --repeat-penalty 1.05 --host 127.0.0.1 --port 8080
-```
+## Choose a model
 
-You can change the provider, model and keys later in Settings. Before saving credentials or upgrading an installation that has saved keys, [set up the keyring](docs/guide.md#credential-storage).
+Open **Settings → Model** and pick the default for new chats. The model name in the message box changes it for one chat.
 
-### On your phone
+| Option | What you need |
+| --- | --- |
+| **ChatGPT** | An eligible ChatGPT plan. Choose **Continue with ChatGPT** on the computer that runs Breeze. No API key. |
+| **OpenRouter** | An API key. Gives you Claude, Gemini and many other models, billed by use. |
+| **Local** | An OpenAI-compatible server such as Ollama, llama.cpp or LM Studio. Enter its address without `/v1`, for example `http://127.0.0.1:11434`. |
 
-Breeze installs on an iPhone (iOS 16.4 or later) or Android phone from the browser, with no app store. [Tailscale](https://tailscale.com/download) gives it a private HTTPS address that only your own devices can reach.
+Pick a model that can use tools. To look around without one, choose **Try Demo**, which gives scripted replies. [More about models](docs/guide.md#choose-a-model), including handing long jobs to Claude Code or Codex.
+
+## On your phone
+
+Breeze installs from the browser on an iPhone (iOS 16.4 or newer) or Android phone, with no app store. The phone shows what your computer is running, so the computer has to be on. [Tailscale](https://tailscale.com/download) gives Breeze a private HTTPS address that only your own devices can reach.
 
 1. On the computer that runs Breeze, install Tailscale and sign in. These commands also work on Arch and Omarchy.
 
@@ -84,36 +98,45 @@ Breeze installs on an iPhone (iOS 16.4 or later) or Android phone from the brows
 4. On an iPhone, follow the steps to add Breeze to your Home Screen and open it from there. If it asks for a code, enter the one shown.
 5. Choose **Turn on** when Breeze offers notifications.
 
-Breeze must be running for the phone to reach it. To keep it running while you're logged out, also run `loginctl enable-linger`.
-
 Using your own HTTPS proxy instead? Enter its address under **Settings → Phone → Use a different address**. If the proxy rewrites the Host header, start `breezed` with `-allow-origin https://<address>`. Breeze ignores `X-Forwarded-Host` for origin checks.
 
-## Pick up a project in Chat
+On a computer, Chrome and Edge can also **Install** Breeze as an app. In Safari, choose **File → Add to Dock**.
 
-Try “Save our decision to live near family in the Colorado project. Add a task to compare commute times.” It is saved right away, with an Undo under the reply. Next week, ask “Why did we choose that neighborhood?” or “Update the commute limit to 30 minutes and review it daily at 8 am.” Use a model that supports tools.
+## Your data
 
-Breeze keeps a short [About me](docs/guide.md#about-me) list that every model receives, and shows each change with an Undo. You choose for each note whether chats read it always, when it’s relevant or only when you attach it. Breeze saves the notes you ask for right away and shows an Undo under the reply. Archived chats can be searched and restored.
+Everything is in `~/.breeze`. To back it up, stop Breeze and copy that folder.
 
-## Chats that keep going
+| Path | Contents |
+| --- | --- |
+| `chats.db` | Every chat, in a SQLite database |
+| `notebook/` | Notes and tasks, as Markdown files |
+| `memory/profile.md` | About me |
+| `artifacts/` | Artifacts as HTML files, with every version in `versions/` |
+| `settings.json` | Settings, with saved keys encrypted |
+| `token` | The key to your Breeze |
 
-Any chat can continue on its own. Ask for it in your own words, such as “tell me when fares to Lisbon drop” or “plan my dinners every Sunday”. Breeze looks again when it makes sense for what you asked, writes in the same chat when something matters and stays quiet otherwise. A chat with news moves to the top, shows as unread and notifies your phone. See [how to control it](docs/guide.md#chats-that-keep-going).
+Breeze has no server of its own. What you send, and the notes and tool results a chat uses, go to the model you picked. Search terms go to the search service. With a local model, no AI company receives your chats, but searches, opened links and connected services still go out.
 
-## Access and storage
+Worth knowing:
 
-- Treat the API token as access to the entire notebook, configured accounts and approvals. Routes under `/api/` except health require the bearer token. It is generated in `~/.breeze/token` on first use. Keep the printed browser link private.
-- The Vite dev server and same-origin clients are allowed by default. Configure additional origins with `-allow-origin`. Use a trusted encrypted connection for remote access.
-- Chats cannot look up notes set to **Only when I attach it**, notes set to **Never** or archived notes. Project membership preserves each item’s permissions. Chats are in `~/.breeze/chats.db`. Chats, notes and worker summaries are not encrypted. The first start after an update from an older version moves chats into that file and keeps the old files in `~/.breeze/sessions-imported`. To back up, stop Breeze and copy `~/.breeze`. Anyone with data directory access or the API token can read them.
-- The built-in web fetcher rejects private and loopback network destinations. Local MCP programs run with the daemon’s account permissions. Choose a model server you trust.
-- Artifacts, the small HTML apps Breeze makes, are files in the data directory. They run in a sandboxed iframe with a restricted content policy. They can access their own JSON. Reading shared memory or a task list requires explicit user consent. An app could retain a copy or navigate its own frame to an external URL. Share only with apps you trust.
-- Real-model chat updates **About me** without asking, with a receipt and Undo. It asks first if the reply used a web page, search result, connected service or attachment that Breeze read. Changes to notes and artifacts also come with an Undo. A note that every chat reads needs your OK if the reply used such outside text. [What needs your OK](docs/guide.md#what-needs-your-ok) has the details. Chat worker approval follows worker settings. Sharing selected reads with a worker always requires approval. A chat that continues on its own follows the same rules. It can use connected service reads and custom MCP tools listed in `read_only` unattended, and waits for you before it acts in a service, unless you allowed that for the chat. Demo chat simulates delegation. Manually starting a CLI job in Library → Ongoing runs the installed worker.
+- **The token opens everything:** your notes, your connected accounts and your approvals. Keep it and the link that contains it private. Keep Breeze on its default local address and use Tailscale or another encrypted connection to reach it from elsewhere.
+- **Chats and notes are not encrypted on disk.** Anyone who can read `~/.breeze` can read them.
+- **Chats respect each note's setting.** They cannot look up archived notes or notes set to **Never** or **Only when I attach it**.
+- **Artifacts run in a sandbox** without access to your token or chats, and ask before they see your tasks or About me. One could still keep what you share with it, or lead its own frame to another site, so share only with artifacts you trust.
+- **Text from outside is treated with care.** If a reply read a web page, a file or a connected service, Breeze asks before changing About me or a note that every chat reads. See [what needs your OK](docs/guide.md#what-needs-your-ok).
+- **Chats that keep going follow the same rules.** They can read from the services you turned on while you are away, and wait for you before acting in one, unless you allowed that for the chat.
+- **Local tools have your permissions.** Custom MCP servers and CLI workers run as your user account. The built-in web reader refuses private network addresses.
+
+[External tools](docs/connectors.md) covers connected accounts and what each one can do.
 
 ## Development
 
-[Engineering notes](docs/engineering-notes.md) collect optional ideas outside the delivery plan.
+`breezed` in `cmd/` and `internal/` is a Go service built on [luft](https://github.com/lukemuz/luft). It owns the data, scheduling, approvals and the HTTP and WebSocket API. `ui/` is the React and TypeScript app.
 
 ```bash
-make test       # gofmt check, go vet, go test -race
-make check      # test + UI build
-npm --prefix ui test       # calendar file tests with Node 22.6 or newer
-npm --prefix ui run dev   # Vite on :5173, proxied to breezed on :8787
+make check                # gofmt, go vet, Go tests with -race, and the UI build
+npm --prefix ui test      # UI tests
+npm --prefix ui run dev   # UI on :5173 with live reload, using breezed on :8787
 ```
+
+`./bin/breezed -h` lists the startup options. Each also has an environment variable, except `-provider`. `BREEZE_PROVIDER`, `BREEZE_LOCAL_URL`, `BREEZE_LOCAL_MODEL` and `BREEZE_OPENROUTER_MODEL` set the first-run defaults, and `OPENROUTER_API_KEY` supplies a key without saving it.
