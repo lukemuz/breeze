@@ -1,48 +1,41 @@
-# External tools in Breeze
+# Connections
 
-Open **Settings → Connections** on the computer running Breeze. Nothing is connected by default. Chats [search the web](guide.md#web-search) without a connection here. Choose a service to review access, sign in or disconnect. Use a real model for Chat and scheduled checks. Demo mode cannot run these tools.
+Connect services in **Settings → Connections** on the computer that runs Breeze. Nothing is connected at first, and [web search](guide.md#web-search) works without it. The tools need a real model, not Demo.
 
-## Connect a service
+| Service | What Breeze can do |
+| --- | --- |
+| Gmail | Search and read mail and drafts. If you turn drafts on, it can also write a draft after you approve it. It has no way to send. |
+| Google Calendar | Read your calendars and events. |
+| GitHub | Read repositories, issues, pull requests and releases. |
 
-| Service | Setup | What Breeze can do |
-| --- | --- | --- |
-| Web search | Chats already search the web, so you rarely need this. Choose **Connect Web search**. The [Exa search server](https://exa.ai/docs/get-started/exa-mcp) receives search queries. No account key is required for this setup. | Search public sources. Keep private details out of the query. |
-| Gmail | Use the Google steps below. Leave draft creation off to start with read access. | Search threads and read messages, threads and drafts. If enabled and available, [create a draft](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/create_draft) after approval. Breeze has no send tool for Gmail. |
-| Google Calendar | Sign in separately using the Google steps. | List calendars and events, and read event details. |
-| GitHub | Enter a fine-grained token in Settings with read access to only the repositories you need, or use configured OAuth for public repositories. | Look up repositories, issues, pull requests and releases through the [read-only GitHub server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md). |
+Set up [credential storage](guide.md#credential-storage) first. You can connect one account for each service.
 
-Connections use a fixed list of [MCP](https://modelcontextprotocol.io/) endpoints and tools. A service may offer fewer tools depending on account permissions. Expand the connected row to see the account and actual available operations. To change accounts or draft access, disconnect and reconnect. You can have one account per service.
+## Gmail and Google Calendar
 
-### Sign-in and storage
+Breeze doesn't ship with a Google app of its own, so you make one for yourself:
 
-1. For Gmail, Calendar or GitHub, use [credential storage](guide.md#credential-storage) through macOS Keychain, Windows Credential Manager or Linux Secret Service with `secret-tool`. For a headless Unix service, set `BREEZE_CONNECTION_KEY_FILE` in the service environment to an absolute path to a private file containing 32 random **bytes**. Use mode `0600`, keep it separate from Breeze data and preserve it across restarts. Losing the key requires reconnecting. Public search needs neither.
-2. For Google, follow [Quick setup for personal use](https://developers.google.com/workspace/guides/configure-mcp-servers). Enable the relevant Workspace APIs and MCP services. Choose a **Desktop app** OAuth client enabled for an AI-powered agent. Download its JSON and select it in the service row. This build ships without shared OAuth client credentials. Never paste the file, token or secret into Chat.
-3. Choose **Start sign-in**. If needed, click **Continue with Google** or **Continue with GitHub**. Approve access in the system browser on the same computer within ten minutes. Check the account back in Breeze. If a service declines sign-in, expand its row for the problem.
-4. Google requests account email and offline access. Gmail requests `gmail.readonly` and optionally `gmail.drafts.create`. Calendar requests `calendar.calendarlist.readonly` and `calendar.events.readonly`. Breeze uses Google's `/mcp/v1self` endpoints. [Google policy and endpoint limits](https://developers.google.com/workspace/guides/configure-mcp-servers) can restrict results or prevent drafts. Reconnect with read access only if drafts are unavailable.
+1. Follow Google's [setup for personal use](https://developers.google.com/workspace/guides/configure-mcp-servers). Turn on the Gmail and Calendar APIs and their MCP services.
+2. Create an OAuth client of the type **Desktop app**, enabled for an AI-powered agent, and download its JSON file.
+3. In Breeze, choose the file in the row for Gmail or Calendar, then **Start sign-in**.
+4. Approve access in the browser on the same computer within ten minutes. Then check that Breeze shows the right account.
 
-Administrators can provide a private `~/.breeze/oauth-clients.json` file with either or both registrations below. This file contains plaintext application secrets. Use mode `0600` and a regular file under 16 KiB. For a web client or [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps), register `http://127.0.0.1:8787/oauth/callback` with the actual daemon port. GitHub OAuth requests `read:user`. A private repository needs the separate token option.
+Gmail and Calendar sign in separately. If Google refuses drafts for your account, connect again with reading only.
 
-```json
-{
-  "google": {"client_id": "YOUR_GOOGLE_CLIENT_ID", "client_secret": "YOUR_GOOGLE_CLIENT_SECRET"},
-  "github": {"client_id": "YOUR_GITHUB_CLIENT_ID", "client_secret": "YOUR_GITHUB_CLIENT_SECRET"}
-}
-```
+## GitHub
 
-Breeze encrypts saved access tokens, refresh tokens and the associated OAuth client credentials in `connections.json`. Account labels, tool definitions and conversations are ordinary local records. Protect the whole data directory. Disconnect removes the saved account and cancels active requests where possible. It cannot undo a submitted action, erase previous results or revoke the provider's authorization. Revoke at the provider separately if needed. A chat that keeps going loses access until you choose the tools again.
+Create a fine-grained token with read access to only the repositories you need, and enter it in Settings. For public repositories, you can sign in with your own OAuth app instead, as below.
 
-## Use a connection
+## Using a connection
 
-A connected service is available in your chats. Choose the plug in the message box to narrow access or **Clear selection** before sending. Leaving Chat restores the default selection. Removing a tool does not clear prior messages. The model receives the tool descriptions, inputs it generates and results. External services receive the arguments of calls made to them.
+A connected service is available in every chat. Choose the plug in the message box to narrow that for one chat. A chat that [keeps going](guide.md#chats-that-keep-going) uses what was selected when you last wrote there.
 
-A chat that [keeps going](guide.md#chats-that-keep-going) can use the reads you selected in it, such as for a [morning briefing](guide.md#reading-the-morning-briefing). To change them, change the selection and write in that chat.
+Reading happens without asking. For anything else, see [what needs your OK](guide.md#what-needs-your-ok). If Breeze can't tell whether a draft was saved, look in Gmail before asking again.
 
-Breeze asks before it saves a Gmail draft, unless you choose **Always in this chat**. Look at the account, recipients, subject and entire message. Breeze requires a draft ID and a message ID from Gmail to confirm creation. If the result is uncertain, inspect Gmail Drafts before considering another request. A new approval can create another draft.
+The model sees the results it reads, and they stay in the chat. **Disconnect** stops access from then on. To withdraw Breeze's permission at the service too, do that in your Google or GitHub account.
 
-## Connect a custom local server
+## Your own tools
 
-1. Install a trusted stdio server on the machine running `breezed`. Test its authentication with a low-risk account. Check which files, credentials, services and network destinations the program can access.
-2. Add an entry to `~/.breeze/connectors.json` in the daemon's data directory. Keep this file private. Replace the example path, arguments and names with the actual ones supported by your server. Omit `read_only` to require approval for every call.
+Breeze can use any local [MCP](https://modelcontextprotocol.io/) server that talks over stdio. List it in `~/.breeze/connectors.json`, readable only by you:
 
 ```json
 [
@@ -56,19 +49,46 @@ Breeze asks before it saves a Gmail draft, unless you choose **Always in this ch
 ]
 ```
 
-3. In **Settings → Connections → Custom MCP servers** choose **Discover tools**. This starts the program and reads its advertised tools. Check names, descriptions and permissions. Discovery alone gives the agent no access.
-4. In Chat, choose the plug in the message box and select just the tools for the conversation. The selection clears when you leave Chat or switch conversations. A turn already submitted can continue. Use **Stop** to interrupt it. Data already sent may be retained in the conversation or by the provider.
-5. To use them regularly, ask in that chat. It keeps the tools you selected there. Demo cannot use MCP tools.
+1. In **Settings → Connections → Custom MCP servers**, choose **Discover tools**. This starts the program but gives chats no access.
+2. In a chat, choose the plug and select the tools. They stay selected until you leave the chat. A chat that keeps going keeps them.
 
-## Understand a grant
+Breeze runs the tools in `read_only` without asking, even while you're away, so check what they really do. It asks before every other tool. The program runs as your user account, and Breeze can't limit what it does.
 
-- Treat `read_only` as your explicit authorization for unattended calls to those exact names. Verify the server and operation yourself. A read may disclose a query, access sensitive data or incur costs. The process inherits the daemon's account and environment. Breeze cannot confine what the executable does. The server's own read-only hints do not grant permission.
-- Every other tool asks first. Choose **Allow once**, or **Always in this chat** to skip the question there until you choose **Ask again**. Check the server, tool, destination, account and complete arguments. Chat waits for your decision. A chat that continues on its own notifies you and waits. Denial sends no tool call.
-- The selected model sees tool descriptions, input schemas and results. The full arguments of a proposed action and the returned text are stored locally. Check the destination after an ambiguous reply. A successful tool response alone may leave a reservation or purchase unconfirmed.
-- **Refresh tools** discovers changes. A configuration or tool definition change invalidates the corresponding selection. **Disconnect** revokes the server's grants, including recurring access. Reconnecting requires fresh selection. Choose the tools again in affected chats. Disconnecting cannot recall data or cancel a call already dispatched. Revoke service credentials separately at the provider.
+If a tool's definition changes, choose **Refresh tools** and select it again. A call may take 45 seconds and return 12,000 bytes of text. A server can offer 256 tools, and a chat can use 32.
 
-## Compatibility and limits
+## Local calendar and mail files
 
-For local stdio servers, each discovery or call gets a fresh process with a 45-second timeout. Breeze reads up to 16 pages and 256 tools per server, with a 2 MiB response budget per process. Choose up to 32 tools per chat. Each call rechecks the live tool definition before dispatch. Tools must support JSON object arguments. Text responses are limited to 12,000 bytes. Use smaller queries for long results. `mcp-tools.json` is a generated local cache.
+If another program already syncs your calendar or mail to this computer, Breeze can show them in Today without any sign-in. Create `~/.breeze/accounts.json`, readable only by you:
 
-The built-in services use [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), accepting JSON or event streams with a 4 MiB budget per exchange. Each call checks the current tool definition and grant. Changed definitions require reconnecting. Browser sign-in, refresh, coverage checks and draft receipts have [simulated provider tests](../internal/server/connections_test.go). A live-account pilot is still pending.
+```json
+[
+  {
+    "id": "Personal",
+    "calendar": "/absolute/path/to/personal.ics",
+    "address": "you@example.org",
+    "maildir": "/absolute/path/to/Maildir",
+    "drafts": true
+  }
+]
+```
+
+Leave out `calendar`, or the three mail fields, if you don't need them. Then choose what to allow under **Settings → Local calendar and mail** and **Save access**.
+
+- **Calendar:** one iCalendar file up to 4 MB. Common repeating events work. Breeze warns about ones it can't read.
+- **Mail:** message headers from up to 1,000 files each in `new` and `cur`, and the text of plain messages. **Track reply** reminds you until the other person answers.
+- **Drafts:** a reply you approve is saved in the mailbox's `.Drafts` folder. Nothing is sent, though your sync program may upload it.
+
+To import a calendar file as tasks, or export a week of tasks, use **Library → Tasks → Week view**.
+
+## Saving your OAuth apps
+
+Instead of choosing a file for each sign-in, you can put your OAuth apps in `~/.breeze/oauth-clients.json` with mode `0600`:
+
+```json
+{
+  "google": {"client_id": "YOUR_GOOGLE_CLIENT_ID", "client_secret": "YOUR_GOOGLE_CLIENT_SECRET"},
+  "github": {"client_id": "YOUR_GITHUB_CLIENT_ID", "client_secret": "YOUR_GITHUB_CLIENT_SECRET"}
+}
+```
+
+For a web client or a [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps), register `http://127.0.0.1:8787/oauth/callback`, with your port if you changed it. This file is not encrypted.

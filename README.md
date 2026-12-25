@@ -19,7 +19,7 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 | **Today** | A short briefing: what needs a decision, what is due and what changed. |
 | **Library** | Your notes, tasks, projects, artifacts and every chat that keeps going. |
 
-The [guide](docs/guide.md) explains each part. The [vision](docs/vision.md) and [roadmap](docs/roadmap.md) say where Breeze is heading.
+The [guide](docs/guide.md) explains each part, and the [vision](docs/vision.md) says where Breeze is heading.
 
 ## Install
 
@@ -127,7 +127,7 @@ Worth knowing:
 - **Chats that keep going follow the same rules.** They can read from the services you turned on while you are away, and wait for you before acting in one, unless you allowed that for the chat.
 - **Local tools have your permissions.** Custom MCP servers and CLI workers run as your user account. The built-in web reader refuses private network addresses.
 
-[External tools](docs/connectors.md) covers connected accounts and what each one can do.
+[Connections](docs/connectors.md) covers connected accounts and what each one can do.
 
 ## Development
 
