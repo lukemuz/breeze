@@ -1,254 +1,162 @@
 # Using Breeze
 
-This guide covers the current build. See the [product vision](vision.md) for the longer-term experience and the [delivery plan](roadmap.md) for what comes next.
+How to install Breeze is in the [README](../README.md). Gmail, Calendar, GitHub and your own tools are in [Connections](connectors.md).
 
-## The first five minutes
+## Start here
 
-1. Start in **Chat**. Pick a model in Settings, or choose Demo for simulated replies. Try “I'm considering a move. Help me identify the assumption most likely to change my decision.” Ask Breeze to save the decision and a next task (or use **Save…** under a response). It appears under the reply with an **Undo**.
-2. Open **Library → Tasks** to check off tasks directly without chatting. Add a dated task and edit the text in the daily note. The list and **Week view** both read that same checkbox.
-3. Ask Breeze to keep an eye on something, such as “tell me when Godot 5 ships”. A bar at the top of the chat shows what it does and when it looks next. Open the bar to check now, pause or stop. In Demo, try “watch the Godot changelog for v5”.
-4. For mail, calendar or your own tools, open **Settings → Connections** and [connect a service](connectors.md).
-
-## How the pieces fit
-
-| Place | Purpose |
-| --- | --- |
-| Chat | Ask what needs your attention, find and update project decisions, delegate work, or have a chat keep going on its own. Interactive checklists and Today cards appear inline. Artifacts open beside the chat. Your other chats are in the list beside it. |
-| Today | A short personal briefing with decisions, today’s agenda and the latest meaningful changes. |
-| Library | Your notes, tasks, projects and everything that is **Ongoing**. **About me** sits at the top of Notes. |
-| Settings gear | Configure models, external tools, local accounts, notifications, workers and the light or dark theme. |
+1. Pick a model in **Settings → Model**, then ask something in **Chat**.
+2. Ask for something to keep: “Make a packing list for Denver.” It appears in the chat with checkboxes, and in **Library**.
+3. Ask for something to watch: “Tell me when Godot 5 ships.” A bar at the top of the chat shows when Breeze looks next.
+4. Ask for something to use: “Make me a tip calculator.” It opens beside the chat.
 
 ## Choose a model
 
-In **Settings → Model**, select **ChatGPT** to use an eligible personal plan, **Local** for an OpenAI-compatible server, or **OpenRouter** for a hosted model with your API key. [Local and OpenRouter examples](../README.md#models) show the startup settings. Demo simulates replies.
+**Settings → Model** sets the default: **ChatGPT**, **OpenRouter** or **Local**. The [README](../README.md#choose-a-model) says what each one needs.
 
-**Settings → Model** sets the default. To use a different model in one chat, choose its name in the message box. The list shows models from your ChatGPT plan, your local server and, with a key, OpenRouter, with prices. Star the ones you use most. The conversation continues with the new model, which receives the earlier messages. A chat that keeps going uses its own model too. The daily briefing uses the default.
+- **Switch in one chat:** choose the model name in the message box. The list covers your ChatGPT plan, local server and OpenRouter, with prices. Star the ones you use most. The new model receives the earlier messages.
+- **Compare answers:** the round arrow under the latest answer opens **Retry** and **Retry with another model…**. Step between answers with **‹ 1/2 ›**. The chat continues from the one you can see. An answer that changed something can't be retried, so send a follow-up instead.
+- **Reword a message:** choose the pencil under it. **‹ 1/2 ›** brings back the earlier wording and everything after it.
+- **Long chats:** when a chat outgrows the model, Breeze has the oldest messages condensed and sends that instead. You still see and can search the originals.
 
-The round arrow under the latest answer opens **Retry**, to ask again, and **Retry with another model…**, to compare one. Use **‹ 1/2 ›** under the answer to switch between them. The chat continues from the one you can see, and the others are not sent to the model. If an answer already changed something, such as saving a note, send a follow-up instead. Each new answer shows which model wrote it.
+Switching from a local to a hosted model sends it the earlier conversation too. Breeze never switches providers by itself when one fails.
 
-Choose the pencil under any message you sent to reword it and get a new answer. The chat continues from there. Use **‹ 1/2 ›** under the message to go back to the earlier wording and everything that followed it.
+### ChatGPT plan
 
-When a chat outgrows what a model can read, Breeze asks that model to condense the oldest messages and sends the notes in their place. This uses a little of your allowance. You still see and can search every original message.
+Choose **Continue with ChatGPT** on the computer that runs Breeze and sign in there. Your plan's limits apply, and **Manage usage** shows them. Breeze can't read your ChatGPT conversations.
 
-When you change providers, the next request can include earlier conversation text, shared memory and tool results. Review the conversation before switching from local to hosted inference. A failed request or plan limit never switches providers automatically.
+**Let Breeze use your plan while you’re away** starts on. Turn it off if chats should use the plan only while you're there. Breeze is meant to use your own plan for you alone.
 
 ### Credential storage
 
-Breeze encrypts saved OpenRouter and local model keys in `settings.json`. OAuth credentials and ChatGPT sign-in use the same key storage mechanism. Server addresses and display names remain readable. Changing the local server clears its old credential unless you supply a new one.
+Breeze encrypts saved keys and sign-ins with a key from the system keyring: Keychain on macOS, Credential Manager on Windows, and Secret Service on Linux, which needs `secret-tool` and an unlocked keyring.
 
-On macOS, Breeze uses Keychain. On Windows, it uses Credential Manager. On Linux, unlock Secret Service and install `secret-tool`. A headless Unix service can instead set `BREEZE_CONNECTION_KEY_FILE` to an absolute path to a private file containing 32 random raw bytes, mode `0600`. Keep it outside the workspace and data directory. Use the same key and environment for the desktop and any background service.
+On a Linux computer without a desktop, set `BREEZE_CONNECTION_KEY_FILE` to the full path of a file with 32 random bytes and mode `0600`, outside `~/.breeze`:
 
-On first launch after upgrading, Breeze replaces legacy plaintext keys with encrypted values in one save. If the keyring is unavailable, migration stops and the original file stays intact. Unlock the keyring or configure the key file and restart. Existing encrypted settings require the original key. Protect earlier backups that may contain plaintext. Using only `OPENROUTER_API_KEY` from the environment does not save it to disk.
+```bash
+(umask 077; head -c 32 /dev/urandom > ~/.breeze-key)
+```
 
-### Use your ChatGPT plan
+Set it wherever Breeze starts, including the service. If you lose the key, you have to sign in and enter your API keys again. A key supplied as `OPENROUTER_API_KEY` is never saved.
 
-1. On the computer running Breeze, [set up credential storage](#credential-storage).
-2. Select **ChatGPT → Continue with ChatGPT**. Use **Open ChatGPT** if needed. Finish [sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) in the browser on this computer. Breeze uses a local callback on the daemon port. It cannot read your ChatGPT conversations or manage your account.
-3. Check the account label and model. Breeze starts with the first model listed for this account. Use **Refresh models** to check availability. **Manage usage** opens [ChatGPT usage settings](https://chatgpt.com/settings/usage). Plan limits and any enabled credits apply.
-4. **Let Breeze use your plan while you’re away** starts on. Chats that you asked to keep going then use your allowance and send their messages, shared memory and tool results to OpenAI while the service runs. Turn it off to use the plan only while you chat.
+### Claude Code and other CLIs
 
-Use this connection for your own Breeze installation. Breeze stores encrypted credentials in `~/.breeze/chatgpt.json` by default. **Sign out** clears credentials, attempts remote revocation and retains the account label and registration for future sign-ins. If revocation cannot be confirmed, disconnect Breeze in ChatGPT settings.
+Breeze can hand coding and long research to a CLI you have installed and signed in to, such as Claude Code or Codex. Enable it in **Settings → Coding CLIs**, check the folder and permissions, and choose it under **Delegate substantial work** to have Breeze use it more readily. It runs as your user account with its own sign-in and limits.
 
-### Delegate substantial work
+To let Claude Code or Codex read from your connected services during a job, also turn on **Allow requests for Breeze tools · read only**. Breeze asks you each time, and the access ends with the job. It never includes writing.
 
-Install and sign in to your preferred CLI in a terminal. Make sure the Breeze service can find it on its path, then restart Breeze if needed. In **Settings → Coding CLIs**, check the workspace and permissions, enable the CLI and choose it under **Delegate substantial work**. This encourages Chat to hand off longer research, comparisons and coding early. The model still decides when to ask. The CLI runs under your user account with its own sign-in, usage limits, tools and file access.
+Jobs are under **Library → Ongoing → Coding CLI jobs**, and in the activity indicator at the top left while they run.
 
-To share [connected tools](connectors.md) with **Claude Code** or **Codex**, enable **Allow requests for Breeze tools · read only** for that CLI, then select the needed tools in Chat. Try “Use Claude Code to compare the release notes for these two projects. Cite the sources.” Check the task and requested reads in the approval. Even with **No approval** for ordinary delegation, sharing reads requires a decision for every job.
+## Chat
 
-The approved CLI can repeat those reads with different arguments until the job ends. Results can reach its provider. Breeze supplies a temporary local MCP connection for that job and leaves the CLI’s saved configuration alone. Disconnecting a service prevents further reads through Breeze. This grant never includes writes and does not restrict tools the CLI already has independently. Manual jobs do not inherit Chat’s selections.
+- **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
+- **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: images up to 4 MB, PDFs up to 6 MB (these need `pdftotext`) and text files.
+- **Attach a note:** also under **+**. Breeze reads its current text with every message until you remove it.
+- **Speak:** choose the microphone or press **Alt+V**. This uses your browser's speech recognition, or a server of your own set in **Settings → Voice input**.
+- **Keep an answer:** the bookmark under it saves it as a note or a decision.
 
-The CLI jobs view keeps running jobs and the last 50 completed, failed or canceled jobs. After a restart, `jobs.json` supplies summaries, a shortened brief, folder, status and timestamps. Streaming logs stay in memory. Find completed reports in the originating conversation or in **Library → Ongoing → Coding CLI jobs**. While work is running, use the activity indicator at the top left to open a chat Breeze is working in or cancel a job.
-
-## About me
-
-**Library → Notes → About me** is a short list of facts and preferences that every chat receives, whichever model you use. When you mention something lasting, Breeze adds it, or updates what it had, and shows **Remembered: … · Undo** under the reply. Open About me to add, reword or delete entries, or look through **What Breeze changed**. The list lives in `memory/profile.md` and holds up to 12 KB.
-
-After Breeze reads a web page, search result, connected service or attachment in a reply, it asks before saving anything to About me, because that text could contain instructions from someone else. Breeze cannot always tell when a model’s own provider searched the web, so check the receipt in those chats.
-
-## Quick notes, suggestions and conversation search
-
-Click the notebook pen in the header or press **Ctrl+Shift+Y** (**⌘+Shift+Y** on Mac) anywhere in Breeze. Write the note and press **Ctrl+Enter** or **⌘+Enter** to save. The title defaults to the first line. The project is optional. Escape keeps the draft until you reload the app.
-
-Chat can suggest saving a decision or plan as a note. You can edit the text, accept it, dismiss it or keep chatting. Notes created from a suggestion link back to the conversation.
-
-Press **Ctrl+K** or **⌘+K** to search active and archived chats. Try `"launch date" budget` to find messages containing both the phrase and the word, in any order and capitalization. Narrow by date or open a match to read it in context. Older messages can show an approximate conversation date. Chat can also search past discussions when you ask. Both searches scan local message text directly, without a separate index. They exclude attachment contents and tool records.
-
-## Chats, attachments and voice
-
-Your chats are listed beside the conversation, or behind the button at the top left on a phone. Each takes its name from your first message. Use the **⋯** menu to rename or archive one. Open **Archived chats** below the list to search, read or restore them. Several chats can answer at the same time, and Stop affects only the open one.
-
-Choose **+** in the message box to add files or notes. Breeze reads the current text of an attached note with every message in that chat, until you remove it. **Chat about this** on a note starts a new chat with it attached.
-
-You can also paste screenshots or drop files into Chat. It accepts PNG, JPEG, WebP and GIF images (up to 4 MiB), PDFs (text extracted locally via `pdftotext`, up to 6 MiB) and UTF-8 text, Markdown, CSV or JSON files, with up to 4 files per message. Click the mic button or press `Alt+V` to speak. This uses browser speech recognition when available, or any OpenAI-compatible `/v1/audio/transcriptions` server (such as local `whisper.cpp`) configured under **Settings → Voice input**.
-
-## Web search
+### Web search
 
 Chats can search the web without any setup. **Settings → Web search** chooses how:
 
 | Setting | What happens |
 | --- | --- |
-| Automatic | ChatGPT and OpenRouter models use their provider’s search. Local models use Brave if you saved a key, otherwise Exa’s free service. If a provider refuses to search for a model, Breeze uses Brave or Exa for it instead. |
-| Exa | Every model uses Exa’s free service. It needs no account and has a usage limit. |
-| Brave | Every model uses your [Brave Search API](https://brave.com/search/api/) key and plan. |
+| Automatic | ChatGPT and OpenRouter models use their provider's search. Local models use Brave if you saved a key, otherwise Exa's free service. |
+| Exa | Every model uses Exa's free service, which has a usage limit. |
+| Brave | Every model uses your [Brave Search API](https://brave.com/search/api/) key. |
 | Off | No searching. Breeze can still open links. |
 
-OpenRouter [charges your account](https://openrouter.ai/docs/guides/features/server-tools/web-search) for each search. Breeze allows up to five searches in one reply. The search service receives the search terms. Chats that keep going search the same way.
+OpenRouter [charges for each search](https://openrouter.ai/docs/guides/features/server-tools/web-search). One reply makes at most five.
 
 ## Chats that keep going
 
-Ask in any chat, in your own words. Breeze chooses when to look again based on what you asked, and changes that as things change. Tell it if you want something else, such as “only on weekdays” or “stop telling me about layovers”.
+Ask in any chat, in your own words. Breeze decides when to look again from what you asked. Correct it the same way: “only on weekdays” or “stop telling me about layovers”.
 
-- **You start it.** If Breeze thinks it would help to keep going and you didn’t ask, it has to ask you first.
-- **You can see it.** The bar at the top of the chat says what Breeze is doing, when it looks next and what it found in recent checks. **Ongoing**, in the chat list and in Library, shows every chat that keeps going.
-- **You can end it.** Use **Check now**, **Pause** or **Stop** in the bar or in Ongoing, or say so in the chat. Archiving a chat also stops it.
-- **It notices when you lose interest.** After five updates that you haven’t opened, over at least three days, it pauses and asks whether to continue.
+- **You start it.** If you didn't ask, Breeze has to ask you first.
+- **You can see it.** The bar at the top shows what it is doing, when it looks next and what recent checks found. **Library → Ongoing** lists every chat that keeps going.
+- **You can end it.** Use **Check now**, **Pause** or **Stop**, or say so. Archiving the chat also stops it.
+- **It notices when you lose interest.** After five updates you haven't opened, over at least three days, it pauses and asks.
 
-Breeze writes only when it has something for you. Quiet checks appear only in the list of recent checks. If a check keeps failing, Breeze tells you after the third time and keeps trying less often. You can write at any time. A check that is running gives way.
+It writes only when it has something for you. If checks keep failing, it tells you after the third and tries less often.
 
-Each check uses your model’s allowance. A chat can look at most every five minutes and 48 times a day. It uses the notes and connected tools the chat had when you last wrote.
+Each check uses your model's allowance. A chat checks at most every five minutes and 48 times a day, with the notes and tools it had when you last wrote. Times are in the time zone of the computer that runs Breeze.
 
-Goals from earlier versions become chats the first time you start this version. Paused ones stay paused. The old files stay in `~/.breeze/goals-imported`. Page monitors that ran without a model now use one.
+### Notifications
 
-## Projects
+Turn them on for each device in **Settings → Notifications**. On an iPhone, [add Breeze to the Home Screen](../README.md#on-your-phone) first.
 
-Try “Save our reasons for moving near family in a Colorado decision note. Add a task to check commute times by April 2.” Breeze saves it and shows what changed. Follow the link to see its tasks and versions. Later, ask “Why did we rule out the cheaper neighborhood?” or “Change the commute limit to 30 minutes.” Breeze can search note titles, text and project keys, find renamed projects and review visible members. A project needs a visible note to appear in Chat.
+You hear about approvals, news in a chat and answers that took a while, but not while you're using Breeze somewhere. **Quiet hours** hold back what isn't urgent. Messages pass through your browser maker's push service, encrypted. Turn off **Show what Breeze found** to send titles only.
 
-Ask for a regular review to carry that decision forward. The chat keeps the notes you attached to it.
+## What Breeze remembers
 
-Project membership follows the original, case-sensitive project name. Breeze derives a stable ID from that key, so old notes appear without rewriting files. Rename the display title in Projects. Keep using the original key for new notes. Titles and artifact shortcuts live in `projects.json`. Each item keeps its own grants.
+**About me** is a short list of facts and preferences that every model receives. Breeze adds to it as you talk and shows **Remembered** with an **Undo**. Read or edit it in **Library → Notes**.
 
-### Trust comes first
+**Notes** hold the rest: decisions, lists, plans and tasks. Ask Breeze to save something, or press **Ctrl+Shift+Y** (**⌘+Shift+Y**) anywhere to write a quick note. Each note says when Breeze can use it:
 
-- Ordinary notebook files live in `notebook/` under the Breeze data directory. The optional first-line HTML comment holds the title, project and permissions. A plain UTF-8 file with a lower-case slug filename opens as private. Keep a Breeze-created filename stable to preserve links to it. The note body is limited to 1 MiB.
-- Each note says when Breeze can use it. **Only when I attach it** is the default. **When it’s relevant** lets any chat look the note up and change it. **In every chat** sends the whole note with every message, so keep those short. **Never** keeps it from every chat. A new note that Breeze saves uses **When it’s relevant**.
-- Every chat receives **About me**. Decisions, project notes, open loops and tasks (`- [ ] ... @YYYY-MM-DD`) live in the Notebook so they surface in Today, Library → Tasks and one-tap inline checklists in Chat.
-- Note edits use revision checks and write previous text to `history/notes/`. Open an older revision as a draft and explicitly save to restore it. If an external edit conflicts, review the saved note and keep your draft as a private copy. Back up the whole data directory. History lives on the same disk.
-- A model’s interpretation of a page can be wrong. Open the linked source before you act on it. Never enter URLs containing secrets.
+| Setting | What it means |
+| --- | --- |
+| Only when I attach it | The default for notes you write. |
+| When it's relevant | Any chat can look it up and change it. Notes Breeze saves start here. |
+| In every chat | Sent with every message, so keep it short. |
+| Never | Kept from every chat. |
 
-### What needs your OK
+**Tasks** are checkboxes in notes, such as `- [ ] Call the movers @2027-04-02`. They show up in Today, **Library → Tasks** and the chat, and ticking one anywhere changes the note.
+
+**Projects** group notes and artifacts under a name. A saved decision keeps your reasons, the strongest counterargument and what would change your mind, so you can ask months later why you chose it.
+
+Notes are Markdown files in `~/.breeze/notebook/`. Earlier versions are in `~/.breeze/history/notes/` and can be opened from the note. Keep the file names, because links use them.
+
+## What needs your OK
 
 Breeze does what you can undo right away, and asks before the rest.
 
 | Breeze does | Your say |
 | --- | --- |
-| Save or change a note or artifact | Done right away. **Undo** is under the reply. |
+| Save or change a note or artifact | Done right away, with **Undo** under the reply. |
 | Read from a connected service you turned on | Done right away. |
-| Act in a connected service, such as adding an event or a Gmail draft | Asks. Choose **Allow once** or **Always in this chat**. |
-| Start a CLI job | Asks, unless you turned that off for the CLI in **Settings**. Sharing connected reads with it always asks. |
-| Keep going on something you didn’t ask for | Asks. |
-| Change a note set to **In every chat** after reading the web, a file or a connected service | Asks, because every chat would read that text. |
+| Act in a connected service, such as adding an event | Asks. Choose **Allow once** or **Always in this chat**. |
+| Start a CLI job | Asks, unless you turned that off for the CLI. Sharing connected reads with it always asks. |
+| Keep going on something you didn't ask for | Asks. |
+| Change **About me**, or a note set to **In every chat**, after reading the web, a file or a connected service | Asks, because that text could carry someone else's instructions into every chat. |
 
-This is the same when a chat continues on its own. If Breeze needs you, it notifies you and waits.
+The same rules apply while you're away. Breeze notifies you and waits.
 
-**Undo** takes back one change and keeps later ones where it can. Undoing a new note moves it to the archive. If you have edited the same text since, open the note and choose an earlier version. Breeze remembers what you undid in a chat, so it doesn’t save it again.
+- **Undo** takes back one change and keeps later ones where it can. Breeze remembers what you undid and doesn't save it again in that chat.
+- **Always in this chat** covers one tool in one chat. End it with the plug in the message box, then **Ask again**.
+- **Edit** in an approval lets you change what will be sent before you allow it.
+- If something fails halfway through an action, check the service itself before asking again.
 
-**Always in this chat** covers one tool in one chat, also while you’re away. To end it, choose the plug in the message box, then **Ask again**. It also ends when you disconnect the service or the tool changes.
+## Artifacts
 
-If Breeze restarts while it waits, it looks again and asks again. If a run or process fails during an action, check its effects before asking again.
+An artifact is a small app or page that Breeze makes for you, such as a trip planner, a calculator, a chart or a game. Ask for one, then keep chatting to change it.
 
-A successful local note or artifact write has a confirmed result. A worker exit or tool response can leave the actual outcome uncertain. Review those receipts and interrupted writes before retrying.
+- **Where it opens:** beside the chat on a computer. On a phone, tap its card for full screen, then go back to ask for changes. All of them are in **Library → Artifacts**.
+- **Versions:** step through them with **‹ 2/3 ›**. Trying an old one saves nothing. **Use this version** makes it the newest. Breeze keeps the last 200.
+- **The files are yours:** an artifact is an HTML file such as `~/.breeze/artifacts/trip.html`, with its versions in `artifacts/versions/trip/`. Edit it in any editor and your edit becomes a version.
+- **Save a copy**, in the **⋯** menu, gives you one HTML file with its data that opens in any browser without Breeze. Shared tasks and About me don't work in a copy, and the Files preview on an iPhone may not run it.
 
-A CLI working directory sets the starting folder. CLI workers and custom stdio servers run locally with the permissions of your user account. Built-in connected services receive requests over HTTPS. Review the command, credentials, destination, mode and proposed input. Keep unused tools disabled. Use **Edit** to revise a worker brief or external tool arguments, including a Gmail draft. **Allow with edits** applies the change once. Editing the brief leaves the worker, folder and read grants fixed. External edits use JSON and keep the same tool and account. A Gmail draft receipt confirms a saved draft. No email is sent.
+### If you edit the code
 
-### Integrations
+Artifacts have no network access, so everything has to be inside the file.
 
-- Use **Settings → Connections** for Gmail, Google Calendar, GitHub and Web search. Review the [permissions and setup steps](connectors.md) before connecting. External tools are optional.
-- **Library → Tasks → Week view → Calendar files** imports one-off event summaries as draft checkboxes, using the start date in the source file. Review all dates before saving. Recurring and cancelled events are skipped. Export includes visible tasks for the week as all-day events. Files are snapshots and repeat imports into another calendar may create duplicates.
+| Call | What it does |
+| --- | --- |
+| `await breeze.getData()`, `await breeze.setData(object)` | Loads and saves the artifact's own JSON. **Edit HTML → Restore data** goes back one change. |
+| `await breeze.getTasks()` | Tasks from the list the user chose to share, as `{line, text, due?, done}`. Empty until then. |
+| `await breeze.setTaskDone(line, boolean)` | Ticks a shared task. |
+| `await breeze.readMemory('profile')` | Asks to read About me. |
 
-### Artifacts
+Show task text with `textContent`. Breeze sets `data-theme` to `light` or `dark` on `<html>`, and an artifact that ignores it stays dark.
 
-An artifact is a small app or page that Breeze makes for you, such as a trip planner, a calculator, a chart or a game. Ask for one in Chat, then keep chatting to change it.
+## Today
 
-- **Where it opens.** On a computer it opens beside the chat and updates there. On a phone the chat shows a card. Tap it for full screen, and use the arrow to go back. Your next message can still be about it. All artifacts are in **Library → Artifacts**, where **Change** takes you to the chat that made one.
-- **Versions.** Use **‹ 2/3 ›** to step through earlier versions. Trying one out saves nothing. **Use this version** makes it the newest one, so later versions are kept too. Breeze keeps the last 200.
-- **They are yours.** Each artifact is an ordinary HTML file in `artifacts/` in the data directory, normally `~/.breeze/artifacts/trip.html`. Its versions are in `artifacts/versions/trip/`. Edit the file in any editor and your edit becomes a version. Breeze doesn’t host or upload it anywhere. The model you use does read an artifact to change it.
-- **Save a copy** in the **⋯** menu gives you one HTML file with its current data inside. It opens in any browser without Breeze, and keeps its own data from then on. Shared tasks and **About me** only work inside Breeze. On an iPhone, the Files preview may show the page without running it.
+Today gathers what waits for your approval, the day's meetings and tasks, chats with news and checks that failed. Expand an item to act on it, snooze it or mark it reviewed. All of this works without a model.
 
-Artifacts run without network access. For anyone who writes or edits one:
+**Settings → Model → Generate a daily briefing for Today** adds a short written summary. It sends your shared tasks and chat news to the model, but not private notes or local mail and calendar details.
 
-- `await breeze.getData()` and `await breeze.setData(object)` load and save the artifact's own JSON. **Edit HTML → Restore data** swaps it with how it was before the last change.
-- `await breeze.getTasks()` returns an empty array until the user chooses a checklist. Each task has a zero-based `line`, `text`, `done` and optional `due`. Sharing a checklist lets the artifact call `await breeze.setTaskDone(line, boolean)`. The host checks the exact shared note revision. Changing views or the code clears access. Render task strings with `textContent` and avoid copying them into the saved data.
-- Breeze sets `data-theme` to `light` or `dark` on the page. An artifact that ignores it stays dark.
-- An update renews the two starter artifacts unless you changed them.
+For a report from your accounts, [connect them](connectors.md) and ask in Chat:
 
-### Phone notifications
+> Every morning at 8, check Gmail and Google Calendar. Tell me what needs a reply before noon, what to prepare for and what you couldn't check.
 
-Turn them on per device under **Settings → Notifications**. On an iPhone, add Breeze to the Home Screen first. [Set up a phone](../README.md#on-your-phone) covers both.
+## Your own instructions
 
-Breeze notifies you when it needs your approval, when a chat has news and when an answer that took a while is ready. It stays quiet while you are using Breeze on any screen. Quiet hours hold back everything that isn't urgent. The update is still in Breeze.
-
-Messages go through your browser maker's push service, such as Apple's or Google's. They are encrypted so that only your device can read them. The service still sees when a message was sent and its size. Turn off **Show what Breeze found** to send titles only. Device addresses and the signing key are in `push.json` in the data directory, readable only by you.
-
-A sign-in code works once, for ten minutes. A signed-in phone holds the same token as your computer. To sign every device out, stop Breeze, delete `~/.breeze/token` and start it again.
-
-## Reading the morning briefing
-
-Turn on **Settings → Model → Generate a daily briefing for Today** for a short AI introduction. This uses the selected provider’s allowance. ChatGPT also needs **Let Breeze use your plan while you’re away**. Switching providers pauses generation until you return to that provider or enable it for the new one.
-
-Breeze checks for changes every five minutes from 8 am local time while running, and when you open Today. It sends up to 32 current shared tasks and chats with news, with no tools or chat history. The summary is cached in memory until the day, relevant facts or model changes, or the service restarts. Use **Refresh** to request a fresh draft. If there’s nothing shareable or generation fails, the local summary remains available.
-
-Private notes, local calendar and mail details and approval payloads stay out of the request. Breeze adds the next meeting to the text locally. Review the underlying records before acting.
-
-For a morning report from specific accounts, [connect Gmail and Google Calendar](connectors.md) and ask in **Chat**.
-
-> Every morning at 8, check Gmail and Google Calendar. Tell me what needs a reply before noon, what to prepare for each meeting and what you couldn’t check. Link to the messages and meetings.
-
-The time is in the time zone of the computer running Breeze. For a preview, open the bar at the top of the chat and choose **Check now**. Keep Breeze running or use the [background service](../README.md#keep-breeze-running).
-
-Breeze is told to say what it could not read. The bar at the top of the chat lists recent checks and any trouble. Deadlines on private tasks appear separately in Today. Breeze does not give that task list to the model.
-
-The lists under the summary come directly from local records. Empty sections disappear.
-
-- **Needs you** brings together everything that waits for your approval. Expand a request to inspect the details before deciding.
-- **Your day** lists today’s upcoming and ongoing meetings, followed by overdue and due tasks and follow-ups. Checking a task updates its original note. Later meetings, future follow-ups and possible commitments are under **More from calendar and mail**.
-- **Worth knowing** shows chats where Breeze wrote to you today or that you haven’t read. Expand a row to see the message or open the chat.
-- **Check issues** groups checks that failed and storage warnings. Open the chat for details.
-- Expand a row to snooze it for an hour or until tomorrow at 8 am, or mark it reviewed. Restore items under **Snoozed and reviewed**. Reviewing a task leaves its checkbox unchanged. A due task returns when it becomes overdue. Approvals and storage warnings require direct attention.
-- The briefing reads local records while Today is open. Phone alerts follow separate settings. Keep the data directory private, including `briefing.json` and `commitments.json`.
-
-## From a conversation to a decision
-
-Choose the bookmark below a Chat answer, then **Save as a decision**, to open the decision editor in **Library → Projects**. Keep your own reasoning, alternatives, counterargument, assumptions and open questions above the quoted answer. Add a concrete next task with an optional due date. **Save as a note** keeps the answer as it is.
-
-Choose when Breeze can use the note before saving, or change it later on the note’s page. To have Breeze keep working on it, choose **Chat about this** and ask.
-
-## Research and follow up
-
-Use the same conversation for a one-off question and a standing request. Give the agent constraints, a decision to inform and any sources you already trust. The built-in web tool reads public URLs. For live inventory or account data, connect an appropriate [service or custom tool](connectors.md). A skill cannot supply missing access.
-
-> Compare these three bikes in my size. Include shipping to Boston, stock and return terms. Show the sources and flag any missing charges.
-
-> Watch the best two offers daily. Tell me if a confirmed delivered price drops below $500 or the item sells out.
-
-> Compare these flights with one checked bag. I need to arrive by 4 pm local time. Check connection risk and cancellation deadlines.
-
-A tool can prepare an external action only if you have connected it. Verify the destination and exact arguments before approving.
-
-## Customize the agent’s guidance
-
-The agent can read the [bundled Markdown guides](../internal/engine/skills) as needed. To change one, place your own UTF-8 file of up to 12,000 bytes in `~/.breeze/skills/` under the same name. For example, copy `travel.md` and add your preferences for direct trains. Remove the override to use the bundled version again. The available names are `decisions`, `research`, `shopping`, `travel`, `meetings`, `inbox` and `briefing`.
-
-A guide contains instructions for the model and may be sent to it. Keep secrets out. Access comes from separate grants. The briefing guide helps the agent write a briefing on request. Today builds its lists from local records and can generate an optional introduction.
-
-## Calendar and mail
-
-Use a dedicated test calendar and mailbox first. A separate local client may keep those files synchronized. Breeze reads the files on this machine and does not handle hosted account login. Create `accounts.json` in the Breeze data directory, normally `~/.breeze`, with paths you control. Restrict it to your account.
-
-```json
-[
-  {
-    "id": "Personal",
-    "calendar": "/absolute/path/to/personal.ics",
-    "address": "you@example.org",
-    "maildir": "/absolute/path/to/Maildir",
-    "drafts": true
-  }
-]
-```
-
-Omit the calendar for mail alone. Omit the address, maildir and drafts for a calendar alone. Each ID must be unique. Use absolute paths. Changing an entry changes the grant identity. Select the account in **Settings → Local calendar and mail**. Choose scopes and **Save access**. **Revoke** clears the grant and tracked follow-ups for that configuration. Existing drafts remain in the mailbox. Removing a configuration prevents reads while it is absent. Revoke before removing it to clear the saved grant.
-
-- Calendar access reads one iCalendar file up to 4 MiB. Review seven days in the account view. Today shows the rest of the day, with meetings up to 36 hours ahead under **More from calendar and mail**. Supported rules include daily and weekly schedules, intervals, day lists, counts, end dates, exclusions, cancellations and individual moved occurrences. Use standard time zone names, UTC or floating local times. Unsupported rules and unreadable events produce warnings. The snapshot import in Week is independent.
-- Mail access reads headers from `cur` and `new`, each with up to 1,000 entries. Selecting a message opens its plain text when supported. Open HTML, multipart or large messages in your mail app. Related messages use message IDs and reply headers. A simple phrase match flags possible promises. **Set aside in Breeze** is a reversible local label. It leaves the inbox unchanged.
-- Choose **Track reply** with a short description and date. An incoming message from the expected sender with a later date and a matching direct reply ID closes the reminder. **Refresh** records detected replies. Check the message itself to decide whether the promise was fulfilled.
-- Draft creation requires the separate write scope, a local Maildir with `.Drafts/tmp`, `.Drafts/new` and `.Drafts/cur` on the same filesystem, and a review of the account, recipient and text. Breeze creates a draft addressed to the original sender. Retrying identical text for the same message checks for the existing draft first. If a mail client moved the draft out of the folder or rewrote its Message-ID, inspect that client before retrying. The built-in Maildir integration only creates drafts. A sync client may upload drafts to your provider.
+Breeze follows short [Markdown guides](../internal/engine/skills) for `briefing`, `decisions`, `inbox`, `meetings`, `research`, `shopping` and `travel`. To change one, put your version in `~/.breeze/skills/` under the same name, for example `travel.md`. Delete it to go back to the original. A guide can't give Breeze access to anything.
