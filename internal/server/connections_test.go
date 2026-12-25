@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,7 +21,6 @@ import (
 
 	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/engine"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/server"
 	"github.com/lukemuz/luft"
 )
@@ -154,14 +152,17 @@ func (m *morningModel) Call(_ context.Context, r luft.ProviderRequest) (luft.Pro
 	if m.create != nil && i > 0 {
 		return luft.ProviderResponse{Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "Scheduled."}}, StopReason: "end_turn"}, nil
 	}
-	name := "goal_report"
-	args := json.RawMessage(`{"outcome":"progress","summary":"Review the 10am meeting and reply to Jordan."}`)
+	if m.create == nil && i >= len(m.steps) {
+		return luft.ProviderResponse{Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "Review the 10am meeting and reply to Jordan."}}, StopReason: "end_turn"}, nil
+	}
+	var name string
+	var args json.RawMessage
 	if i < len(m.steps) {
 		name = m.steps[i]
 		args = json.RawMessage(`{}`)
 	}
 	if m.create != nil {
-		name, args = "goal_create", m.create
+		name, args = "follow_up", m.create
 		for _, tool := range r.Tools {
 			if strings.Contains(tool.Description, "test@example.org") || strings.Contains(tool.Description, "never-display") {
 				return luft.ProviderResponse{}, fmt.Errorf("exposed account data in a model tool description")
@@ -280,112 +281,37 @@ func TestConnectedMorning(t *testing.T) {
 		t.Fatal("wrong scope")
 	}
 	ids := []string{mail.ID, cal.ID}
-	create, _ := json.Marshal(map[string]any{"title": "Morning briefing", "objective": "Check mail and meetings", "daily_at": "08:00", "mcp": ids})
+	create, _ := json.Marshal(map[string]any{"what": "Brief you on mail and meetings every morning", "next": "tomorrow 08:00", "asked": true})
 	e.SetCustomProvider(&morningModel{create: create})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := e.SendMessage(ctx, engine.MainSession, "Every day at 8 check my Gmail and calendar.")
-		done <- err
-	}()
-	for len(e.Approvals.ListPending()) == 0 && ctx.Err() == nil {
-		select {
-		case err := <-done:
-			t.Fatalf("expected a recurring grant review, got %v", err)
-		case <-time.After(time.Millisecond):
+	if _, err = e.SendMessage(t.Context(), engine.MainSession, "Every day at 8 check my Gmail and calendar.", ids...); err != nil {
+		t.Fatal(err)
+	}
+	daily := func() {
+		t.Helper()
+		if f := e.Following(t.Context(), engine.MainSession); f == nil || f.Next == nil || f.Next.Local().Format("15:04") != "08:00" || !f.Next.After(time.Now()) {
+			t.Fatalf("daily schedule %+v", f)
 		}
 	}
-	requests := e.Approvals.ListPending()
-	if len(requests) != 1 || requests[0].Tool != "goal_create" || !strings.Contains(requests[0].Title, "08:00") || !strings.Contains(requests[0].Title, "test@example.org") || !strings.Contains(requests[0].Title, "Google Calendar") || len(e.Goals.List()) != 0 {
-		t.Fatalf("incorrect grant review %+v", requests)
-	}
-	if _, err = e.Approvals.Resolve(requests[0].ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err = <-done; err != nil {
-		t.Fatal(err)
-	}
-	saved := e.Goals.List()
-	if len(saved) != 1 {
-		t.Fatalf("missing daily goal %+v", saved)
-	}
-	g := saved[0]
-	if g.DailyAt != "08:00" || !slices.Equal(g.MCP, ids) || len(g.Tools) != 0 || !g.NextRunAt.After(time.Now()) {
-		t.Fatalf("daily schedule or grant %+v", g)
-	}
-	check := func(steps ...string) goals.Goal {
+	daily()
+	wake := func(steps ...string) string {
+		t.Helper()
 		e.SetCustomProvider(&morningModel{steps: steps})
-		if err := e.Runner.RunNow(g.ID, "manual"); err != nil {
+		if err := e.CheckNow(t.Context(), engine.MainSession); err != nil {
 			t.Fatal(err)
 		}
-		e.Runner.Wait()
-		saved, _ := e.Goals.Get(g.ID)
-		return saved
+		e.Wait()
+		return call("/api/state", "", 200, true)
 	}
-	partial := check(cal.ID)
-	if partial.LastRun.Outcome != goals.OutcomeError || !strings.Contains(partial.LastRun.Error, "gmail") {
-		t.Fatalf("partial reads accepted %+v", partial.LastRun)
+	if state := wake(cal.ID, mail.ID); fake.refresh.Load() != 2 || !strings.Contains(state, "Jordan") || !strings.Contains(call("/api/briefing", "", 200, true), "Jordan") {
+		t.Fatal("missing morning results", state)
 	}
-	complete := check(cal.ID, mail.ID)
-	if complete.LastRun.Outcome != goals.OutcomeProgress || len(complete.LastRun.Evidence) != 2 || fake.refresh.Load() != 2 || !strings.Contains(call("/api/briefing", "", 200, true), "Jordan") {
-		t.Fatalf("missing morning results %+v", complete.LastRun)
+	daily()
+	// A check can use only what this chat was given.
+	if wake(byName["create_draft"].ID); !strings.Contains(e.Following(t.Context(), engine.MainSession).Log[0].Trouble, "missing tool") {
+		t.Fatal("used a tool the chat does not have")
 	}
-	if complete.NextRunAt.Local().Format("15:04") != "08:00" {
-		t.Fatal("daily schedule drifted")
-	}
+	done := make(chan error, 1)
 	draft := byName["create_draft"]
-	g, err = e.Goals.Create(goals.Goal{Objective: "Prepare draft", MCP: []string{draft.ID}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pending := check(draft.ID)
-	if pending.Status != goals.StatusWaiting || fake.writes.Load() != 0 {
-		t.Fatal("sent without a review")
-	}
-	if err = e.ResolveAction(g.ID, pending.Action.ID, true, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.ResolveAction(g.ID, pending.Action.ID, true, ""); err == nil {
-		t.Fatal("replayed approval")
-	}
-	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
-		g, _ = e.Goals.Get(g.ID)
-		if g.Status != goals.StatusWorking && g.LastRun.ID != pending.LastRun.ID {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	e.Runner.Wait()
-	if fake.writes.Load() != 1 || g.Action.Verification != "confirmed" || !strings.Contains(g.Action.Result, "draft-123") {
-		t.Fatalf("draft receipt %+v", g.Action)
-	}
-	// A dropped provider response can never serve as a receipt or cause
-	// an automatic retry. Keep this outcome visible even after restart.
-	g, err = e.Goals.Create(goals.Goal{Objective: "Another draft", MCP: []string{draft.ID}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pending = check(draft.ID)
-	fake.loseReply.Store(true)
-	if err = e.ResolveAction(g.ID, pending.Action.ID, true, ""); err != nil {
-		t.Fatal(err)
-	}
-	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
-		g, _ = e.Goals.Get(g.ID)
-		if g.Status != goals.StatusWorking {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if g.Status != goals.StatusPaused || g.Action.Verification != "uncertain" || fake.writes.Load() != 2 {
-		t.Fatalf("lost reply mishandled %+v", g.Action)
-	}
-	restart()
-	if err = e.ResolveAction(g.ID, pending.Action.ID, true, ""); err == nil || fake.writes.Load() != 2 {
-		t.Fatal("replayed uncertain submission")
-	}
-
 	// The provider confirmed this draft but the model failed on its next
 	// turn. The user still needs to see the saved receipt in chat.
 	e.SetCustomProvider(&morningModel{steps: []string{draft.ID}, failFollowup: true})
@@ -399,7 +325,7 @@ func TestConnectedMorning(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	requests = e.Approvals.ListPending()
+	requests := e.Approvals.ListPending()
 	if len(requests) != 1 || requests[0].Tool != draft.ID || !strings.Contains(requests[0].Title, "test@example.org") {
 		t.Fatalf("wrong draft review %+v", requests)
 	}
@@ -411,7 +337,7 @@ func TestConnectedMorning(t *testing.T) {
 		t.Fatalf("expected interrupted model, got %v", err)
 	}
 	restart()
-	if fake.writes.Load() != 3 || !strings.Contains(call("/api/state", "", 200, true), "Draft saved, no email sent") {
+	if fake.writes.Load() != 1 || !strings.Contains(call("/api/state", "", 200, true), "Draft saved, no email sent") {
 		t.Fatal("failed to preserve a completed draft")
 	}
 

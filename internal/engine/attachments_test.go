@@ -66,12 +66,9 @@ func TestAttachmentsValidationAndFlattening(t *testing.T) {
 	}
 
 	// Verify model history actually carries the image block + text block.
-	sess, err := luft.Load(ctx, e.Sessions, MainSession)
-	if err != nil {
-		t.Fatal(err)
-	}
+	path := storedMessages(t, e, MainSession)
 	var sawImage, sawCSV bool
-	for _, b := range sess.History[0].Content {
+	for _, b := range path[0].Content {
 		if b.Type == luft.TypeImage && strings.HasPrefix(b.Source, "data:image/png;base64,") {
 			sawImage = true
 		}
@@ -95,7 +92,7 @@ func TestMultiThreadChatLifecycle(t *testing.T) {
 	}
 	// Extra chat-* threads get full Main Chat tools (briefing_read, notebook_read).
 	ts := e.buildChatToolset(th.ID, e.Settings.Get()).Dispatch()
-	if ts["briefing_read"] == nil || ts["notebook_read"] == nil || ts["notebook_propose"] == nil {
+	if ts["briefing_read"] == nil || ts["notebook_read"] == nil || ts["notebook_save"] == nil {
 		t.Fatal("chat-* thread missing general chat tools")
 	}
 
@@ -113,20 +110,16 @@ func TestMultiThreadChatLifecycle(t *testing.T) {
 		t.Fatalf("expected auto-titled thread in list, got %+v", threads)
 	}
 
-	// Deleting main must fail; deleting chat-* archives it to Main Chat History and removes it.
-	if err := e.DeleteThread(ctx, MainSession); err == nil {
-		t.Fatal("allowed deleting main session")
-	}
-	if err := e.DeleteThread(ctx, th.ID); err != nil {
+	if err := e.ArchiveThread(ctx, th.ID); err != nil {
 		t.Fatal(err)
 	}
 	for _, cur := range e.Threads(ctx) {
 		if cur.ID == th.ID {
-			t.Fatal("deleted thread still listed")
+			t.Fatal("archived chat still listed")
 		}
 	}
-	archives, err := e.Archives(ctx, MainSession, "Colorado")
+	archives, err := e.Archives(ctx, "Colorado")
 	if err != nil || len(archives) != 1 {
-		t.Fatalf("expected deleted thread to be archived in Main Chat history, got %+v %v", archives, err)
+		t.Fatalf("missing archived chat, got %+v %v", archives, err)
 	}
 }

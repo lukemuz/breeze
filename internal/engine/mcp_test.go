@@ -13,7 +13,6 @@ import (
 
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/localfile"
 	"github.com/lukemuz/luft"
 )
@@ -117,9 +116,6 @@ func (p *toolSequence) Call(_ context.Context, _ luft.ProviderRequest) (luft.Pro
 		return luft.ProviderResponse{Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "finished"}}, StopReason: "end_turn"}, nil
 	}
 	input := json.RawMessage(`{"prompt":"request","subject":"original"}`)
-	if p.steps[i] == "goal_report" {
-		input = json.RawMessage(`{"outcome":"done","summary":"Verified result"}`)
-	}
 	return luft.ProviderResponse{Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: p.steps[i], ID: fmt.Sprint("step", i), Input: input}}, StopReason: "tool_use"}, nil
 }
 func (p *toolSequence) Stream(ctx context.Context, r luft.ProviderRequest, _ func(luft.ContentBlock)) (luft.ProviderResponse, error) {
@@ -153,82 +149,15 @@ func TestChatToolScope(t *testing.T) {
 	if strings.Contains(calls(), "reserve") || !strings.Contains(fmt.Sprint(history), "Declined or failed · "+write.Label()) {
 		t.Fatalf("denied request %+v %q", history, calls())
 	}
-	create := e.buildChatToolset(MainSession, e.Settings.Get(), read).Dispatch()["goal_create"]
-	input := func(id string) []byte {
-		return []byte(fmt.Sprintf(`{"objective":"Watch results","title":"Results","mcp":[%q]}`, id))
-	}
-	if _, err := create(ctx, input(write.ID)); err == nil {
-		t.Fatal("ungranted tool carried into a goal")
-	}
-	go func() { _, err := create(ctx, input(read.ID)); done <- err }()
-	for len(e.Approvals.ListPending()) == 0 && ctx.Err() == nil {
-		time.Sleep(time.Millisecond)
-	}
-	pending = e.Approvals.ListPending()
-	if len(pending) != 1 || !strings.Contains(pending[0].Title, "read on every check") {
-		t.Fatalf("standing grant invisible %+v", pending)
-	}
-	e.Approvals.Resolve(pending[0].ID, true)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
 }
 
-func TestMCPGoal(t *testing.T) {
+func TestToolChangesRevokeAccess(t *testing.T) {
 	e := newTestEngine(t)
-	server, calls := setupMCP(t, e)
-	read, write := server.Tools[0].ID, server.Tools[1].ID
-	e.SetCustomProvider(&toolSequence{steps: []string{read, write, read, "goal_report"}})
-	g := runGoal(t, e, goals.Goal{Objective: "find a slot", Tools: []string{}, MCP: []string{read, write}})
-	if g.Status != goals.StatusWaiting || g.Action == nil || g.Action.Kind != "mcp" || strings.Contains(calls(), "reserve") {
-		t.Fatalf("expected review %+v %q", g.LastRun, calls())
-	}
-	ev := g.LastRun.Evidence
-	if len(ev) != 1 || ev[0].URL != "mcp://local/lookup" || ev[0].Digest == "" || ev[0].Request == "" {
-		t.Fatalf("missing evidence %+v", ev)
-	}
-	if err := e.ReviseAction(g.ID, g.Action.ID, `{"subject":"edited"}`); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.ResolveAction(g.ID, g.Action.ID, true, ""); err == nil {
-		t.Fatal("superseded approval accepted")
-	}
-	g, _ = e.Goals.Get(g.ID)
-	if err := e.ResolveAction(g.ID, g.Action.ID, true, ""); err != nil {
-		t.Fatal(err)
-	}
-	waitForGoalFollowup(t, e, g)
-	if err := e.ResolveAction(g.ID, g.Action.ID, true, ""); err == nil {
-		t.Fatal("duplicate approval")
-	}
-	g, _ = e.Goals.Get(g.ID)
-	if g.Action.State != "done" || g.Action.Result != "confirmed reserve" || g.LastRun.Outcome != goals.OutcomeDone || strings.Count(calls(), "reserve ") != 1 || !strings.Contains(calls(), `reserve {"subject":"edited"}`) {
-		t.Fatalf("receipt %+v follow-up %+v calls %q", g.Action, g.LastRun, calls())
-	}
-}
-
-func TestToolChangesBlockDispatch(t *testing.T) {
-	e := newTestEngine(t)
-	server, calls := setupMCP(t, e)
-	read, write := server.Tools[0], server.Tools[1]
-	e.SetCustomProvider(&toolSequence{steps: []string{"goal_report"}})
-	g := runGoal(t, e, goals.Goal{Objective: "check", MCP: []string{read.ID}})
-	if g.LastRun.Outcome != goals.OutcomeError || !strings.Contains(g.LastRun.Error, "unverified") {
-		t.Fatal(g.LastRun)
-	}
-	e.SetCustomProvider(&toolSequence{steps: []string{write.ID}})
-	g = runGoal(t, e, goals.Goal{Objective: "request", MCP: []string{write.ID}})
-	if g.Action == nil {
-		t.Fatal(g.LastRun)
-	}
+	server, _ := setupMCP(t, e)
+	read := server.Tools[0]
 	t.Setenv("BREEZE_MCP_CHANGE", "yes")
 	if _, err := read.Call(t.Context(), e.DataDir, "{}"); err == nil {
 		t.Fatal("changed schema accepted")
-	}
-	e.SetCustomProvider(&toolSequence{steps: []string{read.ID, "goal_report"}})
-	failed := runGoal(t, e, goals.Goal{Objective: "verify changed source", MCP: []string{read.ID}})
-	if failed.LastRun.Outcome != goals.OutcomeError || len(failed.LastRun.Evidence) != 1 || failed.LastRun.Evidence[0].Error == "" {
-		t.Fatalf("lost source failure %+v", failed.LastRun)
 	}
 	t.Setenv("BREEZE_MCP_CHANGE", "")
 	for _, disconnect := range []bool{true, false} {
@@ -238,21 +167,6 @@ func TestToolChangesBlockDispatch(t *testing.T) {
 		if _, err := connectors.Resolve(e.DataDir, []string{read.ID}); err == nil {
 			t.Fatal("revoked read grant usable")
 		}
-	}
-	if err := e.ResolveAction(g.ID, g.Action.ID, true, ""); err == nil || calls() != "" {
-		t.Fatalf("stale proposal accepted %v %q", err, calls())
-	}
-}
-func TestRemovingToolKeepsGoalPrivate(t *testing.T) {
-	e := newTestEngine(t)
-	srv, _ := setupMCP(t, e)
-	g, err := e.Goals.Create(goals.Goal{Title: "private history", Objective: "check", MCP: []string{srv.Tools[0].ID}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, err = e.Goals.Update(g.ID, func(g *goals.Goal) error { g.MCP = nil; return nil })
-	if err != nil || !g.PrivateContext() || strings.Contains(e.chatPrompt(), g.Title) {
-		t.Fatalf("removing a tool exposed its goal %v", err)
 	}
 }
 

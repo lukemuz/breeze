@@ -105,10 +105,28 @@ func Open(dataDir string) (*Store, error) {
 			RefreshPrompt: "Refine my rolling seven day view. Keep using breeze.getTasks and setTaskDone.",
 		}, strings.Replace(sharedTasks, "IS_WEEK", "true", 1))
 	}
+	for slug, week := range map[string]string{"focus-board": "false", "week-planner": "true"} {
+		s.renewStarter(slug, strings.Replace(sharedTasks, "IS_WEEK", week, 1))
+	}
 	if errors.Is(markerErr, os.ErrNotExist) {
 		_ = os.WriteFile(marker, []byte("starter artifacts seeded\n"), 0o600)
 	}
 	return s, nil
+}
+
+// Starter dashboards as earlier versions shipped them.
+var oldStarters = map[string]bool{
+	"74b8ffa0611ec720477587fa69d977bf40c37fcc6876c4ed80b0a7dfc48eff26": true,
+	"a96bc9ab98bc741d043f6cc90c71b290e5f6c6d929906870a2a43a3f19a384fa": true,
+}
+
+// renewStarter brings a starter dashboard nobody has changed up to date.
+func (s *Store) renewStarter(slug, html string) {
+	path := filepath.Join(s.dir, slug+".html")
+	old, err := os.ReadFile(path)
+	if err == nil && oldStarters[fmt.Sprintf("%x", sha256.Sum256(old))] {
+		_ = atomicWrite(path, []byte(html))
+	}
 }
 
 func (s *Store) paths(slug string) (htmlPath, metaPath, dataPath string, err error) {
@@ -272,6 +290,13 @@ func (s *Store) SetPinned(slug string, pinned bool) (Meta, error) {
 func (s *Store) Delete(slug string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.remove(slug); err != nil {
+		return err
+	}
+	return os.RemoveAll(s.history(slug))
+}
+
+func (s *Store) remove(slug string) error {
 	htmlPath, metaPath, dataPath, err := s.paths(slug)
 	if err != nil {
 		return err

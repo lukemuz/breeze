@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { History, X } from 'lucide-react';
+import { Archive, X } from 'lucide-react';
 import type { ChatArchive, ChatMessage } from '../lib/api';
-import { errorMessage } from '../lib/format';
+import { errorMessage, relativeTime } from '../lib/format';
 import { useWorkspace } from '../lib/workspace';
 import { inputClass, primaryButton, secondaryButton } from './Cards';
+import { Markdown } from './Markdown';
 
-export function ChatArchives({ session, busy, resume }: { session: string; busy: boolean; resume: (id: string) => Promise<boolean> }) {
-  const { client } = useWorkspace();
+export function ChatArchives({ className, onRestored }: { className?: string; onRestored: (thread: string) => void }) {
+  const w = useWorkspace();
+  const { client } = w;
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -25,14 +27,14 @@ export function ChatArchives({ session, busy, resume }: { session: string; busy:
       async () => {
         try {
           if (selected) {
-            const rows = await client.archiveMessages(session, selected.id);
-            if (active) setMessages(rows);
+            const rows = await client.archiveMessages(selected.id);
+            if (active) setMessages(rows.filter((m) => m.role !== 'activity'));
           } else {
-            const list = await client.archives(session, query);
+            const list = await client.archives(query);
             if (active) setArchives(list);
           }
         } catch (err) {
-          if (active) setProblem(errorMessage(err, 'Cannot read conversation history'));
+          if (active) setProblem(errorMessage(err, 'Cannot read archived chats'));
         } finally {
           if (active) setLoading(false);
         }
@@ -43,11 +45,26 @@ export function ChatArchives({ session, busy, resume }: { session: string; busy:
       active = false;
       clearTimeout(timer);
     };
-  }, [open, selected, query, client, session]);
+  }, [open, selected, query, client]);
+  const restore = async (a: ChatArchive) => {
+    setSaving(true);
+    try {
+      const { thread } = await client.restoreArchive(a.id);
+      dialog.current?.close();
+      w.refresh();
+      onRestored(thread.id);
+    } catch (err) {
+      setProblem(errorMessage(err, 'Could not restore this chat'));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const name = (a: ChatArchive) => a.title || a.preview || 'Chat';
   return (
     <>
       <button
-        className="flex items-center gap-1 hover:text-amber-300"
+        type="button"
+        className={className}
         onClick={() => {
           setSelected(undefined);
           setQuery('');
@@ -55,75 +72,69 @@ export function ChatArchives({ session, busy, resume }: { session: string; busy:
           dialog.current?.showModal();
         }}
       >
-        <History size={14} /> History
+        <Archive size={16} className="text-faint" /> Archived chats
       </button>
       <dialog
         ref={dialog}
+        aria-label="Archived chats"
         onClose={() => setOpen(false)}
-        className="m-auto w-[min(92vw,40rem)] rounded-2xl border border-zinc-700 bg-[#14161b] p-5 text-sm text-zinc-100 backdrop:bg-black/70"
+        className="m-auto w-[min(94vw,42rem)] rounded-2xl border border-edge bg-surface p-5 text-sm text-ink backdrop:bg-scrim"
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold">
-            {selected ? new Date(selected.created_at).toLocaleString() : 'Archived conversations'}
-          </h2>
-          <button aria-label="Close history" onClick={() => dialog.current?.close()}>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="truncate text-base font-semibold">{selected ? name(selected) : 'Archived chats'}</h2>
+          <button type="button" aria-label="Close archived chats" onClick={() => dialog.current?.close()}>
             <X size={18} />
           </button>
         </div>
         {!selected && (
           <input
             type="search"
+            aria-label="Search archived chats"
             className={inputClass}
-            placeholder="Search this chat’s history"
+            placeholder="Search archived chats"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         )}
-        <div className="my-4 max-h-[50vh] space-y-3 overflow-auto">
-          {loading ? (
+        <div className="my-4 max-h-[55dvh] space-y-1 overflow-auto">
+          {problem ? (
+            <p role="alert" className="text-danger">
+              {problem}
+            </p>
+          ) : loading ? (
             <p>Loading…</p>
-          ) : problem ? (
-            <p role="alert">{problem}</p>
           ) : selected ? (
             messages.map((m) => (
-              <div key={m.id} className="whitespace-pre-wrap break-words">
-                <p className="text-xs font-semibold capitalize text-zinc-400">{m.role}</p>
-                {m.body}
+              <div key={m.id} className="py-2 break-words">
+                <p className="text-xs font-medium text-faint">{m.role === 'user' ? 'You' : 'Breeze'}</p>
+                {m.role === 'user' ? <p className="whitespace-pre-wrap">{m.body}</p> : <Markdown content={m.body} />}
               </div>
             ))
           ) : archives.length ? (
             archives.map((a) => (
-              <button key={a.id} className="block w-full rounded-xl p-3 text-left hover:bg-zinc-800" onClick={() => setSelected(a)}>
-                <span className="block text-xs text-zinc-400">{new Date(a.created_at).toLocaleString()}</span>
-                {a.preview || 'Conversation'}
-              </button>
+              <div key={a.id} className="flex items-center gap-2 rounded-xl hover:bg-hover">
+                <button type="button" className="min-w-0 flex-1 px-3 py-2.5 text-left" onClick={() => setSelected(a)}>
+                  <span className="block truncate">{name(a)}</span>
+                  <span className="block text-xs text-faint">Archived {relativeTime(a.created_at)}</span>
+                </button>
+                <button type="button" className="px-3 py-2 text-xs link" disabled={saving} onClick={() => void restore(a)}>
+                  Restore
+                </button>
+              </div>
             ))
           ) : (
-            <p className="text-zinc-400">{query ? 'No matches.' : 'No archived conversations in this chat.'}</p>
+            <p className="text-dim">{query ? 'No matches.' : 'Chats you archive appear here.'}</p>
           )}
         </div>
         {selected && (
-          <>
-            <p className="mb-3 text-xs text-zinc-400">
-              Resuming archives the current conversation. Your next message can share this history with the current model.
-            </p>
-            <div className="flex justify-between gap-2">
-              <button className={secondaryButton} onClick={() => setSelected(undefined)}>
-                Back
-              </button>
-              <button
-                className={primaryButton}
-                disabled={busy || saving || loading || !!problem}
-                onClick={async () => {
-                  setSaving(true);
-                  if (await resume(selected.id)) dialog.current?.close();
-                  setSaving(false);
-                }}
-              >
-                Resume conversation
-              </button>
-            </div>
-          </>
+          <div className="flex justify-between gap-2">
+            <button type="button" className={secondaryButton} onClick={() => setSelected(undefined)}>
+              Back
+            </button>
+            <button type="button" className={primaryButton} disabled={saving || loading} onClick={() => void restore(selected)}>
+              Restore chat
+            </button>
+          </div>
         )}
       </dialog>
     </>

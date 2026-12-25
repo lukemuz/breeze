@@ -16,16 +16,19 @@ type Doc struct {
 	Title     string `json:"title"`
 	Content   string `json:"content"`
 	UpdatedAt string `json:"updated_at"`
+	Revision  string `json:"revision"`
 }
 
-// Store manages the user's pinned Profile & Preferences file under dataDir/memory/.
+// Store manages the "About me" note at dataDir/memory/profile.md.
 // Decisions, project notes, open loops and tasks live in the Notebook.
 type Store struct {
 	mu  sync.RWMutex
 	dir string
 }
 
-const defaultProfile = `# Profile
+// Earlier versions seeded this placeholder. It taught the model nothing about
+// the user, so an untouched copy is emptied.
+const oldPlaceholder = `# Profile
 
 - Name: (tell Breeze what to call you)
 - Preferences: Concise, direct, action-oriented updates.
@@ -33,15 +36,20 @@ const defaultProfile = `# Profile
   - Add enduring habits, roles, or preferences you want Breeze to keep in mind.
 `
 
-// Open initializes the memory directory and seeds profile.md if missing.
+// Open initializes the memory directory and creates an empty note if missing.
 func Open(dataDir string) (*Store, error) {
 	dir := filepath.Join(dataDir, "memory")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	s := &Store{dir: dir}
-	if err := s.seedIfMissing("profile.md", defaultProfile); err != nil {
+	if err := s.seedIfMissing("profile.md", ""); err != nil {
 		return nil, err
+	}
+	if d, err := s.getLocked("profile"); err == nil && d.Content == oldPlaceholder {
+		if err := os.WriteFile(filepath.Join(dir, "profile.md"), nil, 0o600); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -58,12 +66,12 @@ func (s *Store) seedIfMissing(rel, body string) error {
 
 func (s *Store) pathForKey(key string) (string, string, error) {
 	if key == "profile" {
-		return filepath.Join(s.dir, "profile.md"), "Profile & Preferences", nil
+		return filepath.Join(s.dir, "profile.md"), "About me", nil
 	}
 	return "", "", fmt.Errorf("unknown memory key %q", key)
 }
 
-// List returns the pinned memory documents (Profile & Preferences).
+// List returns the pinned memory documents (About me).
 func (s *Store) List() ([]Doc, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -93,6 +101,7 @@ func (s *Store) getLocked(key string) (Doc, error) {
 			Title:     title,
 			Content:   "",
 			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+			Revision:  revision(""),
 		}, nil
 	}
 	if err != nil {
@@ -107,93 +116,59 @@ func (s *Store) getLocked(key string) (Doc, error) {
 		Title:     title,
 		Content:   string(b),
 		UpdatedAt: info.ModTime().UTC().Format(time.RFC3339),
+		Revision:  revision(string(b)),
 	}, nil
 }
 
-// Put atomically writes a memory document.
-func (s *Store) Put(key, content string) (Doc, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, title, err := s.pathForKey(key)
-	if err != nil {
-		return Doc{}, err
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return Doc{}, err
-	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
-		return Doc{}, err
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		return Doc{}, err
-	}
-	return Doc{
-		Key:       key,
-		Title:     title,
-		Content:   content,
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
-	}, nil
-}
-
-// AppendLine appends a bullet or note to the specified memory document.
-func (s *Store) AppendLine(key, note string) (Doc, error) {
+// Put replaces the note. A revision guards against overwriting something
+// Breeze remembered while the user was editing.
+func (s *Store) Put(key, content, expected string) (Doc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, err := s.getLocked(key)
 	if err != nil {
 		return Doc{}, err
 	}
-	trimmed := strings.TrimSpace(note)
-	if trimmed == "" {
-		return cur, nil
+	if expected != "" && expected != cur.Revision {
+		return Doc{}, ErrConflict
 	}
-	var b strings.Builder
-	b.WriteString(strings.TrimRight(cur.Content, "\n"))
-	if b.Len() > 0 {
-		b.WriteString("\n")
-	}
-	if !strings.HasPrefix(trimmed, "-") && !strings.HasPrefix(trimmed, "#") {
-		b.WriteString("- ")
-	}
-	b.WriteString(trimmed)
-	b.WriteString("\n")
+	return s.putLocked(key, content)
+}
 
-	p, title, err := s.pathForKey(key)
+func (s *Store) putLocked(key, content string) (Doc, error) {
+	p, _, err := s.pathForKey(key)
 	if err != nil {
 		return Doc{}, err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+	if len(content) > maxNote {
+		return Doc{}, fmt.Errorf("About me is limited to %d characters because every chat reads it. Move details into other notes", maxNote)
+	}
+	if err := writeFile(p, []byte(content)); err != nil {
 		return Doc{}, err
 	}
-	if err := os.Rename(tmp, p); err != nil {
-		return Doc{}, err
-	}
-	return Doc{
-		Key:       key,
-		Title:     title,
-		Content:   b.String(),
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
-	}, nil
+	return s.getLocked(key)
 }
 
-// PromptContext formats the user's profile for injection into the system prompt.
+func writeFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+// PromptContext is the note as every chat sees it.
 func (s *Store) PromptContext() string {
-	docs, err := s.List()
+	d, err := s.Get("profile")
 	if err != nil {
 		return ""
 	}
-	var b strings.Builder
-	for _, d := range docs {
-		txt := strings.TrimSpace(d.Content)
-		if txt == "" {
-			continue
-		}
-		if len(txt) > 3000 {
-			txt = txt[:3000] + "\n...(truncated)"
-		}
-		fmt.Fprintf(&b, "\n--- %s (%s) ---\n%s\n", d.Title, d.Key, txt)
+	// Files edited outside Breeze can exceed the limit.
+	text := strings.TrimSpace(d.Content)
+	if len(text) > maxNote {
+		text = strings.ToValidUTF8(text[:maxNote], "") + "\n...(truncated)"
 	}
-	return b.String()
+	return text
 }

@@ -1,7 +1,7 @@
 import type { MCPServer } from './api';
 
-export function chatDefaults(servers: MCPServer[] | undefined, mainChat: boolean) {
-  return mainChat ? (servers?.filter((s) => s.remote).flatMap((s) => s.tools.map((t) => t.id)) ?? []) : [];
+export function chatDefaults(servers: MCPServer[] | undefined) {
+  return servers?.filter((s) => s.remote).flatMap((s) => s.tools.map((t) => t.id)) ?? [];
 }
 
 // Service-level access only adds reads. A write always has its own checkbox.

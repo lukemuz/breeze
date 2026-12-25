@@ -1,12 +1,12 @@
 # External tools in Breeze
 
-Open **Settings → Connections** on the computer running Breeze. Nothing is connected by default. Choose a service to review access, sign in or disconnect. Use a real model for Chat and scheduled checks. Demo mode cannot run these tools.
+Open **Settings → Connections** on the computer running Breeze. Nothing is connected by default. Chats [search the web](guide.md#web-search) without a connection here. Choose a service to review access, sign in or disconnect. Use a real model for Chat and scheduled checks. Demo mode cannot run these tools.
 
 ## Connect a service
 
 | Service | Setup | What Breeze can do |
 | --- | --- | --- |
-| Web search | Choose **Connect Web search**. The [Exa search server](https://exa.ai/docs/get-started/exa-mcp) receives search queries. No account key is required for this setup. | Search public sources. Keep private details out of the query. |
+| Web search | Chats already search the web, so you rarely need this. Choose **Connect Web search**. The [Exa search server](https://exa.ai/docs/get-started/exa-mcp) receives search queries. No account key is required for this setup. | Search public sources. Keep private details out of the query. |
 | Gmail | Use the Google steps below. Leave draft creation off to start with read access. | Search threads and read messages, threads and drafts. If enabled and available, [create a draft](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/create_draft) after approval. Breeze has no send tool for Gmail. |
 | Google Calendar | Sign in separately using the Google steps. | List calendars and events, and read event details. |
 | GitHub | Enter a fine-grained token in Settings with read access to only the repositories you need, or use configured OAuth for public repositories. | Look up repositories, issues, pull requests and releases through the [read-only GitHub server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md). |
@@ -29,15 +29,15 @@ Administrators can provide a private `~/.breeze/oauth-clients.json` file with ei
 }
 ```
 
-Breeze encrypts saved access tokens, refresh tokens and the associated OAuth client credentials in `connections.json`. Account labels, tool definitions, conversations and goal history are ordinary local records. Protect the whole data directory. Disconnect removes the saved account and cancels active requests where possible. It cannot undo a submitted action, erase previous results or revoke the provider's authorization. Revoke at the provider separately if needed. A goal's old grants stay invalid even after reconnecting.
+Breeze encrypts saved access tokens, refresh tokens and the associated OAuth client credentials in `connections.json`. Account labels, tool definitions and conversations are ordinary local records. Protect the whole data directory. Disconnect removes the saved account and cancels active requests where possible. It cannot undo a submitted action, erase previous results or revoke the provider's authorization. Revoke at the provider separately if needed. A chat that keeps going loses access until you choose the tools again.
 
 ## Use a connection
 
-A connected service is available in main Chat. Use the control below the message box to narrow access or **Clear selection** before sending. Leaving Chat restores the default selection. A note conversation starts with no external tools. Removing a tool does not clear prior messages. The model receives the tool descriptions, inputs it generates and results. External services receive the arguments of calls made to them.
+A connected service is available in your chats. Choose the plug in the message box to narrow access or **Clear selection** before sending. Leaving Chat restores the default selection. Removing a tool does not clear prior messages. The model receives the tool descriptions, inputs it generates and results. External services receive the arguments of calls made to them.
 
-A goal needs its own grant. In Chat, ask for a [morning briefing](guide.md#reading-the-morning-briefing). Check the account, daily time, instructions and operations before approving. Or edit access in **Library → Goals**. Selecting a service's reads leaves write access unchanged. Daily checks require a successful read from each connected service granted for reading before they can report a verified result. This verifies access, not the completeness of a search.
+A chat that [keeps going](guide.md#chats-that-keep-going) can use the reads you selected in it, such as for a [morning briefing](guide.md#reading-the-morning-briefing). To change them, change the selection and write in that chat.
 
-A Gmail draft needs a separate decision every time. Look at the account, recipients, subject and entire message. Breeze requires a draft ID and a message ID from Gmail to confirm creation. If the result is uncertain, inspect Gmail Drafts before considering another request. A new approval can create another draft.
+Breeze asks before it saves a Gmail draft, unless you choose **Always in this chat**. Look at the account, recipients, subject and entire message. Breeze requires a draft ID and a message ID from Gmail to confirm creation. If the result is uncertain, inspect Gmail Drafts before considering another request. A new approval can create another draft.
 
 ## Connect a custom local server
 
@@ -57,18 +57,18 @@ A Gmail draft needs a separate decision every time. Look at the account, recipie
 ```
 
 3. In **Settings → Connections → Custom MCP servers** choose **Discover tools**. This starts the program and reads its advertised tools. Check names, descriptions and permissions. Discovery alone gives the agent no access.
-4. In **Chat → External tools**, select just the tools for the conversation. The selection clears when you leave Chat or switch conversations. A turn already submitted can continue. Use **Stop** to interrupt it. Data already sent may be retained in the conversation or by the provider.
-5. For recurring work, ask Breeze to monitor something. The approval shows which tools the goal will keep. Manage them in **Library → Goals**. A goal can have a different selection from Chat. Demo, local-only and URL monitor goals cannot enable MCP tools.
+4. In Chat, choose the plug in the message box and select just the tools for the conversation. The selection clears when you leave Chat or switch conversations. A turn already submitted can continue. Use **Stop** to interrupt it. Data already sent may be retained in the conversation or by the provider.
+5. To use them regularly, ask in that chat. It keeps the tools you selected there. Demo cannot use MCP tools.
 
 ## Understand a grant
 
 - Treat `read_only` as your explicit authorization for unattended calls to those exact names. Verify the server and operation yourself. A read may disclose a query, access sensitive data or incur costs. The process inherits the daemon's account and environment. Breeze cannot confine what the executable does. The server's own read-only hints do not grant permission.
-- Every other tool needs approval for one call. Check the server, tool, destination, account and complete arguments. Chat waits for your decision. A goal pauses and saves a proposal for **Today**. Editing a goal proposal invalidates its old approval. Denial sends no tool call.
-- The selected model sees tool descriptions, input schemas and results. Goal reads record the server and tool name, time, request fingerprint and an excerpt and digest or an error. The full arguments of a proposed action and the returned text are stored locally. Check the destination after an ambiguous reply. A successful tool response alone may leave a reservation or purchase unconfirmed.
-- **Refresh tools** discovers changes. A configuration or tool definition change invalidates the corresponding selection. **Disconnect** revokes the server's grants, including recurring access. Reconnecting requires fresh selection. Review affected goals and remove unavailable tools before resuming. Disconnecting cannot recall data or cancel a call already dispatched. Revoke service credentials separately at the provider.
+- Every other tool asks first. Choose **Allow once**, or **Always in this chat** to skip the question there until you choose **Ask again**. Check the server, tool, destination, account and complete arguments. Chat waits for your decision. A chat that continues on its own notifies you and waits. Denial sends no tool call.
+- The selected model sees tool descriptions, input schemas and results. The full arguments of a proposed action and the returned text are stored locally. Check the destination after an ambiguous reply. A successful tool response alone may leave a reservation or purchase unconfirmed.
+- **Refresh tools** discovers changes. A configuration or tool definition change invalidates the corresponding selection. **Disconnect** revokes the server's grants, including recurring access. Reconnecting requires fresh selection. Choose the tools again in affected chats. Disconnecting cannot recall data or cancel a call already dispatched. Revoke service credentials separately at the provider.
 
 ## Compatibility and limits
 
-For local stdio servers, each discovery or call gets a fresh process with a 45-second timeout. Breeze reads up to 16 pages and 256 tools per server, with a 2 MiB response budget per process. Choose up to 32 tools per chat or goal. Each call rechecks the live tool definition before dispatch. Tools must support JSON object arguments. Text responses are limited to 12,000 bytes. Use smaller queries for long results. `mcp-tools.json` is a generated local cache.
+For local stdio servers, each discovery or call gets a fresh process with a 45-second timeout. Breeze reads up to 16 pages and 256 tools per server, with a 2 MiB response budget per process. Choose up to 32 tools per chat. Each call rechecks the live tool definition before dispatch. Tools must support JSON object arguments. Text responses are limited to 12,000 bytes. Use smaller queries for long results. `mcp-tools.json` is a generated local cache.
 
 The built-in services use [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), accepting JSON or event streams with a 4 MiB budget per exchange. Each call checks the current tool definition and grant. Changed definitions require reconnecting. Browser sign-in, refresh, coverage checks and draft receipts have [simulated provider tests](../internal/server/connections_test.go). A live-account pilot is still pending.

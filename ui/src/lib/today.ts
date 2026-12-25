@@ -51,7 +51,7 @@ export function daySummary(groups: ReturnType<typeof briefingSections>, decision
       ? (allDay === 1 ? 'You have one all-day event.' : `You have ${allDay} all-day events.`)
       : 'You have an event in progress.');
   }
-  if (!lines.length && news.length) lines.push(news.length === 1 ? 'One goal has an update.' : `${news.length} goals have updates.`);
+  if (!lines.length && news.length) lines.push(news.length === 1 ? 'One chat has news.' : `${news.length} chats have news.`);
   if (!lines.length && health.length) lines.push('Some checks need a closer look.');
   if (!lines.length && hidden.some((it) => it.until)) lines.push('Nothing needs you right now. You have reminders snoozed.');
   return lines.join(' ') || 'Nothing needs your attention right now.';

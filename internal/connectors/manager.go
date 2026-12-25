@@ -30,7 +30,7 @@ var directory = []provider{
 	{"gmail", "Gmail", "Find messages and read threads", "https://gmailmcp.googleapis.com/mcp/v1self", "google", []string{"search_threads", "get_thread", "get_message", "get_draft"}},
 	{"calendar", "Google Calendar", "Check meetings and changes to your schedule", "https://calendarmcp.googleapis.com/mcp/v1self", "google", []string{"list_calendars", "list_events", "get_event"}},
 	{"github", "GitHub", "Read issues, pull requests and releases", "https://api.githubcopilot.com/mcp/", "github", []string{"get_me", "list_issues", "issue_read", "search_issues", "list_pull_requests", "pull_request_read", "search_pull_requests", "get_latest_release", "list_releases", "search_repositories"}},
-	{"exa", "Web search", "Search public sources with Exa", "https://mcp.exa.ai/mcp?tools=web_search_exa", "", []string{"web_search_exa"}},
+	{"exa", "Web search", "Adds Exa search as a tool. Chats already search without it.", "https://mcp.exa.ai/mcp?tools=web_search_exa", "", []string{"web_search_exa"}},
 }
 
 func lookup(id string) (provider, bool) {
@@ -208,7 +208,7 @@ func (m *Manager) Resolve(ids []string) ([]Tool, error) {
 }
 
 // Default chat access is limited to explicitly connected services. Per-turn
-// selections, linked note conversations and recurring goals have their own lists.
+// selections, linked note conversations and chats that keep going have their own lists.
 func (m *Manager) ChatTools(ids []string, automatic bool) ([]Tool, error) {
 	if !automatic || ids != nil {
 		return m.Resolve(ids)

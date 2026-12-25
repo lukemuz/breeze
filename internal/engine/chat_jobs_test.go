@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 )
@@ -29,7 +30,7 @@ func TestChatJobLiveAndSavedReceipt(t *testing.T) {
 		{Type: luft.TypeToolUse, ID: "call", Name: "delegate_codex"},
 	}}, []luft.ToolResult{{ToolUseID: "call", Content: receipt}})
 	for _, msg := range []luft.Message{call, result} {
-		if err := e.appendToSession(ctx, MainSession, msg); err != nil {
+		if err := e.appendToChat(ctx, MainSession, msg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -41,8 +42,8 @@ func TestChatJobLiveAndSavedReceipt(t *testing.T) {
 	}
 	e.onWorkerJobDone(MainSession, "Codex", workers.Job{ID: id, Status: workers.JobDone, Summary: "test report"}, nil)
 	report := e.BriefingReport(time.Now())
-	if len(report.Items) != 1 || report.Items[0].Kind != "update" || report.Items[0].Detail != "test report" || report.Items[0].Section != "" {
-		t.Fatalf("expected one saved job outside the daily briefing: %+v", report.Items)
+	if len(report.Items) != 1 || report.Items[0].Kind != "update" || report.Items[0].Detail != "Codex finished. test report" || report.Items[0].Chat != MainSession {
+		t.Fatalf("expected one report from its chat: %+v", report.Items)
 	}
 }
 
@@ -56,13 +57,13 @@ func TestChatJobRequiresSuccessfulDispatch(t *testing.T) {
 		{"delegate_codex", "Worker request was not approved and was not executed", false},
 		{"delegate_codex", receipt, true},
 		{"delegate_codex", "Dispatched background job invalid on Codex", false},
-		{"goal_read", receipt, false},
+		{"notebook_read", receipt, false},
 	} {
 		call := luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{
 			{Type: luft.TypeToolUse, Name: tc.name, ID: "call"},
 		}}
 		result := luft.NewToolResultMessage([]luft.ToolResult{{ToolUseID: "call", Content: tc.output, IsError: tc.failed}})
-		ms := e.flatten(&luft.Session{History: []luft.Message{call, result}})
+		ms := e.flatten([]chats.Message{{Message: call}, {Message: result}}, nil)
 		if len(ms) != 1 || ms[0].Target != "" {
 			t.Fatalf("linked unrelated or unsuccessful tool: %+v", ms)
 		}

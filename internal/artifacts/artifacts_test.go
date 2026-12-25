@@ -1,6 +1,13 @@
 package artifacts
 
-import "testing"
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestIndependentAppRecovery(t *testing.T) {
 	dir := t.TempDir()
@@ -53,5 +60,31 @@ func TestIndependentAppRecovery(t *testing.T) {
 	}
 	if err = s.Undo(slug, "data"); err == nil {
 		t.Fatal("leaked deleted data")
+	}
+}
+
+func TestStartersAreRenewedUnlessChanged(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := s.Get("focus-board")
+	if strings.Contains(fresh.HTML, "linked goals") || strings.Contains(fresh.HTML, "IS_WEEK") {
+		t.Fatal("starter is out of date")
+	}
+	path := filepath.Join(dir, "artifacts", "focus-board.html")
+	stale := "an old starter"
+	oldStarters[fmt.Sprintf("%x", sha256.Sum256([]byte(stale)))] = true
+	for text, want := range map[string]string{stale: fresh.HTML, stale + " I changed": stale + " I changed"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if s, err = Open(dir); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.Get("focus-board"); got.HTML != want {
+			t.Fatalf("%q became %q", text, got.HTML[:40])
+		}
 	}
 }

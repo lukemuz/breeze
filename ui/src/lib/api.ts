@@ -16,6 +16,40 @@ export interface ChatThread {
   preview?: string;
   updated_at?: string;
   busy?: boolean;
+  empty?: boolean;
+  /** Breeze wrote here since the user last looked. */
+  unread?: boolean;
+  /** Something here waits for approval. */
+  asking?: boolean;
+  follow?: ChatFollow;
+}
+
+/** What Breeze keeps doing in a chat on its own. */
+export interface ChatFollow {
+  what: string;
+  since: string;
+  /** Missing while paused or waiting for the user. */
+  next?: string;
+  checking?: boolean;
+  failing?: boolean;
+  paused?: boolean;
+  /** Newest first. Only on the open chat. */
+  log?: { at: string; note?: string; trouble?: string; told?: boolean }[];
+}
+
+export type FollowAction = 'check' | 'pause' | 'resume' | 'stop' | 'read';
+
+export interface MemoryChange {
+  id: string;
+  at: string;
+  added?: string;
+  removed?: string;
+  undone?: boolean;
+}
+
+export interface NoteRef {
+  id: string;
+  title: string;
 }
 
 export interface SaveSuggestion {
@@ -46,10 +80,60 @@ export interface ConversationView {
   messages: ChatMessage[];
 }
 
+export interface ModelChoice {
+  provider: string;
+  model: string;
+}
+
+export interface ModelOption extends ModelChoice {
+  name: string;
+  context?: number;
+  input_price?: number;
+  output_price?: number;
+  images: boolean;
+  created?: number;
+}
+
+export interface PushDevice {
+  id: string;
+  name: string;
+  added: string;
+}
+
+export interface PhoneSetup {
+  setup: 'install' | 'signin' | 'serve' | 'ready';
+  address: string;
+  port: string;
+  signed_in: boolean;
+  push_key: string;
+  devices: PushDevice[];
+}
+
+export interface MessageVersions {
+  ids: string[];
+  current: number;
+}
+
+export interface SavedChange {
+  id: string;
+  kind: 'note' | 'dashboard';
+  action: string;
+  target: string;
+  title: string;
+  undone?: boolean;
+}
+
 export interface ChatMessage {
+  model?: ModelChoice;
+  /** Wordings of this user message, and the answers it received. */
+  versions?: MessageVersions;
+  replies?: MessageVersions;
+  remembered?: MemoryChange[];
+  /** Notes and dashboards this reply changed. */
+  saved?: SavedChange[];
   suggestion?: SaveSuggestion;
   id: string;
-  role: 'user' | 'assistant' | 'activity' | string;
+  role: 'user' | 'assistant' | 'activity' | 'wake' | string;
   body: string;
   attachments?: ChatAttachment[];
   tool_name?: string;
@@ -60,6 +144,7 @@ export interface ChatMessage {
 
 export interface ChatArchive {
   id: string;
+  title?: string;
   preview: string;
   created_at: string;
 }
@@ -67,6 +152,8 @@ export interface ChatArchive {
 export interface ApprovalItem {
   editor?: 'prompt' | 'json' | 'note';
   edited?: boolean;
+  /** The user may allow this tool for the rest of the chat. */
+  can_always?: boolean;
   id: string;
   tool: string;
   title: string;
@@ -79,9 +166,7 @@ export interface ApprovalItem {
 
 export interface InboxItem {
   id: string;
-  kind: 'goal' | 'job' | 'notice' | string;
-  goal_id?: string;
-  outcome?: GoalOutcome | string;
+  kind: 'job' | 'notice' | string;
   title: string;
   body: string;
   created_at: string;
@@ -95,7 +180,7 @@ export interface Project {
   version: number;
   apps: string[] | null;
 }
-export type NoteAccess = 'private' | 'local' | 'selected' | 'general';
+export type NoteAccess = 'private' | 'local' | 'selected' | 'general' | 'always';
 export type Task = { line: number; text: string; due?: string; done: boolean };
 export type Note = {
   source_chat?: string;
@@ -110,26 +195,6 @@ export type Note = {
   tasks: Task[];
   origin?: string;
 };
-export type GoalAction = {
-  previous?: string;
-  verification?: string;
-  target?: string;
-  connector_revision?: string;
-  tool?: string;
-  before?: string;
-  id: string;
-  state: string;
-  kind: string;
-  folder?: string;
-  mode?: string;
-  input: string;
-  result?: string;
-  job_id?: string;
-  at: string;
-};
-export type GoalStatus = 'waiting_approval' | 'working' | 'active' | 'paused' | 'needs_user' | 'done' | 'failed';
-export type GoalOutcome = 'approval' | 'progress' | 'nothing_new' | 'needs_user' | 'done' | 'blocked' | 'error';
-
 export interface Grant {
   mail: boolean;
   drafts: boolean;
@@ -167,15 +232,11 @@ export interface BriefItem {
   title: string;
   detail?: string;
   at: string;
-  goal?: string;
-  run?: string;
+  chat?: string;
   note?: string;
   revision?: string;
   line: number;
   due?: string;
-  scheduled?: string;
-  verified?: string;
-  next?: string;
   source?: string;
   review?: string;
   until?: string;
@@ -217,73 +278,6 @@ export interface MCPServer {
   description: string;
   tools: MCPTool[];
 }
-export interface GoalRun {
-  scheduled_for?: string;
-  delay_reason?: string;
-  evidence?: { url: string; digest?: string; preview?: string; error?: string }[];
-  action?: GoalAction;
-  context_revision?: string;
-  id: string;
-  goal_id: string;
-  trigger: 'schedule' | 'manual' | 'answer' | string;
-  started_at: string;
-  finished_at: string;
-  model?: string;
-  outcome: GoalOutcome;
-  summary?: string;
-  question?: string;
-  tool_calls?: string[];
-  surfaced: boolean;
-  error?: string;
-  input_tokens?: number;
-  output_tokens?: number;
-  next_run_at?: string;
-}
-
-export interface Goal {
-  daily_at?: string;
-  mcp?: string[];
-  passage_hash?: string;
-  app?: string;
-  project?: string;
-  note_id?: string;
-  source?: string;
-  worker?: string;
-  profile?: string;
-  tokens_today: number;
-  last_verified?: string;
-  deferred_from?: string;
-  last_gap?: { run_id: string; due: string; attempt: string; previous?: string; reason: string };
-  action?: GoalAction;
-  id: string;
-  title: string;
-  objective: string;
-  done_when?: string;
-  status: GoalStatus;
-  tools: string[];
-  /** Go duration strings, e.g. "6h0m0s". */
-  min_interval: string;
-  max_interval: string;
-  next_run_at: string;
-  budget: { max_tokens_per_day?: number; max_runs_per_day: number; max_iter: number };
-  question?: string;
-  last_run?: GoalRun;
-  last_surfaced?: string;
-  last_surfaced_at?: string;
-  consecutive_errors: number;
-  runs_today: number;
-  created_by: 'user' | 'assistant' | 'migration' | string;
-  created_at: string;
-  updated_at: string;
-  running: boolean;
-}
-
-export interface GoalDetail {
-  goal: Goal;
-  notes: string;
-  runs: GoalRun[];
-}
-
 export interface ChatGPTState {
   revision: string;
   accounts?: { id: string; label: string }[];
@@ -330,6 +324,7 @@ export interface MemoryDoc {
   title: string;
   content: string;
   updated_at: string;
+  revision: string;
 }
 
 export interface ArtifactMeta {
@@ -350,6 +345,7 @@ export interface PublicSettings {
   provider: 'chatgpt' | 'openrouter' | 'local' | 'mock' | string;
   preferred_worker?: string;
   openrouter_model: string;
+  favorite_models?: string[];
   has_openrouter_api_key: boolean;
   has_local_api_key: boolean;
   local_base_url: string;
@@ -357,8 +353,6 @@ export interface PublicSettings {
   workspace_root: string;
   companion_name: string;
   notify: {
-    ntfy_url: string;
-    has_ntfy_token: boolean;
     app_url: string;
     include_details: boolean;
     quiet_start: string;
@@ -370,6 +364,7 @@ export interface PublicSettings {
     has_stt_api_key: boolean;
     auto_send: boolean;
   };
+  search: { mode: '' | 'exa' | 'brave' | 'off'; has_brave_key: boolean };
 }
 
 export interface BreezeState {
@@ -380,6 +375,11 @@ export interface BreezeState {
   companion_name: string;
   session_id: string;
   threads?: ChatThread[];
+  chat_model?: ModelChoice & { default: boolean };
+  chat_notes?: NoteRef[];
+  chat_follow?: ChatFollow;
+  /** Connected tools that may act in this chat without asking. */
+  chat_allowed?: string[];
   messages: ChatMessage[];
   chat_busy: boolean;
   live_draft: string;
@@ -387,7 +387,6 @@ export interface BreezeState {
   approvals: ApprovalItem[];
   pending_count: number;
   inbox: InboxItem[];
-  goals: Goal[];
   workers: WorkerInfo[];
   jobs: JobItem[];
   memory: MemoryDoc[];
@@ -405,13 +404,11 @@ export interface WireEvent {
     | 'approval'
     | 'job'
     | 'artifact_updated'
-    | 'goal_run'
     | 'notes_changed'
     | 'state_changed'
     | 'turn_done'
     | 'turn_error';
   session_id?: string;
-  goal_id?: string;
   text?: string;
   tool_name?: string;
   detail?: string;
@@ -420,38 +417,6 @@ export interface WireEvent {
 }
 
 export const MAIN_SESSION = 'main';
-
-export interface GoalCreate {
-  daily_at?: string;
-  mcp?: string[];
-  passage?: string;
-  app?: string;
-  project?: string;
-  note_id?: string;
-  source?: string;
-  profile?: string;
-  worker?: string;
-  budget?: { max_runs_per_day: number; max_tokens_per_day: number };
-  title?: string;
-  objective: string;
-  done_when?: string;
-  tools?: string[];
-  check_every?: string;
-  max_interval?: string;
-}
-
-export interface GoalPatch {
-  daily_at?: string;
-  mcp?: string[];
-  title?: string;
-  objective?: string;
-  done_when?: string;
-  status?: 'active' | 'paused' | 'done';
-  tools?: string[];
-  min_interval?: string;
-  max_interval?: string;
-  notes?: string;
-}
 
 export class BreezeClient {
   baseUrl: string;
@@ -504,16 +469,44 @@ export class BreezeClient {
       sync: false,
     });
   }
+  retryChat(session: string, mcp: string[], model?: ModelChoice): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/retry', { session_id: session, mcp, ...model });
+  }
+  setChatModel(session: string, model?: ModelChoice): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/model', { session_id: session, ...model });
+  }
+  models(): Promise<{ models: ModelOption[]; problem?: string }> {
+    return this.request('/api/models');
+  }
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });
   }
-  clearChat(session = MAIN_SESSION): Promise<{ ok: boolean }> {
-    return this.post('/api/chat/clear', { session_id: session });
+  showVersion(session: string, message: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/version', { session_id: session, message_id: message });
   }
-  createThread(title = ''): Promise<{ ok: boolean; thread: ChatThread }> {
-    return this.post('/api/chat/threads', { title });
+  createThread(title = '', note_ids: string[] = []): Promise<{ ok: boolean; thread: ChatThread }> {
+    return this.post('/api/chat/threads', { title, note_ids });
   }
-  deleteThread(id: string): Promise<{ ok: boolean }> {
+  renameThread(id: string, title: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+  }
+  editChat(session: string, message: string, text: string, mcp: string[]): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/edit', { session_id: session, message_id: message, text, mcp });
+  }
+  setChatNotes(session: string, note_ids: string[]): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/notes', { session_id: session, note_ids });
+  }
+  follow(session: string, action: FollowAction): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/follow', { session_id: session, action });
+  }
+  undoSave(session: string, id: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/undo', { session_id: session, id });
+  }
+  /** Ends a permission given for the rest of a chat. */
+  askAgain(session: string, id: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/ask-again', { session_id: session, id });
+  }
+  archiveThread(id: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
   async transcribeAudio(blob: Blob, filename = 'recording.webm'): Promise<{ text: string }> {
@@ -538,19 +531,37 @@ export class BreezeClient {
   resolveSuggestion(session: string, id: string, save: boolean, text: string) {
     return this.post('/api/chat/suggestions/' + encodeURIComponent(id), { session, save, text });
   }
-  archives(session: string, query: string): Promise<ChatArchive[]> {
-    return this.request(`/api/chat/archives?${new URLSearchParams({ session, q: query })}`);
+  archives(query: string): Promise<ChatArchive[]> {
+    return this.request(`/api/chat/archives?${new URLSearchParams({ q: query })}`);
   }
-  archiveMessages(session: string, id: string): Promise<ChatMessage[]> {
-    return this.request(`/api/chat/archives/${encodeURIComponent(id)}?session=${encodeURIComponent(session)}`);
+  archiveMessages(id: string): Promise<ChatMessage[]> {
+    return this.request(`/api/chat/archives/${encodeURIComponent(id)}`);
   }
-  resumeArchive(session: string, id: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/chat/archives/${encodeURIComponent(id)}/resume?session=${encodeURIComponent(session)}`);
+  restoreArchive(id: string): Promise<{ thread: ChatThread }> {
+    return this.post(`/api/chat/archives/${encodeURIComponent(id)}/restore`);
+  }
+
+  // Phone and notifications
+  phone(): Promise<PhoneSetup> {
+    return this.request('/api/phone');
+  }
+  phoneCode(): Promise<{ code: string; expires: string; link: string; qr: string }> {
+    return this.post('/api/phone/code');
+  }
+  /** Needs no token. Trades a code from another device for one. */
+  pair(code: string): Promise<{ token: string }> {
+    return this.post('/api/pair', { code });
+  }
+  addPush(name: string, subscription: PushSubscriptionJSON): Promise<PushDevice> {
+    return this.post('/api/push', { name, subscription });
+  }
+  removePush(id: string): Promise<{ ok: boolean }> {
+    return this.request('/api/push/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
   // Today
-  resolveApproval(id: string, approved: boolean, edit?: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/approvals/${encodeURIComponent(id)}`, { approved, edit });
+  resolveApproval(id: string, approved: boolean, edit?: string, always?: boolean): Promise<{ ok: boolean }> {
+    return this.post(`/api/approvals/${encodeURIComponent(id)}`, { approved, edit, always });
   }
   dismissInbox(id: string): Promise<{ ok: boolean }> {
     return this.post(`/api/inbox/${encodeURIComponent(id)}/dismiss`);
@@ -564,9 +575,6 @@ export class BreezeClient {
   }
   reviewItem(id: string, action: string) {
     return this.post('/api/briefing/' + encodeURIComponent(id), { action });
-  }
-  receipt(goal: string, run: string): Promise<GoalRun> {
-    return this.request('/api/goals/' + encodeURIComponent(goal) + '/runs/' + encodeURIComponent(run));
   }
   projects(): Promise<Project[]> {
     return this.request('/api/projects');
@@ -612,36 +620,6 @@ export class BreezeClient {
   toggleTask(n: Pick<Note, 'id' | 'revision'>, line: number, done: boolean): Promise<Note> {
     return this.post('/api/notes/' + encodeURIComponent(n.id) + '/task', { revision: n.revision, line, done });
   }
-  reviseAction(g: Goal, input: string) {
-    return this.post('/api/goals/' + encodeURIComponent(g.id) + '/actions/' + encodeURIComponent(g.action!.id) + '/revise', { input });
-  }
-  resolveAction(g: Goal, approved: boolean, reason: string) {
-    return this.post('/api/goals/' + encodeURIComponent(g.id) + '/actions/' + encodeURIComponent(g.action!.id), { approved, reason });
-  }
-  messageGoal(id: string, message: string): Promise<{ queued?: boolean }> {
-    return this.post('/api/goals/' + encodeURIComponent(id) + '/thread', { message });
-  }
-
-  // Goals
-  createGoal(goal: GoalCreate): Promise<{ ok: boolean; goal: Goal }> {
-    return this.post('/api/goals', goal);
-  }
-  getGoal(id: string): Promise<GoalDetail> {
-    return this.request(`/api/goals/${encodeURIComponent(id)}`);
-  }
-  updateGoal(id: string, patch: GoalPatch): Promise<{ ok: boolean; goal: Goal }> {
-    return this.request(`/api/goals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
-  }
-  deleteGoal(id: string): Promise<{ ok: boolean }> {
-    return this.request(`/api/goals/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-  runGoal(id: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/goals/${encodeURIComponent(id)}/run`);
-  }
-  answerGoal(id: string, answer: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/goals/${encodeURIComponent(id)}/answer`, { answer });
-  }
-
   // Workers
   runWorker(worker: string, prompt: string, workDir = ''): Promise<{ ok: boolean }> {
     return this.post('/api/workers/run', { worker, prompt, work_dir: workDir });
@@ -654,8 +632,14 @@ export class BreezeClient {
   getMemory(key: string): Promise<MemoryDoc> {
     return this.request(`/api/memory/${encodeURIComponent(key)}`);
   }
-  saveMemory(key: string, content: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/memory/${encodeURIComponent(key)}`, { content });
+  saveMemory(key: string, content: string, revision: string): Promise<{ ok: boolean }> {
+    return this.post(`/api/memory/${encodeURIComponent(key)}`, { content, revision });
+  }
+  memoryChanges(key: string): Promise<MemoryChange[]> {
+    return this.request(`/api/memory/${encodeURIComponent(key)}/changes`);
+  }
+  undoMemory(key: string, id: string): Promise<{ ok: boolean }> {
+    return this.post(`/api/memory/${encodeURIComponent(key)}/changes/${encodeURIComponent(id)}/undo`);
   }
 
   // Artifacts

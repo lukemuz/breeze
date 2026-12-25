@@ -57,3 +57,28 @@ func TestValidationBeforeClaim(t *testing.T) {
 		t.Fatal(item)
 	}
 }
+
+func TestAlwaysNeedsAnOffer(t *testing.T) {
+	for _, offered := range []bool{true, false} {
+		events := make(chan Item, 2)
+		b := NewBroker(func(item Item) { events <- item })
+		done := make(chan Item, 1)
+		go func() {
+			item, _ := b.Ask(t.Context(), Item{Tool: "send", CanAlways: offered}, nil)
+			done <- item
+		}()
+		id := (<-events).ID
+		if _, err := b.Decide(id, Decision{Always: true}); err == nil {
+			t.Fatal("denied for good")
+		}
+		if _, err := b.Decide(id, Decision{Approved: true, Always: true}); (err == nil) != offered {
+			t.Fatal(offered, err)
+		}
+		if !offered {
+			_, _ = b.Resolve(id, true)
+		}
+		if item := <-done; item.Always != offered {
+			t.Fatal(item)
+		}
+	}
+}

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/lukemuz/breeze/internal/approvals"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
 	"github.com/lukemuz/breeze/internal/localfile"
 	"github.com/lukemuz/breeze/internal/notebook"
@@ -22,28 +21,36 @@ import (
 
 type Item struct {
 	// Section is empty for history that doesn't belong in the daily briefing.
-	Section   string     `json:"section,omitempty"`
-	AllDay    bool       `json:"all_day,omitempty"`
-	Message   string     `json:"message,omitempty"`
-	Account   string     `json:"account,omitempty"`
-	ID        string     `json:"id"`
-	Kind      string     `json:"kind"`
-	Title     string     `json:"title"`
-	Detail    string     `json:"detail,omitempty"`
-	At        time.Time  `json:"at"`
-	Goal      string     `json:"goal,omitempty"`
-	Run       string     `json:"run,omitempty"`
-	Note      string     `json:"note,omitempty"`
-	Line      int        `json:"line"`
-	Revision  string     `json:"revision,omitempty"`
-	Due       string     `json:"due,omitempty"`
-	Scheduled *time.Time `json:"scheduled,omitempty"`
-	Verified  *time.Time `json:"verified,omitempty"`
-	Next      *time.Time `json:"next,omitempty"`
-	Source    string     `json:"source,omitempty"`
-	Review    string     `json:"review,omitempty"`
-	Until     *time.Time `json:"until,omitempty"`
+	Section  string     `json:"section,omitempty"`
+	AllDay   bool       `json:"all_day,omitempty"`
+	Message  string     `json:"message,omitempty"`
+	Account  string     `json:"account,omitempty"`
+	ID       string     `json:"id"`
+	Kind     string     `json:"kind"`
+	Title    string     `json:"title"`
+	Detail   string     `json:"detail,omitempty"`
+	At       time.Time  `json:"at"`
+	Chat     string     `json:"chat,omitempty"`
+	Note     string     `json:"note,omitempty"`
+	Line     int        `json:"line"`
+	Revision string     `json:"revision,omitempty"`
+	Due      string     `json:"due,omitempty"`
+	Source   string     `json:"source,omitempty"`
+	Review   string     `json:"review,omitempty"`
+	Until    *time.Time `json:"until,omitempty"`
 }
+
+// Chat is a conversation with something to report.
+type Chat struct {
+	ID, Title, Preview string
+	Updated            time.Time
+	Unread             bool
+	// Told is when Breeze last wrote there on its own.
+	Told time.Time
+	// Trouble is why Breeze cannot continue there.
+	Trouble string
+}
+
 type Report struct {
 	AsOf  time.Time `json:"as_of"`
 	Day   string    `json:"day"`
@@ -124,7 +131,7 @@ func (s *Store) Set(id, action string, now time.Time) error {
 	return nil
 }
 
-func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, updates []inbox.Item, pending []approvals.Item, problems map[string]string, extra []Item) Report {
+func (s *Store) Build(now time.Time, notes []notebook.Note, chats []Chat, updates []inbox.Item, pending []approvals.Item, problems map[string]string, extra []Item) Report {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := Report{AsOf: now, Day: now.Format("2006-01-02"), Items: []Item{}}
@@ -165,7 +172,7 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 	}
 	for _, a := range pending {
 		at, _ := time.Parse(time.RFC3339, a.CreatedAt)
-		add(Item{Kind: "decision", ID: Key(a.ID), Title: a.Title, At: at})
+		add(Item{Kind: "decision", ID: Key(a.ID), Title: a.Title, At: at, Chat: a.SessionID})
 	}
 	for _, n := range notes {
 		if n.Archived {
@@ -185,117 +192,24 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, gs []goals.Goal, upd
 			add(Item{ID: Key("task", key, seen[key], t.Due < r.Day), Kind: "task", Title: t.Text, Detail: n.Title, At: n.Updated, Note: n.ID, Line: t.Line, Revision: n.Revision, Due: t.Due})
 		}
 	}
-	byID := map[string]goals.Goal{}
-	// Pick the newest report before applying review marks. Acknowledging it
-	// must never uncover an older report for the same goal.
-	latest := map[string]inbox.Item{}
-	for _, u := range updates {
-		if prev, ok := latest[u.GoalID]; u.GoalID != "" && !u.Dismissed && (!ok || u.CreatedAt.After(prev.CreatedAt)) {
-			latest[u.GoalID] = u
-		}
-	}
-	for _, g := range gs {
-		byID[g.ID] = g
-		base := Item{Title: g.Title, Goal: g.ID, At: g.UpdatedAt, Source: g.Source, Verified: g.LastVerified}
-		if g.Status == goals.StatusActive {
-			base.Next = &g.NextRunAt
-		}
-		if g.LastRun != nil {
-			base.Run = g.LastRun.ID
-			base.At = g.LastRun.FinishedAt
-		}
-		if g.Status == goals.StatusWaiting || g.Status == goals.StatusNeedsUser {
-			it := base
-			it.Kind = "decision"
-			it.ID = Key(g.ID, g.Status, base.Run, g.Question)
-			it.Detail = g.Question
-			if g.Status == goals.StatusWaiting && g.Action != nil {
-				it.ID = Key(g.ID, g.Action.ID)
-				it.Detail = g.Action.Kind
-			}
+	for _, c := range chats {
+		it := Item{Title: c.Title, Detail: c.Preview, At: c.Updated, Chat: c.ID}
+		if c.Unread || !c.Told.IsZero() && c.Told.In(now.Location()).Format(time.DateOnly) == r.Day {
+			it.ID, it.Kind, it.Section = Key("chat", c.ID, c.Updated), "update", "news"
 			add(it)
 		}
-		if gap := g.LastGap; gap != nil {
-			it := base
-			it.Kind = "gap"
-			it.ID = Key(g.ID, "gap", gap.RunID)
-			it.Run = gap.RunID
-			it.Scheduled = &gap.Due
-			it.Verified = gap.Previous
-			it.At = gap.Attempt
-			it.Detail = "Check ran late. Changes during the gap are unknown."
-			if gap.Reason == "budget" {
-				it.Detail = "Daily budget delayed this check. Changes during the gap are unknown."
-			}
-			add(it)
-		}
-		if g.Status != goals.StatusActive && g.Status != goals.StatusFailed {
-			continue
-		}
-		// Render one current problem, even if repeated checks no longer
-		// produce notifications or the original report has left the inbox.
-		if g.LastRun != nil && g.LastRun.Outcome == goals.OutcomeBlocked {
-			it := base
-			it.Section, it.Kind, it.Detail = "needs", "blocked", g.LastRun.Summary
-			it.ID = Key("blocked", g.ID, g.LastSurfacedAt, it.Detail)
-			add(it)
-		} else if g.LastRun != nil && g.LastRun.Outcome == goals.OutcomeError {
-			it := base
-			it.Section = "health"
-			if g.Status == goals.StatusFailed {
-				it.Section = "needs"
-			}
-			it.Kind = "failure"
-			it.Detail = g.LastRun.Error
-			it.ID = Key(g.ID, "failed", it.Run)
-			add(it)
-		} else if g.DeferredFrom != nil {
-			it := base
-			it.Section = "health"
-			it.ID = Key(g.ID, "deferred", g.DeferredFrom)
-			it.Kind = "delay"
-			it.Detail = "Daily budget reached. Check deferred."
-			it.Scheduled = g.DeferredFrom
-			it.At = *g.DeferredFrom
-			add(it)
-		} else if g.Status == goals.StatusActive && now.Sub(g.NextRunAt) > time.Minute {
-			it := base
-			it.Section = "health"
-			it.ID = Key(g.ID, "late", g.NextRunAt)
-			it.Kind = "delay"
-			it.Detail = "Overdue. Awaiting a new result."
-			it.Scheduled = &g.NextRunAt
-			it.Next = nil
-			it.At = g.NextRunAt
+		if c.Trouble != "" {
+			it.ID, it.Kind, it.Section, it.Detail = Key("trouble", c.ID, c.Trouble), "failure", "health", c.Trouble
 			add(it)
 		}
 	}
 	for _, u := range updates {
-		if u.Dismissed || u.Title == "Breeze is ready" && u.Kind == "notice" {
+		if u.Dismissed || u.Kind == "goal" || u.Kind == "notice" && u.Title == "Breeze is ready" {
 			continue
 		}
-		g := byID[u.GoalID]
-		if g.Status == goals.StatusFailed && u.Outcome == string(goals.OutcomeError) {
-			continue
-		}
-		it := Item{ID: Key("inbox", u.ID), Title: u.Title, Detail: u.Body, At: u.CreatedAt, Goal: u.GoalID, Run: u.RunID, Kind: "update", Source: g.Source, Verified: u.Verified}
+		it := Item{ID: Key("inbox", u.ID), Title: u.Title, Detail: u.Body, At: u.CreatedAt, Kind: "update"}
 		if u.Kind == "notice" {
 			it.Section = "health"
-		} else if g.ID != "" && latest[g.ID].ID == u.ID {
-			mark := s.marks[it.ID]
-			fresh := u.CreatedAt.In(now.Location()).Format(time.DateOnly) == r.Day ||
-				mark.Until != nil && mark.Until.In(now.Location()).Format(time.DateOnly) >= r.Day
-			switch {
-			case g.Status == goals.StatusPaused && g.Action != nil && u.RunID == g.Action.ID+"-result" && u.Outcome == string(goals.OutcomeBlocked):
-				it.Section = "needs"
-			case fresh && (g.Status == goals.StatusActive || g.Status == goals.StatusDone) &&
-				(u.Outcome == string(goals.OutcomeProgress) || u.Outcome == string(goals.OutcomeDone)) &&
-				(g.LastRun == nil || g.LastRun.Outcome != goals.OutcomeBlocked && g.LastRun.Outcome != goals.OutcomeError):
-				it.Section = "news"
-			}
-		}
-		if g.Status == goals.StatusActive {
-			it.Next = &g.NextRunAt
 		}
 		add(it)
 	}

@@ -3,8 +3,10 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ type settingsPatch struct {
 	ClearLocalAPIKey      bool                 `json:"clear_local_api_key"`
 	Provider              *config.ProviderKind `json:"provider"`
 	OpenRouterModel       *string              `json:"openrouter_model"`
+	FavoriteModels        *[]string            `json:"favorite_models"`
 	OpenRouterAPIKey      *string              `json:"openrouter_api_key"`
 	ClearOpenRouterAPIKey bool                 `json:"clear_openrouter_api_key"`
 	LocalBaseURL          *string              `json:"local_base_url"`
@@ -33,14 +36,16 @@ type settingsPatch struct {
 		TimeoutMinutes  *int               `json:"timeout_minutes"`
 	} `json:"toggle_worker"`
 	Notify *struct {
-		NtfyURL        *string `json:"ntfy_url"`
-		NtfyToken      *string `json:"ntfy_token"`
-		ClearNtfyToken bool    `json:"clear_ntfy_token"`
 		AppURL         *string `json:"app_url"`
 		IncludeDetails *bool   `json:"include_details"`
 		QuietStart     *string `json:"quiet_start"`
 		QuietEnd       *string `json:"quiet_end"`
 	} `json:"notify"`
+	Search *struct {
+		Mode       *config.SearchMode `json:"mode"`
+		BraveKey   *string            `json:"brave_api_key"`
+		ClearBrave bool               `json:"clear_brave_api_key"`
+	} `json:"search"`
 	Voice *struct {
 		STTBaseURL  *string `json:"stt_base_url"`
 		STTModel    *string `json:"stt_model"`
@@ -127,21 +132,21 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if f := req.FavoriteModels; f != nil {
+		if len(*f) > 40 || slices.ContainsFunc(*f, func(v string) bool { return v == "" || len(v) > 200 }) {
+			writeError(w, http.StatusBadRequest, "keep up to 40 favorite models")
+			return
+		}
+	}
 	if n := req.Notify; n != nil {
 		if (n.QuietStart != nil && !validClock(strings.TrimSpace(*n.QuietStart))) || (n.QuietEnd != nil && !validClock(strings.TrimSpace(*n.QuietEnd))) {
 			writeError(w, http.StatusBadRequest, "quiet hours must be HH:MM (24h)")
 			return
 		}
-		if n.NtfyURL != nil {
-			if _, err := config.ParseNtfyTopic(*n.NtfyURL); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-		}
 		if n.AppURL != nil && strings.TrimSpace(*n.AppURL) != "" {
 			u := strings.TrimSpace(*n.AppURL)
-			if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-				writeError(w, http.StatusBadRequest, "app_url must start with https:// or http://")
+			if v, err := url.Parse(u); err != nil || v.Scheme != "https" || v.Host == "" || v.User != nil || strings.Trim(v.Path, "/") != "" || v.RawQuery != "" || v.Fragment != "" {
+				writeError(w, http.StatusBadRequest, "enter an address like https://breeze.example.com")
 				return
 			}
 		}
@@ -151,6 +156,23 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 			writeError(w, http.StatusBadRequest, "stt_base_url must start with https:// or http://")
 			return
+		}
+	}
+
+	if v := req.Search; v != nil {
+		saved := s.engine.Settings.Get().Search.BraveAPIKey != "" && !v.ClearBrave
+		if v.Mode != nil {
+			switch *v.Mode {
+			case config.SearchAuto, config.SearchExa, config.SearchOff:
+			case config.SearchBrave:
+				if !saved && (v.BraveKey == nil || strings.TrimSpace(*v.BraveKey) == "") {
+					writeError(w, http.StatusBadRequest, "add a Brave Search API key first")
+					return
+				}
+			default:
+				writeError(w, http.StatusBadRequest, "choose automatic, exa, brave or off")
+				return
+			}
 		}
 	}
 
@@ -173,6 +195,9 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			cfg.PreferredWorker = *req.PreferredWorker
 		}
 		set(&cfg.OpenRouterModel, req.OpenRouterModel)
+		if req.FavoriteModels != nil {
+			cfg.FavoriteModels = *req.FavoriteModels
+		}
 		set(&cfg.OpenRouterAPIKey, req.OpenRouterAPIKey)
 		if req.ClearOpenRouterAPIKey {
 			cfg.OpenRouterAPIKey = ""
@@ -219,16 +244,6 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			cfg.Workers[t.ID] = cur
 		}
 		if n := req.Notify; n != nil {
-			if n.NtfyURL != nil {
-				if cfg.Notify.NtfyURL != strings.TrimSpace(*n.NtfyURL) {
-					cfg.Notify.NtfyToken = ""
-				}
-				cfg.Notify.NtfyURL = strings.TrimSpace(*n.NtfyURL)
-			}
-			set(&cfg.Notify.NtfyToken, n.NtfyToken)
-			if n.ClearNtfyToken {
-				cfg.Notify.NtfyToken = ""
-			}
 			if n.AppURL != nil {
 				cfg.Notify.AppURL = strings.TrimRight(strings.TrimSpace(*n.AppURL), "/")
 			}
@@ -240,6 +255,18 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			if n.QuietEnd != nil {
 				cfg.Notify.QuietEnd = strings.TrimSpace(*n.QuietEnd)
+			}
+		}
+		if v := req.Search; v != nil {
+			if v.Mode != nil {
+				cfg.Search.Mode = *v.Mode
+			}
+			set(&cfg.Search.BraveAPIKey, v.BraveKey)
+			if v.ClearBrave {
+				cfg.Search.BraveAPIKey = ""
+				if cfg.Search.Mode == config.SearchBrave {
+					cfg.Search.Mode = config.SearchAuto
+				}
 			}
 		}
 		if v := req.Voice; v != nil {

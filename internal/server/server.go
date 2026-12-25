@@ -3,7 +3,7 @@
 // Every /api/* route except /api/health requires the bearer token. The token
 // may be passed as a query parameter only on the WebSocket endpoint, because
 // browsers cannot set headers on WebSocket upgrades. CORS is answered only for
-// known origins (the Tauri shell, the Vite dev server, same-origin, and any
+// known origins (the Vite dev server, same-origin, and any
 // configured extras); there is no wildcard.
 package server
 
@@ -12,18 +12,17 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/engine"
+	"github.com/lukemuz/breeze/internal/phone"
 )
 
 // DefaultAllowedOrigins are the browser origins allowed to call the API.
 var DefaultAllowedOrigins = []string{
-	"tauri://localhost",
-	"http://tauri.localhost",
-	"https://tauri.localhost",
 	"http://localhost:5173",
 	"http://127.0.0.1:5173",
 }
@@ -37,6 +36,10 @@ type Options struct {
 	// AllowedOrigins are extra browser origins (e.g. a Tailscale URL) beyond
 	// DefaultAllowedOrigins and same-origin.
 	AllowedOrigins []string
+	// Addr is the listen address, used to check that Tailscale points here.
+	Addr string
+	// Tailscale replaces the tailscale command in tests.
+	Tailscale phone.Run
 }
 
 // Server serves the breezed HTTP + WebSocket API and optional web UI.
@@ -46,6 +49,10 @@ type Server struct {
 	staticFS fs.FS
 	origins  map[string]bool
 	mux      *http.ServeMux
+
+	port      string
+	tailscale phone.Run
+	codes     phone.Codes
 }
 
 // ErrNoToken is returned when Options.Token is empty.
@@ -66,7 +73,10 @@ func New(eng *engine.Engine, opts Options) (*Server, error) {
 		staticFS: opts.StaticFS,
 		origins:  map[string]bool{},
 		mux:      http.NewServeMux(),
+
+		tailscale: opts.Tailscale,
 	}
+	_, s.port, _ = net.SplitHostPort(opts.Addr)
 	for _, o := range append(append([]string{}, DefaultAllowedOrigins...), opts.AllowedOrigins...) {
 		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
 			s.origins[strings.ToLower(o)] = true
@@ -91,7 +101,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		if r.URL.Path != "/api/health" && !s.authorized(r) {
+		if r.URL.Path != "/api/health" && r.URL.Path != "/api/pair" && !s.authorized(r) {
 			writeError(w, http.StatusUnauthorized, "unauthorized: missing or wrong token")
 			return
 		}
@@ -140,18 +150,27 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /oauth/callback", s.handleSignIn)
 	m.HandleFunc("POST /api/mcp/{server}", s.handleMCP)
 	m.HandleFunc("POST /api/chat", s.handleChat)
+	m.HandleFunc("POST /api/chat/retry", s.handleChatRetry)
+	m.HandleFunc("POST /api/chat/edit", s.handleChatEdit)
+	m.HandleFunc("POST /api/chat/notes", s.handleChatNotes)
+	m.HandleFunc("POST /api/chat/model", s.handleChatModel)
+	m.HandleFunc("GET /api/models", s.handleModels)
 	m.HandleFunc("POST /api/chat/search", s.handleSearch)
 	m.HandleFunc("GET /api/chat/conversations/{ref}", s.handleConversation)
 	m.HandleFunc("POST /api/chat/suggestions/{id}", s.handleSuggestion)
 	m.HandleFunc("POST /api/voice/transcribe", s.handleVoiceTranscribe)
 	m.HandleFunc("POST /api/chat/cancel", s.handleChatCancel)
-	m.HandleFunc("POST /api/chat/clear", s.handleChatClear)
+	m.HandleFunc("POST /api/chat/version", s.handleChatVersion)
+	m.HandleFunc("POST /api/chat/follow", s.handleChatFollow)
+	m.HandleFunc("POST /api/chat/undo", s.handleChatUndo)
+	m.HandleFunc("POST /api/chat/ask-again", s.handleChatAskAgain)
 	m.HandleFunc("GET /api/chat/threads", s.handleThreads)
 	m.HandleFunc("POST /api/chat/threads", s.handleThreads)
+	m.HandleFunc("PATCH /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("DELETE /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("GET /api/chat/archives", s.handleArchives)
 	m.HandleFunc("GET /api/chat/archives/{id}", s.handleArchives)
-	m.HandleFunc("POST /api/chat/archives/{id}/resume", s.handleArchives)
+	m.HandleFunc("POST /api/chat/archives/{id}/restore", s.handleRestore)
 
 	m.HandleFunc("POST /api/approvals/{id}", s.handleApprovalAction)
 	m.HandleFunc("POST /api/inbox/{id}/dismiss", s.handleInboxDismiss)
@@ -165,23 +184,13 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/notes/{id}/history", s.handleNoteHistory)
 	m.HandleFunc("GET /api/notes/{id}/history/{version}", s.handleNoteHistory)
 	m.HandleFunc("POST /api/notes/{id}/task", s.handleTask)
-	m.HandleFunc("GET /api/goals", s.handleGoalsList)
-	m.HandleFunc("POST /api/goals", s.handleGoalCreate)
-	m.HandleFunc("GET /api/goals/{id}", s.handleGoalGet)
-	m.HandleFunc("PATCH /api/goals/{id}", s.handleGoalPatch)
-	m.HandleFunc("DELETE /api/goals/{id}", s.handleGoalDelete)
-	m.HandleFunc("POST /api/goals/{id}/run", s.handleGoalRun)
-	m.HandleFunc("POST /api/goals/{id}/actions/{action}/revise", s.handleRevise)
-	m.HandleFunc("POST /api/goals/{id}/actions/{action}", s.handleGoalAction)
-	m.HandleFunc("POST /api/goals/{id}/thread", s.handleGoalMessage)
-	m.HandleFunc("POST /api/goals/{id}/answer", s.handleGoalAnswer)
-	m.HandleFunc("GET /api/goals/{id}/runs/{run}", s.handleGoalReceipt)
-	m.HandleFunc("GET /api/goals/{id}/runs", s.handleGoalRuns)
 
 	m.HandleFunc("POST /api/jobs/{id}/cancel", s.handleJobCancel)
 	m.HandleFunc("POST /api/workers/run", s.handleWorkerRun)
 
 	m.HandleFunc("GET /api/memory/{key}", s.handleMemoryGet)
+	m.HandleFunc("GET /api/memory/{key}/changes", s.handleMemoryChanges)
+	m.HandleFunc("POST /api/memory/{key}/changes/{id}/undo", s.handleMemoryUndo)
 	m.HandleFunc("PUT /api/memory/{key}", s.handleMemoryPut)
 	m.HandleFunc("POST /api/memory/{key}", s.handleMemoryPut)
 
@@ -200,16 +209,27 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/settings", s.handleSettingsUpdate)
 	m.HandleFunc("PUT /api/settings", s.handleSettingsUpdate)
 	m.HandleFunc("POST /api/notify/test", s.handleNotifyTest)
+	m.HandleFunc("GET /api/phone", s.handlePhone)
+	m.HandleFunc("POST /api/phone/code", s.handlePhoneCode)
+	m.HandleFunc("POST /api/pair", s.handlePair)
+	m.HandleFunc("POST /api/push", s.handlePush)
+	m.HandleFunc("DELETE /api/push/{id}", s.handlePush)
 
 	if s.staticFS != nil {
 		fileServer := http.FileServer(http.FS(s.staticFS))
 		m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 			clean := strings.TrimPrefix(r.URL.Path, "/")
+			// Recheck pages, or an installed app keeps running an old version.
+			w.Header().Set("Cache-Control", "no-cache")
 			if clean == "" {
 				fileServer.ServeHTTP(w, r)
 				return
 			}
 			if _, err := fs.Stat(s.staticFS, clean); err == nil {
+				if strings.HasPrefix(clean, "assets/") {
+					// Vite names each asset after its content.
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
@@ -222,7 +242,7 @@ func (s *Server) routes() {
 			writeJSON(w, http.StatusOK, map[string]string{
 				"service": "breezed",
 				"status":  "ok",
-				"hint":    "Open the desktop app, or run breezed with -static ui/dist to serve the web UI.",
+				"hint":    "Run breezed with -static ui/dist to serve the web UI.",
 			})
 		})
 	}

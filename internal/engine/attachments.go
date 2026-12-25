@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/luft"
 )
 
@@ -46,6 +47,20 @@ type ChatRequest struct {
 	Text        string
 	Tools       []string
 	Attachments []Attachment
+	// Retry answers the last user message again and replaces its reply.
+	// Model applies to this turn only.
+	Retry bool
+	// Edit is the ID of an earlier user message that Text replaces.
+	Edit  string
+	Model ModelChoice
+
+	wake *wakeRequest
+}
+
+// wakeRequest is a turn Breeze starts itself, to continue in a chat.
+type wakeRequest struct {
+	follow   chats.Follow
+	due, now time.Time
 }
 
 func cleanAttachmentName(raw string) string {

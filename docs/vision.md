@@ -12,7 +12,7 @@ This is the experience we’re building toward. The [guide](guide.md) describes 
 
 ## One assistant, many responsibilities
 
-A goal is something you ask Breeze to keep doing. Give the work a descriptive title like “Find a home near Mum” or “Prepare me for Mondays.” Each goal can have its own schedule, notes, access and stopping point. The person still talks to Breeze. Keep the same voice, conversation entry point and review process whether Breeze answers now, checks later or delegates part of the work.
+Any chat can keep going. “Find a home near Mum” or “Prepare me for Mondays” is a conversation that Breeze returns to by itself, with its own timing, notes, access and stopping point. There is no second place to manage. The person still talks to Breeze. Keep the same voice, conversation entry point and review process whether Breeze answers now, checks later or delegates part of the work.
 
 Start in Chat, bring changes and decisions back to Today, and keep the instructions and history in Library. People should be able to say “pause the house search” without learning how the scheduler works or choosing which assistant to ask.
 
@@ -99,7 +99,7 @@ Give each operation one authoritative implementation and one durable record, sur
 
 The agent chooses a method and uses granted tools. Give it reusable instructions through Markdown skills and real capabilities through MCP. Breeze owns the things people need to rely on across tasks, including permissions, scheduling, evidence, approvals, recovery and memory. A new kind of request should usually work without changing navigation. Shopping and travel are useful tests of that principle.
 
-A **project** should bring related conversations, notes, documents, research, goals, tasks and views together. The user chooses what Breeze can read or change. Grouping items never grants blanket access.
+A **project** should bring related conversations, notes, documents, research, tasks and views together. The user chooses what Breeze can read or change. Grouping items never grants blanket access.
 
 Keep the original note, calendar, mailbox or service authoritative for the information it owns. A dashboard can disappear without taking the underlying work with it. Build a new view when it helps someone scan, compare, or get something done faster than prose.
 

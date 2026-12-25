@@ -78,7 +78,7 @@ type Manager struct {
 var (
 	ErrChanged    = errors.New("ChatGPT settings changed. Review your model in Settings")
 	ErrSignIn     = errors.New("sign in to ChatGPT in Settings → Model")
-	ErrBackground = errors.New("ChatGPT access for goals is off. Enable it in Settings → Model before running this goal")
+	ErrBackground = errors.New("ChatGPT may not be used while you are away. The user can allow it in Settings → Model")
 	ErrLimit      = errors.New("ChatGPT usage limit reached. Manage usage in Settings → Model")
 	errStorage    = errors.New("could not read ChatGPT account storage")
 )
@@ -114,6 +114,12 @@ func (d record) account(id string) registration {
 }
 func (d record) supports(model string) bool {
 	return slices.ContainsFunc(d.Models, func(x Model) bool { return x.Slug == model })
+}
+
+// Supports reports whether the signed-in account lists model.
+func (m *Manager) Supports(model string) bool {
+	db, err := m.load()
+	return err == nil && db.Active != "" && db.supports(model)
 }
 func (m *Manager) State() State {
 	m.mu.Lock()

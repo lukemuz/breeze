@@ -1,92 +1,239 @@
-// Package notify sends push notifications for things that need the user:
-// approval requests, goal questions, finished or failed goals.
-//
-// Pushes require an explicit topic on a self-hosted ntfy server.
+// Package notify sends push notifications to the devices where the user turned
+// them on. It uses web push: the phone's browser maker relays each message,
+// which is encrypted so that only the device can read it.
 package notify
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
-	"path"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	webpush "github.com/SherClockHolmes/webpush-go"
+
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/localfile"
+	"github.com/lukemuz/breeze/internal/netguard"
 )
 
 // Message is one notification.
 type Message struct {
 	Title string
 	Body  string
-	// Urgent notifications bypass quiet hours and use high priority.
+	// Urgent notifications bypass quiet hours.
 	Urgent bool
-	Tags   []string
-	// Path is an optional deep-link path (e.g. "/?goal=g_123") appended to AppURL.
+	// Path opens part of the app when tapped, such as "/?chat=main". A newer
+	// message with the same path replaces the older one.
 	Path string
+	// Unread is the number shown on the app icon, if any.
+	Unread int
 }
 
-// ErrNotConfigured is returned by Test when no supported topic URL is set.
-var ErrNotConfigured = errors.New("set a self-hosted ntfy topic URL to test notifications")
+var (
+	ErrNoDevices = errors.New("turn on notifications on a device first")
+	errDevice    = errors.New("this browser gave an unusable notification address")
+)
 
-// Service applies user preferences (quiet hours, detail level) and delivers
-// messages. The settings function is read on every send so changes apply live.
+// Subscription is what a browser returns when notifications are turned on.
+type Subscription = webpush.Subscription
+
+// Device is one browser that receives notifications.
+type Device struct {
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
+	Added time.Time `json:"added"`
+}
+
+type device struct {
+	Device
+	Subscription Subscription `json:"subscription"`
+}
+
+type record struct {
+	PublicKey  string   `json:"public_key"`
+	PrivateKey string   `json:"private_key"`
+	Devices    []device `json:"devices"`
+}
+
+const maxDevices = 20
+
+// Service applies the user's preferences and delivers messages. The settings
+// function is read on every send so changes apply at once.
 type Service struct {
 	settings func() config.NotifySettings
 	client   *http.Client
 	now      func() time.Time
 	loc      *time.Location
+	path     string
+
+	mu    sync.Mutex
+	saved record
 }
 
-// New creates a Service.
-func New(settings func() config.NotifySettings) *Service {
-	return &Service{
+// New loads the devices saved in dataDir and creates signing keys on first use.
+func New(dataDir string, settings func() config.NotifySettings) (*Service, error) {
+	s := &Service{
 		settings: settings,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
-			// Never forward a push or its credentials to a redirect target.
+			// A device's address comes from a browser. Never let it reach this
+			// computer or the local network.
+			Transport:     netguard.PublicOnlyTransport(),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		now: time.Now,
-		loc: time.Local,
+		now:  time.Now,
+		loc:  time.Local,
+		path: filepath.Join(dataDir, "push.json"),
 	}
+	err := localfile.Read(s.path, &s.saved)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read notification devices: %w", err)
+	}
+	if s.saved.PrivateKey == "" {
+		if s.saved.PrivateKey, s.saved.PublicKey, err = webpush.GenerateVAPIDKeys(); err != nil {
+			return nil, err
+		}
+		return s, localfile.Save(s.path, s.saved)
+	}
+	return s, nil
 }
 
-// Send delivers m unless notifications are off or quiet hours apply.
-// It returns (sent, error).
+// PublicKey is what a browser needs to accept messages from this server.
+func (s *Service) PublicKey() string { return s.saved.PublicKey }
+
+func (s *Service) Devices() []Device {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Device{}
+	for _, d := range s.saved.Devices {
+		out = append(out, d.Device)
+	}
+	return out
+}
+
+// Add turns on notifications for a browser. Adding it again updates it.
+func (s *Service) Add(sub Subscription, name string) (Device, error) {
+	u, err := url.Parse(sub.Endpoint)
+	if err != nil || u.Scheme != "https" || !netguard.ValidWebURL(sub.Endpoint) || len(sub.Keys.P256dh) > 200 || len(sub.Keys.Auth) > 100 || sub.Keys.P256dh == "" || sub.Keys.Auth == "" {
+		return Device{}, errDevice
+	}
+	name = truncate(strings.Join(strings.Fields(name), " "), 40)
+	if name == "" {
+		name = "Browser"
+	}
+	sum := sha256.Sum256([]byte(sub.Endpoint))
+	d := device{Device{hex.EncodeToString(sum[:8]), name, s.now().UTC()}, sub}
+	return d.Device, s.change(func(list []device) ([]device, error) {
+		if i := slices.IndexFunc(list, func(v device) bool { return v.ID == d.ID }); i >= 0 {
+			d.Added = list[i].Added
+			list[i] = d
+			return list, nil
+		}
+		if len(list) >= maxDevices {
+			return nil, errors.New("too many devices, remove one first")
+		}
+		return append(list, d), nil
+	})
+}
+
+// Remove turns off notifications for a device.
+func (s *Service) Remove(id string) error {
+	return s.change(func(list []device) ([]device, error) {
+		return slices.DeleteFunc(list, func(d device) bool { return d.ID == id }), nil
+	})
+}
+
+func (s *Service) change(edit func([]device) ([]device, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.saved
+	var err error
+	if next.Devices, err = edit(slices.Clone(next.Devices)); err != nil {
+		return err
+	}
+	if err := localfile.Save(s.path, next); err != nil {
+		return err
+	}
+	s.saved = next
+	return nil
+}
+
+// Send delivers m to every device unless quiet hours apply. It reports
+// whether any device was tried.
 func (s *Service) Send(ctx context.Context, m Message) (bool, error) {
 	cfg := s.settings()
-	topic, err := config.ParseNtfyTopic(cfg.NtfyURL)
-	if err != nil || topic == nil {
-		return false, nil
-	}
 	if !m.Urgent && InQuietHours(cfg.QuietStart, cfg.QuietEnd, s.now().In(s.loc)) {
 		return false, nil
 	}
 	if !cfg.IncludeDetails {
 		m.Body = ""
 	}
-	return true, publishNtfy(ctx, s.client, topic, cfg.NtfyToken, cfg.AppURL, m)
+	return s.deliver(ctx, m)
 }
 
 // Test sends a test message, ignoring quiet hours.
 func (s *Service) Test(ctx context.Context) error {
-	cfg := s.settings()
-	topic, err := config.ParseNtfyTopic(cfg.NtfyURL)
-	if err != nil || topic == nil {
-		return ErrNotConfigured
+	sent, err := s.deliver(ctx, Message{Title: "Notifications work", Body: "Breeze will let you know here when something needs you.", Urgent: true, Path: "/"})
+	if !sent {
+		return ErrNoDevices
 	}
-	return publishNtfy(ctx, s.client, topic, cfg.NtfyToken, cfg.AppURL, Message{
-		Title: "Breeze notifications work",
-		Body:  "You'll get a push when a goal needs you, finishes, or something needs approval.",
-		Tags:  []string{"wind_face"},
-		Path:  "/?view=today",
-	})
+	return err
+}
+
+func (s *Service) deliver(ctx context.Context, m Message) (bool, error) {
+	s.mu.Lock()
+	saved := s.saved
+	saved.Devices = slices.Clone(saved.Devices)
+	s.mu.Unlock()
+	payload, err := json.Marshal(map[string]any{"title": truncate(m.Title, 120), "body": truncate(strings.ReplaceAll(m.Body, "**", ""), 500), "path": m.Path, "unread": m.Unread})
+	if err != nil {
+		return false, err
+	}
+	opts := webpush.Options{
+		HTTPClient: s.client, TTL: 24 * 60 * 60, Urgency: webpush.UrgencyNormal,
+		VAPIDPublicKey: saved.PublicKey, VAPIDPrivateKey: saved.PrivateKey,
+		// Push services require a contact. This one identifies nobody.
+		Subscriber: "breeze@example.com",
+	}
+	if m.Urgent {
+		opts.Urgency = webpush.UrgencyHigh
+	}
+	errs := make([]error, len(saved.Devices))
+	var wg sync.WaitGroup
+	for i, d := range saved.Devices {
+		wg.Go(func() { errs[i] = s.push(ctx, d, payload, opts) })
+	}
+	wg.Wait()
+	return len(errs) > 0, errors.Join(errs...)
+}
+
+func (s *Service) push(ctx context.Context, d device, payload []byte, opts webpush.Options) error {
+	// The library pads the slice it is given, so each device needs its own.
+	resp, err := webpush.SendNotificationWithContext(ctx, slices.Clone(payload), &d.Subscription, &opts)
+	if err != nil {
+		return fmt.Errorf("could not notify %s: %w", d.Name, err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		// The app was removed from the device, or notifications were turned off there.
+		return errors.Join(fmt.Errorf("%s no longer accepts notifications, so it was removed", d.Name), s.Remove(d.ID))
+	case resp.StatusCode >= 300:
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return fmt.Errorf("could not notify %s: %s %s", d.Name, resp.Status, strings.TrimSpace(string(msg)))
+	}
+	return nil
 }
 
 // InQuietHours reports whether now falls inside [start, end), which may span
@@ -108,55 +255,6 @@ func InQuietHours(start, end string, now time.Time) bool {
 	default:
 		return cur >= a || cur < b
 	}
-}
-
-// publishNtfy uses ntfy's JSON publishing API so titles and bodies can carry
-// any UTF-8. The URL has already passed config.ParseNtfyTopic.
-func publishNtfy(ctx context.Context, client *http.Client, u *url.URL, token, appURL string, m Message) error {
-	topic := path.Base(u.Path)
-	u.Path = path.Dir(u.Path)
-	u.RawPath, u.RawQuery, u.Fragment = "", "", ""
-
-	payload := map[string]any{"topic": topic, "priority": 3}
-	if m.Urgent {
-		payload["priority"] = 4
-	}
-	if strings.TrimSpace(m.Body) != "" {
-		payload["title"] = m.Title
-		payload["message"] = truncate(m.Body, 3000)
-	} else {
-		payload["message"] = m.Title
-	}
-	if len(m.Tags) > 0 {
-		payload["tags"] = m.Tags
-	}
-	if base := strings.TrimRight(strings.TrimSpace(appURL), "/"); base != "" && (strings.HasPrefix(base, "https://") || strings.HasPrefix(base, "http://")) {
-		click := base
-		if strings.HasPrefix(m.Path, "/") {
-			click += m.Path
-		}
-		payload["click"] = click
-	}
-	body, _ := json.Marshal(payload)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("ntfy returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
-	}
-	return nil
 }
 
 func truncate(s string, n int) string {

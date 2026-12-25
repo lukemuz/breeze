@@ -33,10 +33,17 @@ type Metadata struct {
 	SourceChat string `json:"source_chat,omitempty"`
 	Title      string `json:"title"`
 	Project    string `json:"project"`
-	Access     string `json:"access"` // private, local, selected, general
+	Access     string `json:"access"` // private, selected, local, general, always
 	Origin     string `json:"origin,omitempty"`
 	Archived   bool   `json:"archived,omitempty"`
 }
+
+// InChat reports whether any general chat may find and read the note. The
+// other modes need the user to attach it.
+func (m Metadata) InChat() bool {
+	return !m.Archived && (m.Access == "general" || m.Access == "always")
+}
+
 type Note struct {
 	Metadata
 	ID       string    `json:"id"`
@@ -177,7 +184,7 @@ func (s *Store) save(n Note) (Note, error) {
 	switch n.Access {
 	case "":
 		n.Access = "private"
-	case "private", "local", "selected", "general":
+	case "private", "local", "selected", "general", "always":
 	default:
 		return Note{}, errors.New("unknown note access")
 	}
@@ -273,6 +280,20 @@ func (s *Store) Version(id, v string) (Note, error) {
 		return Note{}, ErrMissing
 	}
 	return read(filepath.Join(s.history, id, v+".md"), id)
+}
+
+// Earlier returns the saved version of a note with the given revision.
+func (s *Store) Earlier(id, revision string) (Note, error) {
+	versions, err := s.History(id)
+	if err != nil {
+		return Note{}, err
+	}
+	for _, v := range versions {
+		if _, rev, _ := strings.Cut(v, "-"); strings.HasPrefix(revision, rev) {
+			return s.Version(id, v)
+		}
+	}
+	return Note{}, ErrMissing
 }
 func (s *Store) Toggle(id, revision string, line int, done bool) (Note, error) {
 	s.mu.Lock()

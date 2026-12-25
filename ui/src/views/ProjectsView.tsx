@@ -3,9 +3,13 @@ import { useWorkspace } from '../lib/workspace';
 import type { Project } from '../lib/api';
 import { errorMessage } from '../lib/format';
 import { cardClass, inputClass, primaryButton, secondaryButton, SectionTitle } from '../components/Cards';
-import { TaskList } from './NotesView';
+import { noteTitle, plainPreview } from '../lib/format';
+import { DateField, Select } from '../components/Fields';
+import { SharingSelect } from '../components/notes/Sharing';
+import { TaskList } from '../components/TaskList';
+import { sharing, sharingOptions, type Sharing } from '../lib/notes';
 
-type Draft = { project: string; title: string; body: string; fromChat: boolean; task: string; due: string };
+type Draft = { access: Sharing; project: string; title: string; body: string; fromChat: boolean; task: string; due: string };
 export function ProjectsView({
   active,
   decision,
@@ -25,9 +29,8 @@ export function ProjectsView({
   const [tick, setTick] = useState(0);
   const project = all.find((p) => p.id === current) ?? all[0];
   const notes = w.notes.filter((n) => n.project === project?.name);
-  const goals = (w.state?.goals || []).filter((g) => project && g.project === project.name);
   const apps = w.state?.artifacts || [];
-  const names = JSON.stringify([w.notes.map((n) => n.project), w.state?.goals.map((g) => g.project)]);
+  const names = JSON.stringify(w.notes.map((n) => n.project));
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -62,6 +65,7 @@ export function ProjectsView({
   };
   const start = (text = '', name = project?.name || '') => {
     setDraft({
+      access: 'general',
       project: name,
       title: '',
       task: '',
@@ -77,7 +81,7 @@ export function ProjectsView({
     start(decision.text, decision.project || '');
     clear();
   }, [decision, active, draft]);
-  const capture = async (access: 'private' | 'general' | 'selected') => {
+  const capture = async () => {
     if (!draft || busy) return;
     setBusy(true);
     const body =
@@ -87,32 +91,24 @@ export function ProjectsView({
       project: draft.project,
       body,
       origin: draft.fromChat ? 'assistant' : '',
-      access,
+      access: draft.access,
     });
     setBusy(false);
     if (!n) return;
     setDraft(undefined);
     setCurrent(all.find((p) => p.name === n.project)?.id || '');
-    if (access === 'selected')
-      w.newGoal({
-        title: n.title,
-        project: n.project,
-        note_id: n.id,
-        objective: 'Review the decision and propose one concrete next step. Explain what could change the recommendation.',
-        tools: [],
-      });
-    else w.openNote(n.id);
+    w.openNote(n.id);
   };
   return (
     <main className="flex-1 overflow-auto p-5">
       <div className="mx-auto max-w-4xl space-y-5 text-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="mr-auto text-2xl font-semibold">Projects</h1>
+          <h1 className="mr-auto text-xl font-semibold">Projects</h1>
           <button className={secondaryButton} disabled={busy || !!draft} onClick={() => setRenaming({ value: '' })}>
-            ＋ Project
+            New project
           </button>
           <button className={primaryButton} disabled={!!draft || !!renaming} onClick={() => start()}>
-            New decision
+            Write up a decision
           </button>
         </div>
         {renaming && (
@@ -122,14 +118,14 @@ export function ProjectsView({
               e.preventDefault();
               const name = renaming.value.trim();
               if (!renaming.project && all.some((p) => p.name === name)) {
-                w.notify('A project with this key already exists');
+                w.notify('A project with this name already exists');
                 return;
               }
               void save(renaming.project ? { ...renaming.project, title: name } : { name, title: name });
             }}
           >
-            <label className="block text-xs text-zinc-400">
-              {renaming.project ? 'New title · project key stays ' + renaming.project.name : 'Project name · notes and goals use this key'}
+            <label className="block text-xs text-dim">
+              {renaming.project ? 'New name' : 'Project name. Notes with this project appear together.'}
               <input
                 autoFocus
                 className={inputClass}
@@ -149,16 +145,16 @@ export function ProjectsView({
           </form>
         )}
         {problem && (
-          <p role="alert" className="text-rose-300">
+          <p role="alert" className="text-danger">
             {problem}
           </p>
         )}
         {decision && draft && (
-          <p className="text-xs text-amber-200">Another conversation is waiting. Finish or cancel this draft to open it.</p>
+          <p className="text-xs text-accent">Another conversation is waiting. Finish or cancel this draft to open it.</p>
         )}
         {draft ? (
           <section className={cardClass + ' space-y-3'}>
-            <SectionTitle>Decision note</SectionTitle>
+            <SectionTitle>Decision</SectionTitle>
             <div className="grid gap-3 sm:grid-cols-2">
               <input
                 className={inputClass}
@@ -195,38 +191,21 @@ export function ProjectsView({
                 value={draft.task}
                 onChange={(e) => setDraft({ ...draft, task: e.target.value })}
               />
-              <input
-                className={inputClass + ' max-w-44'}
-                type="date"
+              <DateField
+                placeholder="Due date"
                 aria-label="Next task due"
                 value={draft.due}
-                onChange={(e) => setDraft({ ...draft, due: e.target.value })}
+                onChange={(due) => setDraft({ ...draft, due })}
               />
             </div>
-            <p className="text-xs text-zinc-400">
-              Private notes stay out of Chat. Save for Chat to revisit this decision later, or share it only with linked goals.
-            </p>
+            <SharingSelect value={draft.access} disabled={busy} onChange={(access) => setDraft({ ...draft, access })} />
             <div className="flex flex-wrap gap-2">
               <button
                 className={primaryButton}
                 disabled={busy || !draft.title.trim() || !draft.project.trim()}
-                onClick={() => void capture('private')}
+                onClick={() => void capture()}
               >
-                Save private note
-              </button>
-              <button
-                className={secondaryButton}
-                disabled={busy || !draft.title.trim() || !draft.project.trim()}
-                onClick={() => void capture('general')}
-              >
-                Save for Chat
-              </button>
-              <button
-                className={secondaryButton}
-                disabled={busy || !draft.title.trim() || !draft.project.trim()}
-                onClick={() => void capture('selected')}
-              >
-                Save for linked goals &amp; draft goal
+                Save decision
               </button>
               <button className={secondaryButton} disabled={busy} onClick={() => setDraft(undefined)}>
                 Cancel
@@ -236,9 +215,9 @@ export function ProjectsView({
         ) : project ? (
           <div className="space-y-4" key={project.id}>
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <Select
                 aria-label="Project"
-                className={inputClass + ' min-w-40 flex-1'}
+                className="min-w-40 flex-1"
                 value={project.id}
                 onChange={(e) => setCurrent(e.target.value)}
               >
@@ -248,23 +227,26 @@ export function ProjectsView({
                     {p.title !== p.name ? ' · ' + p.name : ''}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button className={secondaryButton} disabled={busy} onClick={() => setRenaming({ project, value: project.title })}>
                 Rename
               </button>
             </div>
             <section className={cardClass + ' space-y-2'}>
-              <SectionTitle>Notes &amp; conversations</SectionTitle>
-              {!notes.length && <p className="text-zinc-400">Start with a decision or set a note’s project to {project.name}.</p>}
+              <SectionTitle>Notes</SectionTitle>
+              {!notes.length && <p className="text-dim">No notes yet. Set a note’s project to {project.name} to see it here.</p>}
               {notes.map((n) => (
-                <div key={n.id} className="flex flex-wrap items-center gap-2 border-t border-white/5 py-2">
+                <div key={n.id} className="flex flex-wrap items-center gap-2 border-t border-line py-2">
                   <button className="min-w-40 flex-1 text-left" onClick={() => w.openNote(n.id)}>
-                    <strong>{n.title}</strong> · <small className="text-zinc-400">{n.access}</small>
-                    <p className="line-clamp-2 text-xs whitespace-pre-line text-zinc-400">{n.body.replace(/^## Decision\s*/, '')}</p>
+                    <strong>{noteTitle(n)}</strong>
+                    {sharing(n.access) !== 'private' && (
+                      <small className="text-faint"> · {sharingOptions.find((o) => o.id === n.access)?.label}</small>
+                    )}
+                    <p className="line-clamp-2 text-xs whitespace-pre-line text-dim">{plainPreview(n.body.replace(/^## Decision\s*/, ''))}</p>
                   </button>
-                  {n.access === 'general' && (
+                  {n.access !== 'local' && (
                     <button className={secondaryButton} onClick={() => w.discuss(n)}>
-                      Conversation
+                      Chat about this
                     </button>
                   )}
                 </div>
@@ -276,33 +258,12 @@ export function ProjectsView({
                 <TaskList notes={notes} />
               </section>
             )}
-            {!!goals.length && (
-              <section className={cardClass + ' space-y-3'}>
-                <SectionTitle>Goals &amp; evidence</SectionTitle>
-                {goals.map((g) => (
-                  <div key={g.id} className="space-y-1 border-t border-white/5 pt-2">
-                    <button onClick={() => w.openGoal(g.id)} className="text-left">
-                      <strong>{g.title}</strong> · {g.status.replaceAll('_', ' ')}
-                      <p className="text-xs text-zinc-400">{g.last_run?.error || g.last_run?.summary || g.objective}</p>
-                    </button>
-                    {g.last_run?.evidence?.map(
-                      (ev, i) =>
-                        /^https?:\/\//.test(ev.url) && (
-                          <a key={i} href={ev.url} target="_blank" rel="noreferrer" className="block truncate text-xs text-amber-300">
-                            {ev.url}
-                          </a>
-                        ),
-                    )}
-                  </div>
-                ))}
-              </section>
-            )}
             {!!apps.length && (
               <section className={cardClass + ' space-y-3'}>
                 <SectionTitle>Dashboards</SectionTitle>
                 <div className="flex flex-wrap gap-2">
                   {apps
-                    .filter((a) => project.apps?.includes(a.slug) || goals.some((g) => g.app === a.slug))
+                    .filter((a) => project.apps?.includes(a.slug))
                     .map((a) => (
                       <button className={secondaryButton} key={a.slug} onClick={() => w.openArtifact(a.slug)}>
                         {a.title}
@@ -310,7 +271,7 @@ export function ProjectsView({
                     ))}
                 </div>
                 <details>
-                  <summary className="cursor-pointer text-xs text-zinc-400">Manage shortcuts · permissions stay unchanged</summary>
+                  <summary className="cursor-pointer text-xs text-dim">Choose dashboards</summary>
                   {apps.map((a) => (
                     <label className="mt-2 flex gap-2" key={a.slug}>
                       <input
@@ -332,8 +293,8 @@ export function ProjectsView({
             )}
           </div>
         ) : (
-          <p className="text-zinc-400">
-            Capture a decision, its trade-offs and the first step. Existing notes and goals with the same project name appear together.
+          <p className="text-dim">
+            A project gathers its notes and tasks in one place. Create one here, or type a project name on any note.
           </p>
         )}
       </div>

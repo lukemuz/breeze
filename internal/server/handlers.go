@@ -14,18 +14,10 @@ import (
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/engine"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/inbox"
 	"github.com/lukemuz/breeze/internal/memory"
-	"github.com/lukemuz/breeze/internal/notify"
 	"github.com/lukemuz/breeze/internal/workers"
 )
-
-// GoalView is a goal plus live runner state.
-type GoalView struct {
-	goals.Goal
-	Running bool `json:"running"`
-}
 
 // StateResponse is the snapshot clients load on connect and on state_changed.
 type StateResponse struct {
@@ -36,6 +28,10 @@ type StateResponse struct {
 	CompanionName  string                  `json:"companion_name"`
 	SessionID      string                  `json:"session_id"`
 	Threads        []engine.Thread         `json:"threads"`
+	ChatModel      engine.ChatModel        `json:"chat_model"`
+	ChatNotes      []engine.NoteRef        `json:"chat_notes"`
+	ChatFollow     *engine.ChatFollow      `json:"chat_follow,omitempty"`
+	ChatAllowed    []string                `json:"chat_allowed,omitempty"`
 	Messages       []engine.ChatMessage    `json:"messages"`
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
@@ -43,23 +39,12 @@ type StateResponse struct {
 	Approvals      []approvals.Item        `json:"approvals"`
 	PendingCount   int                     `json:"pending_count"`
 	Inbox          []inbox.Item            `json:"inbox"`
-	Goals          []GoalView              `json:"goals"`
 	Workers        []workers.WorkerInfo    `json:"workers"`
 	Jobs           []workers.Job           `json:"jobs"`
 	Memory         []memory.Doc            `json:"memory"`
 	Artifacts      []artifacts.Meta        `json:"artifacts"`
 	Settings       config.PublicSettings   `json:"settings"`
 	ServerTime     string                  `json:"server_time"`
-}
-
-func (s *Server) goalViews() []GoalView {
-	running := s.engine.Runner.RunningIDs()
-	gs := s.engine.Goals.List()
-	out := make([]GoalView, 0, len(gs))
-	for _, g := range gs {
-		out = append(out, GoalView{Goal: g, Running: running[g.ID]})
-	}
-	return out
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +63,10 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		CompanionName: settings.CompanionName,
 		SessionID:     sessionID,
 		Threads:       s.engine.Threads(r.Context()),
+		ChatModel:     s.engine.ChatModel(r.Context(), sessionID),
+		ChatNotes:     s.engine.ChatNotes(r.Context(), sessionID),
+		ChatFollow:    s.engine.Following(r.Context(), sessionID),
+		ChatAllowed:   s.engine.Allowed(r.Context(), sessionID),
 		Messages:      msgs,
 		ChatBusy:      busy,
 		LiveDraft:     draft,
@@ -85,7 +74,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Approvals:     s.engine.Approvals.ListAll(),
 		PendingCount:  len(s.engine.Approvals.ListPending()),
 		Inbox:         s.engine.Inbox.Active(),
-		Goals:         s.goalViews(),
 		Workers:       s.engine.Workers.Detect(settings),
 		Jobs:          s.engine.Workers.ListJobs(),
 		Memory:        docs,
@@ -113,7 +101,8 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ws.DrainReadLoop()
+		// The app sends something whenever a person does.
+		ws.DrainReadLoop(func() { s.engine.Touch(events) })
 	}()
 
 	hello, _ := json.Marshal(engine.WireEvent{Type: "connected", Time: time.Now().UTC().Format(time.RFC3339)})
@@ -154,7 +143,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, err.Error())
 		return
 	}
-	s.engine.GoalChanged("")
+	s.engine.Changed()
 	writeOK(w, 200, nil)
 }
 
@@ -214,19 +203,29 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.engine.Threads(r.Context()))
 	case http.MethodPost:
 		var req struct {
-			Title string `json:"title"`
+			Title   string   `json:"title"`
+			NoteIDs []string `json:"note_ids"`
 		}
 		if r.ContentLength != 0 {
 			_ = decodeJSON(r, &req)
 		}
-		t, err := s.engine.CreateThread(r.Context(), req.Title)
+		t, err := s.engine.CreateThread(r.Context(), req.Title, req.NoteIDs...)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		writeOK(w, http.StatusCreated, map[string]any{"thread": t})
+	case http.MethodPatch:
+		var req struct {
+			Title string `json:"title"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		turnError(w, s.engine.RenameThread(r.Context(), r.PathValue("id"), req.Title), http.StatusOK)
 	case http.MethodDelete:
-		err := s.engine.DeleteThread(r.Context(), r.PathValue("id"))
+		err := s.engine.ArchiveThread(r.Context(), r.PathValue("id"))
 		if err != nil {
 			code := http.StatusBadRequest
 			if errors.Is(err, engine.ErrBusy) {
@@ -252,30 +251,31 @@ func (s *Server) handleChatCancel(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, 200, map[string]any{"stopped": s.engine.CancelChat(req.SessionID)})
 }
 
-func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		SessionID string `json:"session_id"`
-	}
-	if r.ContentLength != 0 && decodeJSON(r, &req) != nil {
-		writeError(w, 400, "invalid session")
+func (s *Server) handleArchives(w http.ResponseWriter, r *http.Request) {
+	if id := r.PathValue("id"); id != "" {
+		messages, err := s.engine.ArchiveMessages(r.Context(), id)
+		chatResponse(w, messages, err)
 		return
 	}
-	chatResponse(w, map[string]bool{"ok": true}, s.engine.ClearSession(r.Context(), req.SessionID))
+	list, err := s.engine.Archives(r.Context(), r.URL.Query().Get("q"))
+	chatResponse(w, list, err)
 }
 
-func (s *Server) handleArchives(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	id, session := r.PathValue("id"), q.Get("session")
-	switch {
-	case r.Method == "POST":
-		chatResponse(w, map[string]bool{"ok": true}, s.engine.ResumeArchive(r.Context(), session, id))
-	case id != "":
-		messages, err := s.engine.ArchiveMessages(r.Context(), session, id)
-		chatResponse(w, messages, err)
-	default:
-		list, err := s.engine.Archives(r.Context(), session, q.Get("q"))
-		chatResponse(w, list, err)
+func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
+	t, err := s.engine.RestoreThread(r.Context(), r.PathValue("id"))
+	chatResponse(w, map[string]any{"thread": t}, err)
+}
+
+func (s *Server) handleChatVersion(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		MessageID string `json:"message_id"`
 	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	turnError(w, s.engine.ShowVersion(r.Context(), req.SessionID, req.MessageID), http.StatusOK)
 }
 
 func chatResponse(w http.ResponseWriter, body any, err error) {
@@ -295,6 +295,7 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Approved *bool   `json:"approved"`
 		Edit     *string `json:"edit"`
+		Always   bool    `json:"always"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -304,7 +305,7 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "approval decision required")
 		return
 	}
-	item, err := s.engine.Approvals.ResolveEdit(r.PathValue("id"), *req.Approved, req.Edit)
+	item, err := s.engine.Approvals.Decide(r.PathValue("id"), approvals.Decision{Approved: *req.Approved, Always: req.Always, Edit: req.Edit})
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, approvals.ErrNotFound) {
@@ -365,30 +366,87 @@ func (s *Server) handleMemoryGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Content string `json:"content"`
+		Content  string `json:"content"`
+		Revision string `json:"revision"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	doc, err := s.engine.Memory.Put(r.PathValue("key"), req.Content)
+	doc, err := s.engine.Memory.Put(r.PathValue("key"), req.Content, req.Revision)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
-}
-
-func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	if err := s.engine.Notify.Test(ctx); err != nil {
-		status := http.StatusBadGateway
-		if errors.Is(err, notify.ErrNotConfigured) {
-			status = http.StatusBadRequest
+		status := http.StatusBadRequest
+		if errors.Is(err, memory.ErrConflict) {
+			status = http.StatusConflict
 		}
 		writeError(w, status, err.Error())
 		return
 	}
-	writeOK(w, http.StatusOK, nil)
+	s.engine.NotesChanged()
+	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
+}
+
+// handleChatUndo takes back a change to a note or dashboard.
+func (s *Server) handleChatUndo(w http.ResponseWriter, r *http.Request) {
+	s.chatAction(w, r, s.engine.UndoSave)
+}
+
+// handleChatAskAgain ends a permission given for the rest of a chat.
+func (s *Server) handleChatAskAgain(w http.ResponseWriter, r *http.Request) {
+	s.chatAction(w, r, s.engine.AskAgain)
+}
+
+func (s *Server) chatAction(w http.ResponseWriter, r *http.Request, act func(ctx context.Context, session, id string) error) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		ID        string `json:"id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	err := act(r.Context(), req.SessionID, req.ID)
+	switch {
+	case err == nil:
+		writeOK(w, http.StatusOK, nil)
+	case errors.Is(err, engine.ErrSession):
+		writeError(w, http.StatusNotFound, err.Error())
+	default:
+		writeError(w, http.StatusConflict, err.Error())
+	}
+}
+
+// handleChatFollow controls what a chat does on its own.
+func (s *Server) handleChatFollow(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		Action    string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var err error
+	switch req.Action {
+	case "stop":
+		err = s.engine.StopFollow(r.Context(), req.SessionID)
+	case "pause", "resume":
+		err = s.engine.PauseFollow(r.Context(), req.SessionID, req.Action == "pause")
+	case "check":
+		err = s.engine.CheckNow(r.Context(), req.SessionID)
+	case "read":
+		err = s.engine.MarkRead(r.Context(), req.SessionID)
+	default:
+		err = errors.New("unknown action")
+	}
+	switch {
+	case errors.Is(err, engine.ErrSession):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, engine.ErrBusy):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		writeOK(w, http.StatusOK, nil)
+	}
 }

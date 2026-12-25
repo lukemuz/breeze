@@ -26,8 +26,4 @@ func TestDismissPersists(t *testing.T) {
 	if err != nil || len(s.Active()) != 1 || s.Active()[0].GoalID != "goal" {
 		t.Fatal("dismissal lost", err)
 	}
-	s.DismissGoal("goal")
-	if len(s.Active()) != 0 {
-		t.Fatal("left deleted goal visible")
-	}
 }

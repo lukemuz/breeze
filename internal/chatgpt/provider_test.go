@@ -69,3 +69,23 @@ func TestReplayMixedAssistantOutputOnce(t *testing.T) {
 		t.Fatalf("unexpected image payload: %s %v", imgData, err)
 	}
 }
+
+func TestHostedSearch(t *testing.T) {
+	p := &Provider{}
+	req := luft.ProviderRequest{Model: "m", ProviderTools: []luft.ProviderTool{WebSearch()}, Tools: []luft.Tool{{Name: "x"}}}
+	data, err := p.payload(req)
+	if err != nil || !strings.Contains(string(data), `"tools":[{"type":"web_search"},{`) {
+		t.Fatal(string(data), err)
+	}
+	req.ProviderTools = []luft.ProviderTool{{Provider: "chatgpt", Raw: []byte(`{"type":"code_interpreter"}`)}}
+	if _, err := p.payload(req); err == nil {
+		t.Fatal("accepted another hosted tool")
+	}
+	out, err := p.complete(response{Output: []json.RawMessage{
+		[]byte(`{"type":"web_search_call","id":"ws_1","status":"completed"}`),
+		[]byte(`{"type":"message","content":[{"type":"output_text","text":"Found it"}]}`),
+	}}, nil)
+	if err != nil || len(out.Content) != 1 || out.Content[0].Text != "Found it" || out.StopReason != "end_turn" {
+		t.Fatalf("%+v %v", out, err)
+	}
+}

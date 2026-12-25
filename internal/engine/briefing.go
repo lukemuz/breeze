@@ -1,12 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"time"
 
 	"github.com/lukemuz/breeze/internal/briefing"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/luft"
 )
 
@@ -16,7 +16,7 @@ func (e *Engine) BriefingReport(now time.Time) briefing.Report {
 }
 
 func (e *Engine) briefingReport(now time.Time, includeAccounts bool) briefing.Report {
-	problems := e.Goals.Issues()
+	problems := map[string]string{}
 	notes, err := e.Notebook.List()
 	if err != nil {
 		problems["notebook"] = "Cannot check deadlines. " + err.Error()
@@ -28,22 +28,39 @@ func (e *Engine) briefingReport(now time.Time, includeAccounts bool) briefing.Re
 			problems["accounts"] = err.Error()
 		}
 	}
-	return e.Briefing.Build(now, notes, e.Goals.List(), e.Inbox.Active(), e.Approvals.ListPending(), problems, extra)
+	var active []briefing.Chat
+	list, err := e.Chats.List(context.Background(), false)
+	if err != nil {
+		problems["chats"] = "Cannot check your chats. " + err.Error()
+	}
+	for _, c := range list {
+		if !c.Unread && c.Follow == nil {
+			continue
+		}
+		b := briefing.Chat{ID: c.ID, Title: cmp.Or(c.Name(), "Chat"), Preview: plainReport(c.Preview), Updated: c.Updated, Unread: c.Unread}
+		if c.Follow != nil {
+			for _, check := range c.Follow.Log {
+				if check.Told {
+					b.Told = check.At
+				}
+				b.Trouble = check.Trouble
+			}
+		}
+		active = append(active, b)
+	}
+	return e.Briefing.Build(now, notes, active, e.Inbox.Active(), e.Approvals.ListPending(), problems, extra)
 }
 
 type chatBriefingItem struct {
-	Kind      string     `json:"kind"`
-	Title     string     `json:"title"`
-	Detail    string     `json:"detail,omitempty"`
-	At        time.Time  `json:"at"`
-	Goal      string     `json:"goal,omitempty"`
-	Note      string     `json:"note,omitempty"`
-	Due       string     `json:"due,omitempty"`
-	Overdue   bool       `json:"overdue,omitempty"`
-	Scheduled *time.Time `json:"scheduled,omitempty"`
-	Verified  *time.Time `json:"verified,omitempty"`
-	Next      *time.Time `json:"next,omitempty"`
-	Review    string     `json:"review,omitempty"`
+	Kind    string    `json:"kind"`
+	Title   string    `json:"title"`
+	Detail  string    `json:"detail,omitempty"`
+	At      time.Time `json:"at"`
+	Chat    string    `json:"chat,omitempty"`
+	Note    string    `json:"note,omitempty"`
+	Due     string    `json:"due,omitempty"`
+	Overdue bool      `json:"overdue,omitempty"`
+	Review  string    `json:"review,omitempty"`
 }
 
 type chatBriefingResult struct {
@@ -55,7 +72,7 @@ type chatBriefingResult struct {
 }
 
 // briefingBinding gives Main Chat a strictly filtered view of Today.
-// Private notes, local calendar/mail accounts and scoped goals are never
+// Private notes and local calendar/mail accounts are never
 // disclosed to the model; only opaque counts are returned so the assistant
 // can point the user to Today when private items need attention.
 func (e *Engine) briefingBinding() luft.ToolBinding {
@@ -64,7 +81,7 @@ func (e *Engine) briefingBinding() luft.ToolBinding {
 	}
 	t, fn := luft.NewTypedTool(
 		"briefing_read",
-		"Read the permitted items in Today: due tasks from shared notes, plus decisions, open questions, current problems and today's updates from visible goals. Private items are reported only as counts. Use goal_read for history.",
+		"Read the permitted items in Today: due tasks from shared notes, plus chats with news or trouble. Private items are reported only as counts.",
 		luft.Object(
 			luft.Boolean("include_reviewed", "Include snoozed and reviewed items (default false)."),
 		),
@@ -80,10 +97,6 @@ func (e *Engine) briefingBinding() luft.ToolBinding {
 
 // sharedBriefing is the common access boundary for Chat and Today summaries.
 func (e *Engine) sharedBriefing(rep briefing.Report, includeReviewed bool) chatBriefingResult {
-	goalsByID := map[string]goals.Goal{}
-	for _, g := range e.Goals.List() {
-		goalsByID[g.ID] = g
-	}
 	out := chatBriefingResult{
 		Day:   rep.Day,
 		AsOf:  rep.AsOf,
@@ -113,31 +126,16 @@ func (e *Engine) sharedBriefing(rep briefing.Report, includeReviewed bool) chatB
 				Overdue: it.Due != "" && it.Due < rep.Day,
 				Review:  it.Review,
 			})
-		case "decision", "blocked", "delay", "failure", "update":
-			g, ok := goalsByID[it.Goal]
-			if !ok || !e.chatGoalVisible(MainSession, g) {
+		case "failure", "update":
+			if it.Chat == "" {
 				out.HiddenCount++
-				if it.Kind == "decision" {
-					out.HiddenDecisions++
-				}
 				continue
 			}
-			item := chatBriefingItem{
-				Kind:      it.Kind,
-				Title:     it.Title,
-				At:        it.At,
-				Goal:      it.Goal,
-				Scheduled: it.Scheduled,
-				Verified:  it.Verified,
-				Next:      it.Next,
-				Review:    it.Review,
-			}
-			if !g.PrivateContext() {
-				item.Detail = oneLine(it.Detail, 300)
-			}
-			out.Items = append(out.Items, item)
+			out.Items = append(out.Items, chatBriefingItem{
+				Kind: it.Kind, Title: it.Title, Detail: oneLine(it.Detail, 300), At: it.At, Chat: it.Chat, Review: it.Review,
+			})
 		default:
-			// Local calendar/mail accounts, warnings and non-goal items stay private.
+			// Local calendar/mail accounts, approvals and warnings stay private.
 			out.HiddenCount++
 			if it.Kind == "decision" {
 				out.HiddenDecisions++

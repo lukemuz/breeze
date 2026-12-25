@@ -18,7 +18,7 @@ test('link one card per real dispatch in this conversation and refresh its data'
   for (const message of [
     { ...call, tool_error: true },
     { ...call, tool_name: 'delegate_claude' },
-    { ...call, tool_name: 'goal_read' },
+    { ...call, tool_name: 'notebook_read' },
     { ...call, target: undefined },
     { role: 'assistant', body: 'Dispatched background job ' + job.id },
   ]) {

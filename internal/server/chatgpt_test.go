@@ -24,8 +24,8 @@ import (
 	"time"
 
 	"github.com/lukemuz/breeze/internal/chatgpt"
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/engine"
-	"github.com/lukemuz/breeze/internal/goals"
 	"github.com/lukemuz/breeze/internal/server"
 	"github.com/lukemuz/luft"
 )
@@ -128,7 +128,7 @@ func (f *planFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 			stream = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Ready.\"}\n\n"
 			items = []any{map[string]any{"type": "message", "content": []any{map[string]string{"type": "output_text", "text": "Ready."}}}}
 		case 3:
-			items = []any{funcCall("goal_report", `{"outcome":"progress","summary":"Meeting moved."}`)}
+			items = []any{funcCall("stay_quiet", `{"note":"Meeting moved.","next":"6h"}`)}
 		case 4:
 			return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
 		case 5:
@@ -235,37 +235,40 @@ func TestChatGPTPlan(t *testing.T) {
 	do(cb, "", 200)
 	do(cb, "", 400)
 	s := e.ChatGPT.State()
-	if s.Active == "" || len(s.Models) != 2 || s.Models[0].Slug != "alpha" || s.Background {
+	if s.Active == "" || len(s.Models) != 2 || s.Models[0].Slug != "alpha" || !s.Background {
 		t.Fatal(s)
 	}
 	do("/api/chatgpt", fmt.Sprintf(`{"action":"configure","model":"hidden","revision":%q}`, s.Revision), 400)
 	do("/api/chatgpt", fmt.Sprintf(`{"action":"configure","model":"beta","revision":%q}`, s.Revision), 200)
 	boot()
-	g, err := e.Goals.Create(goals.Goal{Objective: "Meeting update"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	check := func() goals.RunRecord {
-		if err = e.Runner.RunNow(g.ID, "manual"); err != nil {
-			t.Fatal(err)
-		}
-		e.Runner.Wait()
-		current, _ := e.Goals.Get(g.ID)
-		return *current.LastRun
-	}
-	if check().Outcome != goals.OutcomeBlocked || f.calls.Load() != 0 {
-		t.Fatal("goal used plan without permission")
-	}
+	do("/api/chatgpt", fmt.Sprintf(`{"action":"configure","background":false,"revision":%q}`, e.ChatGPT.State().Revision), 200)
 	msg, err := e.SendMessage(t.Context(), engine.MainSession, "Brief me")
 	if err != nil || msg.Body != "Ready." {
 		t.Fatal(msg, err)
 	}
-	do("/api/chatgpt", fmt.Sprintf(`{"action":"configure","background":true,"revision":%q}`, e.ChatGPT.State().Revision), 200)
-	if run := check(); run.Outcome != goals.OutcomeProgress || run.InputTokens != 123 || f.refresh.Load() != 1 {
-		t.Fatal(run)
+	if err = e.Chats.Update(t.Context(), engine.MainSession, func(c *chats.Chat) error {
+		c.Follow = &chats.Follow{What: "Meeting update", Again: "6h"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if run := check(); run.Outcome != goals.OutcomeBlocked || run.Summary != chatgpt.ErrLimit.Error() {
-		t.Fatal("plan limit should be visible and recoverable", run)
+	check := func() chats.Check {
+		t.Helper()
+		if err = e.CheckNow(t.Context(), engine.MainSession); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+		return e.Following(t.Context(), engine.MainSession).Log[0]
+	}
+	if c := check(); !strings.Contains(c.Trouble, "while you are away") || f.calls.Load() != 2 {
+		t.Fatal("used the plan without permission", c)
+	}
+	do("/api/chatgpt", fmt.Sprintf(`{"action":"configure","background":true,"revision":%q}`, e.ChatGPT.State().Revision), 200)
+	if c := check(); c.Note != "Meeting moved." || c.Trouble != "" || f.refresh.Load() != 1 {
+		t.Fatal(c)
+	}
+	if c := check(); !strings.Contains(c.Trouble, chatgpt.ErrLimit.Error()) {
+		t.Fatal("plan limit should be visible and recoverable", c)
 	}
 	file, err := os.ReadFile(filepath.Join(dir, "chatgpt.json"))
 	if err != nil {
@@ -312,7 +315,7 @@ func TestChatGPTPlan(t *testing.T) {
 	do(login(s.Active), "", 400)
 	f.invalid = ""
 	do(login(s.Active), "", 200)
-	if e.ChatGPT.State().Active != s.Active || e.ChatGPT.State().Background {
+	if e.ChatGPT.State().Active != s.Active || !e.ChatGPT.State().Background {
 		t.Fatal("registration or consent changed")
 	}
 	if _, err := stale.Call(t.Context(), req); !errors.Is(err, chatgpt.ErrChanged) || f.calls.Load() != 5 {

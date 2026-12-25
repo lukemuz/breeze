@@ -126,8 +126,9 @@ func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
 	return nil
 }
 
-// DrainReadLoop reads client control frames (ping/close) until disconnect.
-func (c *wsConn) DrainReadLoop() {
+// DrainReadLoop reads client control frames (ping/close) until disconnect and
+// calls onText for each message.
+func (c *wsConn) DrainReadLoop(onText func()) {
 	for {
 		var hdr [2]byte
 		if _, err := io.ReadFull(c.br, hdr[:]); err != nil {
@@ -171,6 +172,8 @@ func (c *wsConn) DrainReadLoop() {
 			}
 		}
 		switch opcode {
+		case 0x1:
+			onText()
 		case 0x8: // close
 			_ = c.WriteClose()
 			return

@@ -24,12 +24,16 @@ const (
 
 // Item is a human-in-the-loop approval request surfaced to clients.
 type Item struct {
-	ID         string `json:"id"`
-	Tool       string `json:"tool"`
-	Title      string `json:"title"`
-	Detail     string `json:"detail"`
-	Editor     string `json:"editor,omitempty"`
-	Edited     bool   `json:"edited,omitempty"`
+	ID     string `json:"id"`
+	Tool   string `json:"tool"`
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	Editor string `json:"editor,omitempty"`
+	Edited bool   `json:"edited,omitempty"`
+	// CanAlways lets the user allow this tool for the rest of the chat. Always
+	// is set once they did.
+	CanAlways  bool   `json:"can_always,omitempty"`
+	Always     bool   `json:"always,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	Status     Status `json:"status"`
 	CreatedAt  string `json:"created_at"`
@@ -76,24 +80,19 @@ func (b *Broker) Request(ctx context.Context, sessionID, tool, title string, inp
 // Review waits for a single decision. The tool supplies a pure validator
 // that converts an edit into the actual arguments to execute.
 func (b *Broker) Review(ctx context.Context, sessionID, tool, title string, input json.RawMessage, editor string, revise func(string) (string, error)) (Item, error) {
+	return b.Ask(ctx, Item{SessionID: sessionID, Tool: tool, Title: title, Detail: string(input), Editor: editor}, revise)
+}
+
+// Ask is Review with every option.
+func (b *Broker) Ask(ctx context.Context, item Item, revise func(string) (string, error)) (Item, error) {
 	if err := ctx.Err(); err != nil {
 		return Item{}, err
 	}
 	// Show the user the full input they are approving; cap only pathological sizes.
-	detail := string(input)
-	if len(detail) > 64*1024 {
+	if len(item.Detail) > 64*1024 {
 		return Item{}, errors.New("approval input exceeds 64 KiB. Request a smaller change")
 	}
-	item := Item{
-		ID:        newID(),
-		Tool:      tool,
-		Title:     title,
-		Detail:    detail,
-		Editor:    editor,
-		SessionID: sessionID,
-		Status:    StatusPending,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
-	}
+	item.ID, item.Status, item.CreatedAt = newID(), StatusPending, time.Now().UTC().Format(time.RFC3339)
 	entry := &pendingEntry{
 		item:   item,
 		ch:     make(chan Item, 1),
@@ -138,6 +137,19 @@ func (b *Broker) Resolve(id string, approved bool) (Item, error) {
 }
 
 func (b *Broker) ResolveEdit(id string, approved bool, edit *string) (Item, error) {
+	return b.Decide(id, Decision{Approved: approved, Edit: edit})
+}
+
+// Decision is the user's answer. Always also allows the same tool for the
+// rest of the chat.
+type Decision struct {
+	Approved bool
+	Always   bool
+	Edit     *string
+}
+
+func (b *Broker) Decide(id string, d Decision) (Item, error) {
+	approved, edit := d.Approved, d.Edit
 	b.mu.Lock()
 	entry, ok := b.pending[id]
 	if !ok {
@@ -145,6 +157,11 @@ func (b *Broker) ResolveEdit(id string, approved bool, edit *string) (Item, erro
 		return Item{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
 	item := entry.item
+	if d.Always && (!approved || !item.CanAlways) {
+		b.mu.Unlock()
+		return Item{}, errors.New("this needs a decision every time")
+	}
+	item.Always = d.Always
 	if edit != nil {
 		if !approved || entry.revise == nil || len(*edit) > 64*1024 {
 			b.mu.Unlock()

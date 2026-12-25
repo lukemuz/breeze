@@ -12,18 +12,18 @@ test('greeting uses local time including noon, evening and midnight', () => {
 
 test('Today keeps history, job receipts and dedicated decisions out of the daily rows', () => {
   const job = { kind: 'update', title: 'Codex finished' };
-  const goal = { kind: 'update', section: 'news', title: 'Watched item changed', goal: 'goal-1' };
+  const chat = { kind: 'update', section: 'news', title: 'Watched item changed', chat: 'chat-1' };
   const task = { kind: 'task', section: 'agenda', due: '2026-01-15' };
   const meeting = { kind: 'meeting', section: 'agenda', at: '2026-01-15T10:00:00' };
   const warning = { kind: 'warning', section: 'health' };
-  const reviewed = { ...goal, review: 'reviewed' };
+  const reviewed = { ...chat, review: 'reviewed' };
   const snoozed = { ...task, review: 'snoozed' };
   const later = { kind: 'possible', section: 'later' };
   const blocker = { kind: 'blocked', section: 'needs' };
   const decision = { kind: 'decision', section: 'needs' };
-  const groups = briefingSections([warning, task, job, goal, reviewed, snoozed, decision, meeting, blocker, later]);
+  const groups = briefingSections([warning, task, job, chat, reviewed, snoozed, decision, meeting, blocker, later]);
   assert.deepEqual(groups, {
-    agenda: [meeting, task], needs: [blocker], health: [warning], hidden: [reviewed, snoozed], later: [later], news: [goal],
+    agenda: [meeting, task], needs: [blocker], health: [warning], hidden: [reviewed, snoozed], later: [later], news: [chat],
   });
 });
 

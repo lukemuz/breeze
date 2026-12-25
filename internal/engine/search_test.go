@@ -19,7 +19,7 @@ func TestSearchGeneralConversations(t *testing.T) {
 	}
 	add := func(id string, msg luft.Message) {
 		t.Helper()
-		if err := e.appendToSession(ctx, id, msg); err != nil {
+		if err := e.appendToChat(ctx, id, msg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -27,13 +27,8 @@ func TestSearchGeneralConversations(t *testing.T) {
 	add(thread.ID, luft.NewUserMessage("Which one?"))
 	add(thread.ID, luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: strings.Repeat("☀", 350) + " Blue Lake cabin near Zürich"}}})
 	add(thread.ID, luft.NewUserMessage("Sounds good"))
-	add("note-secret", luft.NewUserMessage("excluded text"))
-	add("custom", luft.NewUserMessage("excluded text"))
 	add(MainSession, luft.NewToolResultMessage([]luft.ToolResult{{ToolUseID: "x", Content: "excluded text"}}))
 	add(MainSession, luft.NewUserMessage(attachmentMark+"file: receipts.txt"+attachmentClose+"excluded text"))
-	if err := e.ClearSession(ctx, "custom"); err != nil {
-		t.Fatal(err)
-	}
 	lookup := func(q ConversationQuery, limit int) ConversationPage {
 		t.Helper()
 		p, err := e.SearchConversations(ctx, q, limit)
@@ -71,12 +66,12 @@ func TestSearchGeneralConversations(t *testing.T) {
 	check := func(id string) {
 		t.Helper()
 		view, err := e.Conversation(ctx, ref)
-		if err != nil || view.Match != "msg-2" || view.Thread != id || len(view.Messages) != 3 {
+		if err != nil || view.Match != ref || view.Messages[1].ID != ref || view.Thread != id || len(view.Messages) != 3 {
 			t.Fatal(view, err)
 		}
 	}
 	check(thread.ID)
-	if err = e.DeleteThread(ctx, thread.ID); err != nil {
+	if err = e.ArchiveThread(ctx, thread.ID); err != nil {
 		t.Fatal(err)
 	}
 	check("")
@@ -84,26 +79,21 @@ func TestSearchGeneralConversations(t *testing.T) {
 	if len(p.Hits) != 1 || !p.Hits[0].Archived {
 		t.Fatal(p)
 	}
-	as, err := e.Archives(ctx, MainSession, "Zürich")
+	as, err := e.Archives(ctx, "Zürich")
 	if err != nil || len(as) != 1 {
 		t.Fatal(as, err)
 	}
-	if err = e.ResumeArchive(ctx, MainSession, as[0].ID); err != nil {
+	if _, err = e.RestoreThread(ctx, as[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	check(MainSession)
+	check(thread.ID)
 	if len(lookup(ConversationQuery{Query: "Zürich"}, 10).Hits) != 1 {
-		t.Fatal("duplicate resumed match")
+		t.Fatal("duplicate restored match")
 	}
 	bind := e.buildChatToolset(MainSession, e.Settings.Get()).Dispatch()
 	raw, err := bind["conversation_search"](ctx, json.RawMessage(`{"query":"Zürich"}`))
 	if err != nil || !strings.Contains(raw, h.Link) {
 		t.Fatal(raw, err)
-	}
-	for _, name := range []string{"conversation_search", "suggest_save"} {
-		if e.buildChatToolset("note-secret", e.Settings.Get()).Dispatch()[name] != nil {
-			t.Fatal("leaked general tool", name)
-		}
 	}
 }
 
@@ -113,8 +103,14 @@ func TestOptionalSuggestions(t *testing.T) {
 	offer := func(in Suggestion) *Suggestion {
 		t.Helper()
 		data, _ := json.Marshal(in)
+		// A fact found while reading outside sources is offered, not saved.
+		name, first := "suggest_save", "conversation_search"
+		if in.Kind == "memory" {
+			name, first = "remember", "web_fetch"
+		}
 		e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{
-			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: "suggest_save", ID: "s", Input: data}}},
+			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: first, ID: "f", Input: []byte(`{}`)}}},
+			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: name, ID: "s", Input: data}}},
 			{StopReason: "end_turn", Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "Here is a reply."}}},
 		}})
 		if _, err := e.SendMessage(ctx, MainSession, "A new fact"); err != nil {

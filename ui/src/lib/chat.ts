@@ -1,4 +1,4 @@
-import type { ChatMessage, JobItem } from './api';
+import type { ChatMessage, JobItem, MessageVersions } from './api';
 
 export function nearLatest(view: Pick<HTMLElement, 'scrollHeight' | 'clientHeight' | 'scrollTop'>) {
   return view.scrollHeight - view.clientHeight - view.scrollTop <= 80;
@@ -28,7 +28,7 @@ function cardShowsReport(job: JobItem, report: JobReport) {
   return report.body.trim() === output;
 }
 
-// The state snapshot includes jobs from every thread, goal and manual run.
+// The state snapshot includes jobs from every thread and manual run.
 // A successful receipt in the visible transcript is the only join key.
 export function conversationJobs(messages: ChatMessage[], jobs: JobItem[]) {
   const available = new Map(jobs.map((job) => [job.id, job]));
@@ -66,13 +66,23 @@ export function conversationRows(messages: ChatMessage[]) {
   return rows;
 }
 
-const GOAL_TOOLS = new Set(['goal_create', 'goal_update', 'goal_read', 'goal_answer', 'goal_run']);
-const NOTE_TOOLS = new Set(['notebook_propose', 'notebook_read']);
+const NOTE_TOOLS = new Set(['notebook_save', 'notebook_propose', 'notebook_read']);
 const DASHBOARD_TOOLS = new Set(['artifact_write', 'artifact_data_write', 'artifact_read']);
+
+const SAVE_TOOLS = new Set(['notebook_save', 'artifact_write', 'artifact_data_write']);
+
+/** The notes and dashboards whose changes are listed with an Undo. */
+export function savedTargets(messages: ChatMessage[]) {
+  return new Set(messages.flatMap((m) => m.saved?.map((s) => s.target) ?? []));
+}
+
+/** A finished save needs no row of its own next to its receipt. */
+export function hasReceipt(call: ChatMessage, receipts: Set<string>) {
+  return !call.tool_error && SAVE_TOOLS.has(call.tool_name ?? '') && !!call.target && receipts.has(call.target);
+}
 
 export function activityTargets(calls: ChatMessage[]) {
   const notes = new Set<string>(),
-    goals = new Set<string>(),
     dashboards = new Set<string>();
   let briefing = false;
   for (const call of calls) {
@@ -80,15 +90,13 @@ export function activityTargets(calls: ChatMessage[]) {
     if (call.tool_name === 'briefing_read') briefing = true;
     if (!call.target) continue;
     if (NOTE_TOOLS.has(call.tool_name || '')) notes.add(call.target);
-    if (GOAL_TOOLS.has(call.tool_name || '')) goals.add(call.target);
     if (DASHBOARD_TOOLS.has(call.tool_name || '')) dashboards.add(call.target);
   }
-  return { notes, goals, dashboards, briefing };
+  return { notes, dashboards, briefing };
 }
 
 export interface TurnSurfaces {
   notes: string[];
-  goals: string[];
   dashboards: string[];
   briefing: boolean;
 }
@@ -97,7 +105,6 @@ export interface TurnSurfaces {
 // so long threads stay clean instead of stacking duplicate live widgets.
 export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<number, TurnSurfaces> {
   const lastNote = new Map<string, number>();
-  const lastGoal = new Map<string, number>();
   const lastDash = new Map<string, number>();
   let lastBriefing = -1;
 
@@ -112,7 +119,6 @@ export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<numbe
     const anchor = anchorFor(i);
     const t = activityTargets(row);
     for (const id of t.notes) lastNote.set(id, anchor);
-    for (const id of t.goals) lastGoal.set(id, anchor);
     for (const slug of t.dashboards) lastDash.set(slug, anchor);
     if (t.briefing) lastBriefing = anchor;
   }
@@ -121,14 +127,31 @@ export function inlineSurfaces(rows: (ChatMessage | ChatMessage[])[]): Map<numbe
   const slot = (idx: number) => {
     let s = out.get(idx);
     if (!s) {
-      s = { notes: [], goals: [], dashboards: [], briefing: false };
+      s = { notes: [], dashboards: [], briefing: false };
       out.set(idx, s);
     }
     return s;
   };
   for (const [id, idx] of lastNote) slot(idx).notes.push(id);
-  for (const [id, idx] of lastGoal) slot(idx).goals.push(id);
   for (const [slug, idx] of lastDash) slot(idx).dashboards.push(slug);
   if (lastBriefing >= 0) slot(lastBriefing).briefing = true;
+  return out;
+}
+
+/** Finds the reply that shows how many answers its question has. */
+export function answerVersions(messages: ChatMessage[], reports: Set<string>): Map<string, MessageVersions> {
+  const out = new Map<string, MessageVersions>();
+  let question: MessageVersions | undefined;
+  let holder = '';
+  for (const m of messages) {
+    if (m.role === 'user' || m.role === 'wake') {
+      question = m.replies;
+      holder = '';
+    } else if (question && m.role === 'assistant' && !reports.has(m.id)) {
+      out.delete(holder);
+      out.set(m.id, question);
+      holder = m.id;
+    }
+  }
   return out;
 }

@@ -32,6 +32,6 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, err.Error())
 		return
 	}
-	s.engine.GoalChanged("")
+	s.engine.Changed()
 	writeOK(w, 200, map[string]any{"draft": result})
 }
