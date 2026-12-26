@@ -1,10 +1,7 @@
 package engine
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -93,107 +90,4 @@ func (e *Engine) clientFor(s config.Settings, rec luft.Recorder, maxTokens int, 
 		Recorder:  rec,
 	})
 	return client, model, err
-}
-
-// builtInMockProvider gives a zero-key demo that exercises streaming, memory,
-// approvals and follow-ups without calling any real model.
-type builtInMockProvider struct{}
-
-func (m builtInMockProvider) Call(ctx context.Context, req luft.ProviderRequest) (luft.ProviderResponse, error) {
-	return m.Stream(ctx, req, nil)
-}
-
-func (builtInMockProvider) Stream(ctx context.Context, req luft.ProviderRequest, onDelta func(luft.ContentBlock)) (luft.ProviderResponse, error) {
-	lastUser := ""
-	var lastResult string
-	hasToolResult := false
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		for _, b := range req.Messages[i].Content {
-			if b.Type == luft.TypeToolResult && !hasToolResult {
-				hasToolResult = true
-				lastResult = b.Content
-			}
-		}
-		if req.Messages[i].Role == luft.RoleUser {
-			if t := luft.TextContent(req.Messages[i]); t != "" {
-				lastUser = t
-				break
-			}
-		}
-	}
-
-	toolUse := func(id, name string, input any) (luft.ProviderResponse, error) {
-		in, _ := json.Marshal(input)
-		return luft.ProviderResponse{
-			Content:    []luft.ContentBlock{{Type: luft.TypeToolUse, ID: id, Name: name, Input: in}},
-			StopReason: "tool_use",
-		}, nil
-	}
-	hasTool := func(name string) bool {
-		for _, t := range req.Tools {
-			if t.Name == name {
-				return true
-			}
-		}
-		return false
-	}
-
-	lower := strings.ToLower(lastUser)
-	if !hasToolResult {
-		// Delegate only to the worker the user named.
-		for _, w := range []string{"claude", "codex", "agy"} {
-			if strings.Contains(lower, w) && hasTool("delegate_"+w) {
-				return toolUse("call_demo_worker", "delegate_"+w, map[string]string{"prompt": lastUser})
-			}
-		}
-		if strings.Contains(lower, "what needs me") || strings.Contains(lower, "today") || strings.Contains(lower, "briefing") {
-			if hasTool("briefing_read") {
-				return toolUse("call_demo_briefing", "briefing_read", map[string]any{})
-			}
-		}
-		if hasTool("follow_up") && !hasTool("stay_quiet") && (strings.Contains(lower, "keep an eye") || strings.Contains(lower, "watch ") || strings.Contains(lower, "every day")) {
-			return toolUse("call_demo_follow", "follow_up", map[string]any{"what": oneLine(lastUser, 200), "next": "6h", "asked": true})
-		}
-		if strings.Contains(lower, "remember") {
-			return toolUse("call_demo_mem", "remember", map[string]string{"text": demoFact(lastUser)})
-		}
-	}
-
-	if hasTool("stay_quiet") {
-		lastUser = "a check Breeze started itself"
-	}
-	reply := fmt.Sprintf("Demo mode reply to: **%s**\n\n- Pick **ChatGPT**, a **local model**, or **OpenRouter** in Settings when you're ready.\n- Try `what needs me today?`, `remember I prefer direct trains`, `watch the Godot changelog for v3` (Breeze comes back to this chat by itself), or `ask claude to summarize this repo` (approval card).", lastUser)
-	if hasToolResult {
-		switch {
-		case strings.Contains(lastResult, "was not approved"):
-			reply = "Okay, I didn't run it."
-		case strings.HasPrefix(strings.ToLower(lastResult), "error"):
-			reply = "That didn't work: " + lastResult
-		default:
-			reply = "Done. " + lastResult
-		}
-	}
-	if onDelta != nil {
-		for _, word := range strings.SplitAfter(reply, " ") {
-			select {
-			case <-ctx.Done():
-				return luft.ProviderResponse{}, ctx.Err()
-			default:
-			}
-			onDelta(luft.ContentBlock{Type: luft.TypeText, Text: word})
-		}
-	}
-	return luft.ProviderResponse{
-		Content:    []luft.ContentBlock{{Type: luft.TypeText, Text: reply}},
-		StopReason: "end_turn",
-	}, nil
-}
-
-// demoFact keeps the part after "remember", as a real model would.
-func demoFact(text string) string {
-	if i := strings.Index(strings.ToLower(text), "remember"); i >= 0 {
-		text = strings.TrimSpace(text[i+len("remember"):])
-		text = strings.TrimPrefix(text, "that ")
-	}
-	return oneLine(text, 200)
 }

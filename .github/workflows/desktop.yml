@@ -19,13 +19,21 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - run: go test ./... && npm --prefix ui ci && npm --prefix ui test
+      - run: go test ./...
+      - name: Build from source and test first launch
+        run: |
+          node setup.mjs
+          npm --prefix ui test
+          CHROMIUM="$(command -v google-chrome)" npm --prefix ui run test:install
       - name: Bundle six desktop downloads
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
         run: |
           node -e 'if (!/^[a-zA-Z0-9][a-zA-Z0-9.+-]*$/.test(process.env.VERSION)) process.exit(1)'
-          make packages
+          # Setup already built ui/desktop-dist.
+          node packaging/build.mjs "$VERSION"
+          cd "bin/packages/$VERSION"
+          sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: desktop

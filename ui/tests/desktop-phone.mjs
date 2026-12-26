@@ -115,7 +115,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     assert.equal(again.status, 403);
     if (process.env.BREEZE_TEST_SCREENSHOTS) {
-      await phone.getByRole('button', { name: 'Surprise me' }).waitFor();
+      await phone.getByRole('button', { name: 'Packing list' }).waitFor();
       await phone.screenshot({
         path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'start-phone.png'),
         scale: 'css',
@@ -124,7 +124,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     await send(computer, 'What can I make with leftover rice?');
     await phone.getByText('What can I make with leftover rice?', { exact: true }).filter({ visible: true }).first().waitFor();
-    await phone.getByText('Demo mode reply to:', { exact: false }).filter({ visible: true }).first().waitFor();
+    await phone.getByText('The demo uses scripted replies.', { exact: false }).filter({ visible: true }).first().waitFor();
     const photo = path.join(root, 'ui/public/icon-192.png');
     await phone.locator('input[type=file]').last().setInputFiles(photo);
     await phone.getByRole('button', { name: 'Remove icon-192.png' }).waitFor();
@@ -345,7 +345,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal(await box(computer).inputValue(), 'Review this');
     await click(computer, 'Send message');
     await click(computer, 'Share and send');
-    await computer.getByText('Demo mode reply to:', { exact: false }).filter({ visible: true }).first().waitFor();
+    await computer.getByText('The demo uses scripted replies.', { exact: false }).filter({ visible: true }).first().waitFor();
     console.log('Passed directory browser, denied share, stale file rejection and refresh');
     await click(computer, 'Settings');
     computer.once('dialog', (d) => d.accept());

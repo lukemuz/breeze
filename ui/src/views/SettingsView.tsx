@@ -574,11 +574,11 @@ function DesktopSettings({ version }: { version: string }) {
   return (
     <section className={cardClass + ' flex flex-wrap items-center gap-3 p-5 text-sm'}>
       <div className="flex-1">
-        <h2 className="font-semibold">Breeze Desktop · {version}</h2>
+        <h2 className="font-semibold">Breeze Desktop · {version === 'development' ? 'Built from source' : version}</h2>
         <p className="mt-1 text-xs text-dim">Closing this tab keeps Breeze running for your phone.</p>
       </div>
-      <a className="link" href="https://github.com/lukemuz/breeze/releases/latest" target="_blank" rel="noreferrer">
-        Check for updates ↗
+      <a className="link" href="https://github.com/lukemuz/breeze/blob/main/docs/install.md#update" target="_blank" rel="noreferrer">
+        How to update ↗
       </a>
       <button className={secondaryButton} onClick={quit}>
         Quit Breeze
