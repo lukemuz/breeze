@@ -1,7 +1,7 @@
 import { FileText, Layers, X } from 'lucide-react';
 import { useState } from 'react';
 import type { ModelChoice, Note, Work, BreezeState } from '../lib/api';
-import { modelKey, modelName, providerName } from '../lib/models';
+import { agentLimits, isAgent, modelKey, modelName, providerName } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { Sheet } from './Sheet';
 import { primaryButton, secondaryButton } from './Cards';
@@ -115,10 +115,17 @@ export function Using({
               {modelName(model)} · {providerName(model.provider)}
             </div>
           )}
-          <p className="text-soft">
-            This conversation, including earlier attachments, tool results and any summary, plus About me. The chosen model may also
-            summarize older messages.
-          </p>
+          {isAgent(model?.provider) ? (
+            <p className="text-soft">
+              This agent receives the conversation as text, About me and shared documents. Earlier messages may be shortened. It can save a
+              separate session on the host.
+            </p>
+          ) : (
+            <p className="text-soft">
+              This conversation, including earlier attachments, tool results and any summary, plus About me. The chosen model may also
+              summarize older messages.
+            </p>
+          )}
           {count > 0 && (
             <ul className="divide-y divide-line rounded-xl border border-line px-3">
               {live.map((n) => (
@@ -135,17 +142,21 @@ export function Using({
             </ul>
           )}
           {!!review?.files.length && <p>Attached snapshots · {review.files.join(', ')}</p>}
-          <p className="text-dim">
-            Breeze can search chats and shared work in {folderTitle(folder) || 'the Library root'}
-            {searchable.length
-              ? ' including ' +
-                searchable
-                  .slice(0, 4)
-                  .map((n) => n.title)
-                  .join(', ')
-              : ''}
-            . Other folders, unshared notes and other files stay outside this search.
-          </p>
+          {isAgent(model?.provider) ? (
+            <p className="text-dim">{agentLimits}</p>
+          ) : (
+            <p className="text-dim">
+              Breeze can search chats and shared work in {folderTitle(folder) || 'the Library root'}
+              {searchable.length
+                ? ' including ' +
+                  searchable
+                    .slice(0, 4)
+                    .map((n) => n.title)
+                    .join(', ')
+                : ''}
+              . Other folders, unshared notes and other files stay outside this search.
+            </p>
+          )}
           <p className="text-xs text-dim">
             Earlier replies may quote removed items. Start a new chat for a clean history. Connected tools and approved coding jobs may send
             data to their own services.

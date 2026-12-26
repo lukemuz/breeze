@@ -4,9 +4,20 @@ GO      ?= go
 NPM     ?= npm
 EXE     := $(shell $(GO) env GOEXE)
 
-.PHONY: install-service all breezed ui test vet check dev clean
+.PHONY: desktop desktop-ui packages install-service all breezed ui test vet check dev clean
 
 all: breezed ui
+
+VERSION ?= development
+desktop-ui: ui/node_modules
+	$(NPM) --prefix ui run build -- --outDir desktop-dist
+
+desktop: desktop-ui
+	$(GO) build -tags desktop -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/Breeze$(EXE) ./cmd/breezed
+
+packages: desktop-ui
+	node packaging/build.mjs "$(VERSION)"
+
 
 breezed:
 	$(GO) build -o bin/breezed$(EXE) ./cmd/breezed
@@ -41,4 +52,4 @@ dev: breezed ui
 	./bin/breezed -static ui/dist
 
 clean:
-	rm -rf bin ui/dist
+	rm -rf bin ui/dist ui/desktop-dist

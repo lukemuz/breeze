@@ -1,6 +1,8 @@
 import { ChatGPTSettings } from '../components/ChatGPT';
 import { Connections } from '../components/Connections';
 import { Accounts } from '../components/Accounts';
+import { agentHint, agentLimits, agentSetup, installedAgents, isAgent } from '../lib/models';
+import { useWorkspace } from '../lib/workspace';
 import { useState } from 'react';
 import { Cpu, FolderTree, Globe, Mic, Moon, Sparkles, Sun, SunMoon } from 'lucide-react';
 import type { BreezeState } from '../lib/api';
@@ -21,6 +23,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
   const [localUrl, setLocalUrl] = useState(s.local_base_url);
   const [localModel, setLocalModel] = useState(s.local_model);
   const [name, setName] = useState(s.companion_name);
+  const agents = installedAgents(state.workers);
   const providers = [
     { id: 'chatgpt', label: 'ChatGPT', sub: 'Use your plan' },
     { id: 'local', label: 'Local', sub: 'On your computer' },
@@ -56,6 +59,45 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
           );
         })}
       </div>
+      {agents.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-medium">Installed agents</h3>
+          <p className="text-xs leading-relaxed text-dim">
+            {agentHint} {agentLimits}
+          </p>
+          {agents.map((w) => {
+            const active = w.id === s.provider && w.chat;
+            return (
+              <div className="flex flex-wrap items-center gap-2" key={w.id}>
+                <label className="flex flex-1 items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={!!w.chat}
+                    onChange={(e) => save({ toggle_worker: { id: w.id, chat: e.target.checked } }, 'Chat access updated')}
+                  />
+                  <span>
+                    Show {w.name} in chat
+                    <span className="block text-xs text-dim">
+                      Choose {w.id === 'agy' ? 'Gemini or another model' : 'your model'} in <code>{w.binary}</code>.
+                    </span>
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  className={active ? 'text-xs text-accent' : secondaryButton}
+                  disabled={!!active}
+                  onClick={() => save(agentSetup(w.id), w.name + ' is the default')}
+                >
+                  {active ? 'Default' : 'Make default'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {isAgent(s.provider) && !agents.some((w) => w.id === s.provider && w.chat) && (
+        <p className="text-accent">Your default agent is unavailable. Enable it or choose a different default.</p>
+      )}
       {state.chatgpt &&
         (s.provider === 'chatgpt' || state.chatgpt.active || state.chatgpt.pending) &&
         (s.provider === 'chatgpt' ? (
@@ -66,7 +108,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
             <ChatGPTSettings plan={state.chatgpt} selected={false} />
           </details>
         ))}
-      {s.provider !== 'mock' && (
+      {s.provider !== 'mock' && !isAgent(s.provider) && (
         <label className="flex cursor-pointer items-start gap-3 border-t border-line pt-4 text-xs leading-relaxed text-dim">
           <input
             type="checkbox"
@@ -517,6 +559,39 @@ const themes: { id: Theme; label: string; icon: typeof Sun }[] = [
   { id: 'dark', label: 'Dark', icon: Moon },
 ];
 
+function DesktopSettings({ version }: { version: string }) {
+  const w = useWorkspace();
+  const [stopped, setStopped] = useState(false);
+  async function quit() {
+    if (!confirm('Quit Breeze on this computer? Running tasks will stop and your phone will disconnect until you reopen Breeze.')) return;
+    try {
+      await w.client.quit();
+      setStopped(true);
+    } catch {
+      w.notify('Could not quit Breeze. Try again on the host computer.');
+    }
+  }
+  return (
+    <section className={cardClass + ' flex flex-wrap items-center gap-3 p-5 text-sm'}>
+      <div className="flex-1">
+        <h2 className="font-semibold">Breeze Desktop · {version}</h2>
+        <p className="mt-1 text-xs text-dim">Closing this tab keeps Breeze running for your phone.</p>
+      </div>
+      <a className="link" href="https://github.com/lukemuz/breeze/releases/latest" target="_blank" rel="noreferrer">
+        Check for updates ↗
+      </a>
+      <button className={secondaryButton} onClick={quit}>
+        Quit Breeze
+      </button>
+      {stopped && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-page p-6 text-ink" role="status">
+          Breeze has stopped. You can close this tab.
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Appearance() {
   const current = useTheme();
   return (
@@ -583,6 +658,9 @@ export function SettingsView({
           <p className="text-sm text-dim">Connect to breezed to change settings.</p>
         )}
         <Appearance />
+        {state?.desktop_version && !state.device && location.hostname === '127.0.0.1' && (
+          <DesktopSettings version={state.desktop_version} />
+        )}
         {state && !state.device && <ConnectionSettings connection={connection} onApply={applyConnection} />}
       </div>
     </div>

@@ -79,6 +79,7 @@ var KnownSpecs = []Spec{
 
 // WorkerInfo is the UI-facing status of one CLI worker.
 type WorkerInfo struct {
+	Chat            bool              `json:"chat,omitempty"`
 	ID              string            `json:"id"`
 	Name            string            `json:"name"`
 	Binary          string            `json:"binary"`
@@ -250,6 +251,7 @@ func (m *Manager) Detect(settings config.Settings) []WorkerInfo {
 			Enabled:         cfg.Enabled,
 			Mode:            cfg.Mode,
 			ShareReads:      cfg.ShareReads,
+			Chat:            cfg.Chat,
 			RequireApproval: cfg.RequireApproval,
 			TimeoutMinutes:  int(JobTimeout(cfg) / time.Minute),
 			Description:     spec.Description,
@@ -684,21 +686,25 @@ func extractFinalTextFromLine(line string) (isResult bool, text string) {
 	return false, ""
 }
 
-func defaultRunner(ctx context.Context, binary string, args []string, dir string, onLine func(string)) (string, error) {
-	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Dir = dir
+func prepareCommand(cmd *exec.Cmd) {
 	configureProcess(cmd)
 	// Never pass Breeze's own service credentials to a CLI.
 	env := cmd.Environ()
 	cmd.Env = make([]string, 0, len(env))
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
-		switch key {
+		switch strings.ToUpper(key) {
 		case "BREEZE_TOKEN", "BREEZE_CONNECTION_KEY_FILE", "BREEZE_DATA_DIR", "OPENROUTER_API_KEY", jobToken:
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)
 	}
+}
+
+func defaultRunner(ctx context.Context, binary string, args []string, dir string, onLine func(string)) (string, error) {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir = dir
+	prepareCommand(cmd)
 	redact := func(s string) string { return s }
 	if reads, ok := ctx.Value(jobReadsKey{}).(Reads); ok {
 		secret, cleanup, err := startJobServer(ctx, reads, cmd)

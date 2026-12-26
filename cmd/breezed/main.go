@@ -3,24 +3,45 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/desktop"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/server"
 )
 
+var bundledUI fs.FS
+var version = "development"
+
 func main() {
-	home, _ := os.UserHomeDir()
+	if err := run(); err != nil {
+		if bundledUI != nil {
+			desktop.Alert(err.Error())
+		} else {
+			log.Print(err)
+		}
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
 	defaultData := filepath.Join(home, ".breeze")
 	if v := os.Getenv("BREEZE_DATA_DIR"); v != "" {
 		defaultData = v
@@ -33,14 +54,45 @@ func main() {
 	token := flag.String("token", os.Getenv("BREEZE_TOKEN"), "Bearer token for /api/* (default: generated and stored in <data>/token)")
 	staticDir := flag.String("static", os.Getenv("BREEZE_STATIC_DIR"), "Optional directory containing the built web UI (ui/dist)")
 	allowOrigins := flag.String("allow-origin", os.Getenv("BREEZE_ALLOW_ORIGINS"), "Comma-separated extra browser origins allowed to call the API (e.g. https://breeze.tailnet.ts.net)")
-	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (chatgpt | local | openrouter | mock)")
+	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (chatgpt | local | openrouter | claude | agy | mock)")
+	background := flag.Bool("background", false, "Serve without opening a browser")
 	flag.Parse()
+	isApp := bundledUI != nil
+	if isApp {
+		// GUI launchers often inherit only the system PATH.
+		paths := []string{os.Getenv("PATH"), filepath.Join(home, ".local", "bin")}
+		if runtime.GOOS == "darwin" {
+			paths = append(paths, "/opt/homebrew/bin", "/usr/local/bin")
+		}
+		_ = os.Setenv("PATH", strings.Join(paths, string(os.PathListSeparator)))
+		host, _, err := net.SplitHostPort(*addr)
+		if err != nil || host != "127.0.0.1" {
+			return fmt.Errorf("Use the local address 127.0.0.1 for Breeze Desktop")
+		}
+		// The macOS application is a launcher. Exit it once the host starts
+		// so a second click on the Dock also reopens the browser.
+		if runtime.GOOS == "darwin" && os.Getenv("BREEZE_LAUNCHED") == "" && !*background {
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			child := exec.Command(exe, os.Args[1:]...)
+			child.Env = append(os.Environ(), "BREEZE_LAUNCHED=1")
+			return child.Start()
+		}
+		if *workspace == cwd && os.Getenv("BREEZE_WORKSPACE") == "" {
+			*workspace, err = desktop.Workspace(home)
+			if err != nil {
+				return err
+			}
+		}
+	}
 
 	tok := strings.TrimSpace(*token)
 	if tok == "" {
 		var err error
 		if tok, err = config.LoadOrCreateToken(*dataDir); err != nil {
-			log.Fatalf("breezed: token: %v", err)
+			return fmt.Errorf("breezed: token: %v", err)
 		}
 	}
 
@@ -48,19 +100,30 @@ func main() {
 	// mark running actions interrupted or dispatch scheduled checks.
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
-		log.Fatalf("breezed: listen: %v", err)
+		if isApp {
+			ticket, err := desktop.Reopen(*dataDir, *addr)
+			if err != nil {
+				return err
+			}
+			if *background {
+				return nil
+			}
+			return desktop.Open(*addr, ticket)
+		}
+		return fmt.Errorf("breezed: listen: %w", err)
 	}
 	defer listener.Close()
+	*addr = listener.Addr().String()
 
 	eng, err := engine.New(*dataDir, *workspace)
 	if err != nil {
-		log.Fatalf("breezed: init engine: %v", err)
+		return fmt.Errorf("breezed: init engine: %v", err)
 	}
 	if *providerFlag != "" {
 		if _, err := eng.Settings.Update(func(s *config.Settings) {
 			s.Provider = config.ProviderKind(*providerFlag)
 		}); err != nil {
-			log.Fatalf("breezed: set provider: %v", err)
+			return fmt.Errorf("breezed: set provider: %v", err)
 		}
 	}
 
@@ -68,7 +131,16 @@ func main() {
 	defer stop()
 	eng.Start(ctx)
 
-	var staticFS fs.FS
+	staticFS := bundledUI
+	var app *desktop.Host
+	var build string
+	if isApp {
+		app, err = desktop.New(*dataDir, *addr, stop)
+		if err != nil {
+			return err
+		}
+		build = version
+	}
 	if *staticDir != "" {
 		staticFS = os.DirFS(*staticDir)
 	}
@@ -78,9 +150,9 @@ func main() {
 			extra = append(extra, o)
 		}
 	}
-	srv, err := server.New(eng, server.Options{Token: tok, StaticFS: staticFS, AllowedOrigins: extra, Addr: listener.Addr().String()})
+	srv, err := server.New(eng, server.Options{Desktop: app, Version: build, Token: tok, StaticFS: staticFS, AllowedOrigins: extra, Addr: listener.Addr().String()})
 	if err != nil {
-		log.Fatalf("breezed: %v", err)
+		return fmt.Errorf("breezed: %v", err)
 	}
 	httpServer := &http.Server{
 		Addr:              *addr,
@@ -98,7 +170,16 @@ func main() {
 
 	settings := eng.Settings.Get()
 	log.Printf("breezed listening on http://%s (provider=%s, data=%s, workspace=%s)", *addr, settings.Provider, *dataDir, settings.WorkspaceRoot)
-	if staticFS != nil {
+	if isApp {
+		if !*background {
+			ticket := app.Ticket()
+			go func() {
+				if err := desktop.Open(*addr, ticket); err != nil {
+					desktop.Alert("Could not open your browser. Open http://" + *addr + " and sign in with the token in " + filepath.Join(*dataDir, config.TokenFile) + ".")
+				}
+			}()
+		}
+	} else if staticFS != nil {
 		log.Printf("  open the web UI: http://%s/#token=%s", *addr, tok)
 	} else {
 		log.Printf("  API token is in %s", filepath.Join(*dataDir, config.TokenFile))
@@ -110,10 +191,11 @@ func main() {
 	}
 
 	if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("breezed: listen: %v", err)
+		return fmt.Errorf("breezed: listen: %v", err)
 	}
 	eng.Wait()
 	_ = eng.Chats.Close()
+	return nil
 }
 
 func envOr(k, fallback string) string {

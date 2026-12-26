@@ -11,9 +11,9 @@ How to install Breeze is in the [README](../README.md). Gmail, Calendar, GitHub 
 
 ## Choose a model
 
-**Settings → Model** sets the default: **ChatGPT**, **OpenRouter** or **Local**. The [README](../README.md#choose-a-model) says what each one needs.
+**Settings → Model** sets the default for chats. Choose ChatGPT, OpenRouter, Local or an installed agent. The [README](../README.md#choose-a-model) says what each one needs.
 
-- **Switch in one chat:** choose the model name in the message box. The list covers your ChatGPT plan, local server and OpenRouter, with prices. Star the ones you use most. The new model receives the earlier messages.
+- **Switch in one chat:** choose the model name in the message box. The list covers your ChatGPT plan, local server, enabled agents and OpenRouter models with prices. Star the ones you use most. The new model receives the earlier messages.
 - **Compare answers:** the round arrow under the latest answer opens **Retry** and **Retry with another model…**. Step between answers with **‹ 1/2 ›**. The chat continues from the one you can see. An answer that changed something can't be retried, so send a follow-up instead.
 - **Reword a message:** choose the pencil under it. **‹ 1/2 ›** brings back the earlier wording and everything after it.
 - **Long chats:** when a chat outgrows the model, Breeze has the oldest messages condensed and sends that instead. You still see and can search the originals.
@@ -28,7 +28,7 @@ Choose **Continue with ChatGPT** on the computer that runs Breeze and sign in th
 
 ### Credential storage
 
-Breeze encrypts saved keys and sign-ins with a key from the system keyring: Keychain on macOS, Credential Manager on Windows, and Secret Service on Linux, which needs `secret-tool` and an unlocked keyring.
+Breeze encrypts saved keys and sign-ins using the system keyring. Keep Keychain on macOS, Credential Manager on Windows or Secret Service on Linux unlocked. Existing Linux vaults created with `secret-tool` still use it for lookup.
 
 On a Linux computer without a desktop, set `BREEZE_CONNECTION_KEY_FILE` to the full path of a file with 32 random bytes and mode `0600`, outside `~/.breeze`:
 
@@ -40,7 +40,15 @@ Set it wherever Breeze starts, including the service. If you lose the key, you h
 
 ### Claude Code and other CLIs
 
-Breeze can hand coding and long research to a CLI you have installed and signed in to, such as Claude Code or Codex. Enable it in **Settings → Coding CLIs**, check the folder and permissions, and choose it under **Delegate substantial work** to have Breeze use it more readily. It runs as your user account with its own sign-in and limits.
+**To chat directly**, open `claude` or `agy` on the computer running Breeze, sign in and select a model there. For Gemini, pick it in Antigravity. In **Settings → Model → Installed agents**, enable the agent in the picker or choose **Make default**. The app looks for the CLI on PATH. Keep it up to date. If it’s missing, check **Settings → Coding CLIs** and restart Breeze. Detection checks for a command, so it can’t confirm that the CLI is signed in.
+
+Send a message from the desktop or a paired phone. The host runs the [Claude Code CLI](https://code.claude.com/docs/en/headless) or [Antigravity CLI](https://antigravity.google/docs/cli/headless/) for that turn. The agent sees your conversation as text, About me, shared documents and any approved file preview. It can keep its own history. Its model, account, billing and terms apply. Breeze does not handle its login. Review [Anthropic’s terms for running Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before distributing it with a product.
+
+Breeze resumes the specific agent session on the next message, including after restarting the host. A model switch, a change to shared context, an edit or a retry starts a new session with the current conversation. Earlier images are marked as unavailable and long history may be shortened. If a CLI session expires, retry to start a new one. Removing a document cannot erase earlier replies or the CLI’s own history.
+
+**For Breeze tools**, choose ChatGPT, OpenRouter or Local. These use the built-in Luft library with Breeze’s approvals, connected services, notes, artifacts, supported images and background checks. OpenRouter needs only its own key. No coding CLI is required. Installed-agent chat is for text and shared documents. It runs in a separate directory with tool restrictions, even when you allow jobs to edit files. Only use CLIs and local configurations you trust.
+
+**For a coding job**, use a model with Breeze tools. Breeze can hand coding and long research to a CLI you have installed and signed in to, such as Claude Code or Codex. Enable it in **Settings → Coding CLIs**, check the folder and permissions, and choose it under **Delegate substantial work** to have Breeze use it more readily. It runs as your user account with its own sign-in and limits.
 
 To let Claude Code or Codex read from your connected services during a job, also turn on **Allow requests for Breeze tools · read only**. Breeze asks you each time, and the access ends with the job. It never includes writing.
 

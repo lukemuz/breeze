@@ -29,6 +29,7 @@ import { OngoingView } from './views/OngoingView';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { isWide, useWide } from './lib/screen';
 import { ArtifactsView } from './views/ArtifactsView';
+import { FirstRun } from './components/FirstRun';
 import { SettingsView } from './views/SettingsView';
 
 import { NotesView } from './views/NotesView';
@@ -709,6 +710,7 @@ export default function App({ connection, setConnection }: { connection: Connect
         discuss: (n) => void discuss(n),
       }}
     >
+      <FirstRun />
       <div className="flex h-full w-full bg-page text-ink">
         <div className="status-strip" />
         <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-bar pt-safe lg:flex xl:w-64">

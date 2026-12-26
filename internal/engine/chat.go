@@ -17,6 +17,7 @@ import (
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/memory"
+	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 )
 
@@ -283,7 +284,20 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		}
 	}
 	recorder := &chatRecorder{engine: e, sessionID: sessionID, turn: turn}
-	client, _, err := e.clientFor(cfg, recorder, chatReply, turn.wake)
+	var client *luft.Client
+	var native *workers.ChatAgent
+	var dir string
+	if cfg.Provider.IsCLI() {
+		if turn.wake || req.Artifact != "" || len(ids) > 0 {
+			return fail(errors.New("choose a built-in provider for background checks, artifacts or connected tools"))
+		}
+		native, err = e.Workers.ChatAgent(cfg)
+		if err == nil {
+			dir, err = e.nativeDir(sessionID)
+		}
+	} else {
+		client, _, err = e.clientFor(cfg, recorder, chatReply, turn.wake)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -295,13 +309,25 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if err != nil {
 		return fail(err)
 	}
-	system := e.chatPromptFor(cfg) + libraryPrompt + focus
+	var system string
+	if native == nil {
+		system = e.chatPromptFor(cfg) + libraryPrompt + focus
+	} else {
+		system = e.basePrompt(true) + focus
+	}
 	if stored.Folder != "" {
 		system += fmt.Sprintf("\nThis conversation belongs to folder %q. Lookups stay inside it. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", stored.Folder)
 	}
-	system += followPrompt + followContext(stored.Follow)
+	if native == nil {
+		system += followPrompt + followContext(stored.Follow)
+	} else {
+		system += "\nYou are answering a text chat. Use only the supplied context. You cannot search other chats or files, change documents, run tools or schedule work. Provide suggested changes as text.\n"
+	}
 	iterations := 10
 	buildTools := func() luft.Toolset {
+		if native != nil {
+			return luft.Toolset{}
+		}
 		ts := e.buildChatToolset(sessionID, cfg, selected...)
 		if req.Retry && req.Model.Provider != "" {
 			ts.Bindings = slices.DeleteFunc(ts.Bindings, func(b luft.ToolBinding) bool { return !b.Meta.ReadOnly })
@@ -318,7 +344,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	tools := buildTools()
 
 	limit, images := e.chatLimit(turnCtx, cfg)
-	if !images && req.Work != nil && slices.ContainsFunc(req.Attachments, func(a Attachment) bool { return strings.HasPrefix(a.MediaType, "image/") }) {
+	if !images && (native != nil || req.Work != nil) && slices.ContainsFunc(userMsg.Content, func(b luft.ContentBlock) bool { return b.Type == luft.TypeImage }) {
 		return fail(errors.New("this model cannot read images. Pick a vision model or remove the photo"))
 	}
 	if len(focus) > limit*2 {
@@ -373,7 +399,9 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		history = withoutImages(history)
 	}
 	shortened := prior
-	if turn.wake {
+	if native != nil {
+		history = prior.view(history)
+	} else if turn.wake {
 		// A check needs what was said last, not all of a long conversation.
 		limit = min(limit, wakeLimit)
 		history = prior.view(history)
@@ -451,15 +479,27 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			recorder.lastModel = nil
 		}
 	}
-	result, stepErr := agent.StepStream(turnCtx, history, onToken, saveResults)
-	if stepErr != nil && len(newTurns) == 0 && len(tools.ProviderTools) > 0 && searchProblem(stepErr) {
-		// Answer with Breeze's own search instead.
-		e.refuseSearch(cfg)
-		agent.Tools = buildTools()
+	var said string
+	var stepErr error
+	var session *chats.NativeSession
+	if native != nil {
+		said, session, stepErr = e.nativeTurn(turnCtx, native, dir, e.resolved(cfg), base, req, history, system, onToken)
+		if stepErr == nil {
+			newTurns = append(newTurns, luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: said}}})
+		}
+	} else {
+		var result luft.LoopResult
 		result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
-	}
-	if stepErr == nil && recorder.lastModel != nil {
-		newTurns = append(newTurns, *recorder.lastModel)
+		if stepErr != nil && len(newTurns) == 0 && len(tools.ProviderTools) > 0 && searchProblem(stepErr) {
+			// Answer with Breeze's own search instead.
+			e.refuseSearch(cfg)
+			agent.Tools = buildTools()
+			result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
+		}
+		if stepErr == nil && recorder.lastModel != nil {
+			newTurns = append(newTurns, *recorder.lastModel)
+		}
+		said = result.FinalText()
 	}
 	e.mu.Lock()
 	saves := turn.saves
@@ -471,7 +511,6 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if stepErr != nil && (len(newTurns) == 0 || turn.wake && !turn.acted) {
 		return fail(stepErr)
 	}
-	said := result.FinalText()
 	if turn.wake {
 		if turn.quiet != nil {
 			said = ""
@@ -501,9 +540,10 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		}
 	}
 	last := &replies[len(replies)-1]
+	last.Native = session
 	last.Surfaces = surfaces
 	last.Saved = saves
-	if stepErr == nil && turn.suggestion != nil && result.FinalText() != "" {
+	if stepErr == nil && turn.suggestion != nil && said != "" {
 		last.Suggestion = turn.suggestion
 	}
 	e.sessionMu.Lock()

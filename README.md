@@ -5,7 +5,7 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 > **Work in progress.** Breeze is built for one person, and features and setup may change.
 
 - **One place to work.** Ask a quick question or start in a folder. Keep the chat with its documents, edit them by hand, and carry on from your phone. A desktop directory can stay where it is.
-- **Any model.** Use your ChatGPT plan, any model on OpenRouter, or one running on your computer. Switch in the middle of a chat, or ask another model the same question and compare.
+- **Any model.** Use your ChatGPT plan, a model on OpenRouter, a local model or an installed agent. Switch in the middle of a chat, or ask another model the same question and compare.
 - **Chats that keep going.** Say “tell me when fares to Lisbon drop” and the chat checks back on its own. It writes when something matters and stays quiet otherwise.
 - **Artifacts.** Ask for a trip planner, a calculator or a small game. It opens beside the chat, and you change it by talking. Each one, with every version, is a plain HTML file that you own.
 - **Memory you can read.** A short **About me** list follows you to every model. Decisions, lists and tasks go into Markdown notes. You choose which notes chats can use.
@@ -24,15 +24,21 @@ Try [working in a folder](docs/guide.md#folders), or read the [design and releas
 
 ## Install
 
+[Download Breeze Desktop](https://github.com/lukemuz/breeze/releases/latest) and extract the archive for your computer. Open **Breeze** and choose **Try the demo without an account** or connect a model. The app opens in your browser. Leave it running to use your phone.
+
+See [which download to choose, how to update and how to quit](docs/install.md). Until a release is published, build a preview with `make desktop` or use a desktop artifact from [Actions](https://github.com/lukemuz/breeze/actions/workflows/desktop.yml).
+
+## Build from source
+
 You need Git, Make, [Go](https://go.dev/dl/) 1.26 or newer and [Node.js](https://nodejs.org) 22.6 or newer. Breeze builds on Linux, macOS and Windows. The background service below is for Linux.
 
 On Arch or Omarchy:
 
 ```bash
-sudo pacman -S --needed git make go nodejs npm libsecret
+sudo pacman -S --needed git make go nodejs npm
 ```
 
-To let Breeze read PDFs, add `poppler`. `libsecret` lets it encrypt your sign-ins and API keys with a key from the desktop keyring, which has to be running and unlocked. [Credential storage](docs/guide.md#credential-storage) covers other systems and computers without a desktop.
+To let Breeze read PDFs, add `poppler`. To store sign-ins and API keys, keep your desktop keyring running and unlocked. [Credential storage](docs/guide.md#credential-storage) covers other systems and computers without a desktop.
 
 ### Try it
 
@@ -77,9 +83,10 @@ Open **Settings → Model** and pick the default for new chats. The model name i
 | --- | --- |
 | **ChatGPT** | An eligible ChatGPT plan. Choose **Continue with ChatGPT** on the computer that runs Breeze. No API key. |
 | **OpenRouter** | An API key. Gives you Claude, Gemini and many other models, billed by use. |
+| **Claude Code or Antigravity** | Open the installed CLI on the host to sign in and choose a model. Enable it under **Installed agents**. [How native chat works](docs/guide.md#claude-code-and-other-clis) |
 | **Local** | An OpenAI-compatible server such as Ollama, llama.cpp or LM Studio. Enter its address without `/v1`, for example `http://127.0.0.1:11434`. |
 
-Pick a model that can use tools. To look around without one, choose **Try Demo**, which gives scripted replies. [More about models](docs/guide.md#choose-a-model), including handing long jobs to Claude Code or Codex.
+For Breeze tools and background work, choose a tool-capable model on ChatGPT, OpenRouter or Local. To look around without one, choose **Try Demo**, which gives scripted replies. [More about models](docs/guide.md#choose-a-model), including handing long jobs to Claude Code or Codex.
 
 ## On your phone
 

@@ -22,11 +22,18 @@ import (
 type ProviderKind string
 
 const (
-	ProviderChatGPT    ProviderKind = "chatgpt"
-	ProviderOpenRouter ProviderKind = "openrouter"
-	ProviderLocal      ProviderKind = "local"
-	ProviderMock       ProviderKind = "mock"
+	ProviderChatGPT     ProviderKind = "chatgpt"
+	ProviderOpenRouter  ProviderKind = "openrouter"
+	ProviderLocal       ProviderKind = "local"
+	ProviderMock        ProviderKind = "mock"
+	ProviderClaudeCode  ProviderKind = "claude"
+	ProviderAntigravity ProviderKind = "agy"
 )
+
+// CLI providers use the matching worker ID, but have separate chat permissions.
+func (p ProviderKind) IsCLI() bool {
+	return p == ProviderClaudeCode || p == ProviderAntigravity
+}
 
 // WorkerMode controls what permissions a delegated CLI worker runs with.
 type WorkerMode string
@@ -39,6 +46,7 @@ const (
 
 // WorkerConfig holds per-CLI delegation settings.
 type WorkerConfig struct {
+	Chat            bool       `json:"chat,omitempty"`
 	Enabled         bool       `json:"enabled"`
 	Mode            WorkerMode `json:"mode"`
 	ShareReads      bool       `json:"share_reads,omitempty"`

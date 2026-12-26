@@ -33,7 +33,7 @@ import { Menu } from '../components/Menu';
 import { Remembered } from '../components/Remembered';
 import { Saved } from '../components/Saved';
 import { UserMessage } from '../components/UserMessage';
-import { modelName } from '../lib/models';
+import { isAgent, installedAgents, modelName } from '../lib/models';
 import { inChat } from '../lib/notes';
 import { VoiceButton } from '../components/VoiceButton';
 import {
@@ -269,9 +269,13 @@ export function ChatView({
   const [sent, setSent] = useState(0);
   const model = w.state?.chat_model;
   const provider = model?.provider ?? w.state?.settings.provider;
+  const agent = isAgent(provider);
+  const available = installedAgents(w.state?.workers ?? []).filter((w) => w.chat);
   const usingPlan = provider === 'chatgpt';
   const unconfigured =
-    (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) || (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
+    (agent && !available.some((w) => w.id === provider)) ||
+    (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) ||
+    (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => {
     const el = composerRef.current;
@@ -287,6 +291,7 @@ export function ChatView({
 
   const [chosen, setTools] = useState<string[]>();
   const tools = chosen ?? chatDefaults(w.state?.mcp);
+  const chatTools = (p = provider) => (p === 'mock' || isAgent(p) ? [] : tools);
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (!list.length) return;
@@ -315,7 +320,7 @@ export function ChatView({
     if (!ready || drafts.draft.pending || drafts.draft.recovered || (!t && !pending.length) || busy || unconfigured) return;
     const payload = pending.map(({ name, media_type, data }) => ({ name, media_type, data }));
     setSent((n) => n + 1);
-    if (await onSend(t, provider === 'mock' ? [] : tools, payload)) setAttachments([]);
+    if (await onSend(t, chatTools(), payload)) setAttachments([]);
     composerRef.current?.focus();
   };
   const empty = !messages.length && !busy && !workView;
@@ -327,11 +332,11 @@ export function ChatView({
   const answers = answerVersions(visible, new Set(reports.keys()));
   const retry = (m?: ModelChoice) => {
     setSent((n) => n + 1);
-    onRetry(provider === 'mock' ? [] : tools, m);
+    onRetry(chatTools(m?.provider), m);
   };
   const edit = async (id: string, text: string) => {
     setSent((n) => n + 1);
-    return onEdit(id, text, provider === 'mock' ? [] : tools);
+    return onEdit(id, text, chatTools());
   };
   const saveNote = async (body: string, source_chat: string) => {
     const title = body
@@ -387,6 +392,8 @@ export function ChatView({
                       <button type="button" className="mt-3 text-sm font-medium text-accent" onClick={w.settings}>
                         Choose a model to start chatting →
                       </button>
+                    ) : agent ? (
+                      <p className="mt-2 text-xs text-dim">{modelName(model)} · Chat with text and shared documents</p>
                     ) : provider === 'mock' ? (
                       <p className="mt-2 text-xs text-dim">Demo mode · Replies are simulated</p>
                     ) : null}
@@ -564,7 +571,7 @@ export function ChatView({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/*,.pdf,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.ics"
+              accept={(agent ? '' : 'image/*,') + '.pdf,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.ics'}
               className="hidden"
               onChange={(e) => {
                 if (e.target.files?.length) void addFiles(e.target.files);
@@ -608,7 +615,7 @@ export function ChatView({
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-dim transition hover:bg-hover hover:text-ink disabled:opacity-40"
                   items={[
                     {
-                      label: 'Photo or file',
+                      label: agent ? 'Text file or PDF' : 'Photo or file',
                       icon: Paperclip,
                       disabled: attachments.length >= MAX_ATTACHMENTS,
                       onSelect: () => fileInputRef.current?.click(),
@@ -618,7 +625,7 @@ export function ChatView({
                 >
                   <Plus className="h-5 w-5" />
                 </Menu>
-                {model && provider !== 'mock' && (
+                {model && (provider !== 'mock' || available.length > 0) && (
                   <button
                     type="button"
                     aria-label={'Change model. Now using ' + modelName(model)}
@@ -631,7 +638,7 @@ export function ChatView({
                     <ChevronDown size={13} className="shrink-0" />
                   </button>
                 )}
-                {provider !== 'mock' && <ToolPicker disabled={busy} value={tools} change={setTools} />}
+                {provider !== 'mock' && !agent && <ToolPicker disabled={busy} value={tools} change={setTools} />}
                 <span className="flex-1" />
                 {welcome && contextBar}
                 {!busy && (

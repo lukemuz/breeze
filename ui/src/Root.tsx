@@ -17,7 +17,7 @@ export default function Root() {
   }, []);
   // A sign-in link opened in this tab changes only the hash, which loads nothing.
   useEffect(() => {
-    const link = () => /^#(phone|token)=/.test(window.location.hash) && window.location.reload();
+    const link = () => /^#(phone|token|launch)=/.test(window.location.hash) && window.location.reload();
     window.addEventListener('hashchange', link);
     return () => window.removeEventListener('hashchange', link);
   }, []);

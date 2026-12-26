@@ -118,7 +118,15 @@ type Message struct {
 	Text string
 }
 
+// NativeSession belongs to exactly one assistant answer. It is consumed
+// before continuing, so an older branch cannot resume a newer conversation.
+type NativeSession struct {
+	ID    string
+	Scope string
+}
+
 type Details struct {
+	Native     *NativeSession      `json:"native,omitempty"`
 	Sources    map[string]string   `json:"sources,omitempty"`
 	RequestID  string              `json:"request_id,omitempty"`
 	Model      *config.ModelChoice `json:"model,omitempty"`

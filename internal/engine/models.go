@@ -142,6 +142,12 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 	if cfg.LocalBaseURL != "" && cfg.LocalModel != "" {
 		out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderLocal, Model: cfg.LocalModel}, Name: cfg.LocalModel, Images: true})
 	}
+	for _, w := range e.Workers.Detect(cfg) {
+		p := config.ProviderKind(w.ID)
+		if p.IsCLI() && w.Installed && w.Enabled && w.Chat {
+			out = append(out, ModelOption{ModelChoice: cliChoice(cfg, p), Name: w.Name})
+		}
+	}
 	if cfg.EffectiveOpenRouterKey() == "" {
 		return out, nil
 	}
@@ -165,6 +171,11 @@ func (e *Engine) checkChoice(c ModelChoice) error {
 			return errModelChoice
 		}
 	case config.ProviderLocal:
+	case config.ProviderClaudeCode, config.ProviderAntigravity:
+		cfg := e.Settings.Get()
+		if c != cliChoice(cfg, c.Provider) || !cfg.Workers[string(c.Provider)].Chat {
+			return errModelChoice
+		}
 	default:
 		return errModelChoice
 	}
@@ -224,7 +235,18 @@ func modelProblem(err error) string {
 	return "The model provider reported a problem: " + oneLine(api.Message, 300)
 }
 
+func cliChoice(cfg config.Settings, p config.ProviderKind) ModelChoice {
+	model := cfg.Workers[string(p)].Model
+	if model == "" {
+		model = "default"
+	}
+	return ModelChoice{Provider: p, Model: model}
+}
+
 func (e *Engine) resolved(cfg config.Settings) ModelChoice {
+	if cfg.Provider.IsCLI() {
+		return cliChoice(cfg, cfg.Provider)
+	}
 	c := ModelChoice{Provider: cfg.Provider}
 	switch cfg.Provider {
 	case config.ProviderOpenRouter:

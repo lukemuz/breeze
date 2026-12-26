@@ -1,6 +1,6 @@
 // Package server exposes breezed over HTTP and WebSocket.
 //
-// Every /api/* route except /api/health and /api/pair requires the bearer token. The token
+// Apart from health, pairing and desktop activation, each route requires the bearer token. The token
 // may be passed as a query parameter only on the WebSocket endpoint, because
 // browsers cannot set headers on WebSocket upgrades. CORS is answered only for
 // known origins (the Vite dev server, same-origin, and any
@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lukemuz/breeze/internal/desktop"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/phone"
 )
@@ -30,6 +31,8 @@ var DefaultAllowedOrigins = []string{
 
 // Options configures a Server.
 type Options struct {
+	Desktop *desktop.Host
+	Version string
 	// Token is the required bearer token. It must not be empty.
 	Token string
 	// StaticFS optionally serves the built web UI.
@@ -45,6 +48,8 @@ type Options struct {
 
 // Server serves the breezed HTTP + WebSocket API and optional web UI.
 type Server struct {
+	desktop   *desktop.Host
+	version   string
 	accepting sync.Map // request ID to channel closed after durable acceptance
 	recent    recentView
 	engine    *engine.Engine
@@ -73,6 +78,8 @@ func New(eng *engine.Engine, opts Options) (*Server, error) {
 	}
 	s := &Server{
 		engine:   eng,
+		desktop:  opts.Desktop,
+		version:  opts.Version,
 		token:    tok,
 		staticFS: opts.StaticFS,
 		origins:  map[string]bool{},
@@ -110,7 +117,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		if r.URL.Path != "/api/health" && r.URL.Path != "/api/pair" {
+		activation := s.desktop != nil && (r.URL.Path == "/api/desktop/open" || r.URL.Path == "/api/desktop/launch")
+		if r.URL.Path != "/api/health" && r.URL.Path != "/api/pair" && !activation {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 				token = ""
@@ -146,6 +154,11 @@ func (s *Server) originAllowed(r *http.Request, origin string) bool {
 func (s *Server) routes() {
 	m := s.mux
 	m.HandleFunc("GET /api/health", s.handleHealth)
+	if s.desktop != nil {
+		m.HandleFunc("POST /api/desktop/open", s.desktop.Activate)
+		m.HandleFunc("POST /api/desktop/launch", s.handleLaunch)
+		m.HandleFunc("POST /api/desktop/quit", s.handleQuit)
+	}
 	m.HandleFunc("POST /api/directories", s.handleDirectories)
 	m.HandleFunc("POST /api/desktop-view", s.handleDesktopView)
 	m.HandleFunc("GET /api/state", s.handleState)

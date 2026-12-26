@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/zalando/go-keyring"
 )
 
 func TestPrivateKeyFileAndAuthenticatedCipher(t *testing.T) {
@@ -39,5 +41,19 @@ func TestPrivateKeyFileAndAuthenticatedCipher(t *testing.T) {
 		if _, err := aead.Open(nil, nil, sealed, []byte("another")); err == nil {
 			t.Fatal("accepted wrong binding")
 		}
+	}
+}
+
+func TestDesktopKeyringWithoutUtilities(t *testing.T) {
+	t.Setenv("BREEZE_CONNECTION_KEY_FILE", "")
+	t.Setenv("PATH", t.TempDir())
+	keyring.MockInit()
+	key, err := Key(t.Context(), "new", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Key(t.Context(), "new", false)
+	if err != nil || len(loaded) != 32 || !bytes.Equal(key, loaded) {
+		t.Fatal("keyring roundtrip failed", err)
 	}
 }
