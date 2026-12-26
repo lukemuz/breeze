@@ -27,6 +27,7 @@ type artifactView struct {
 
 // StateResponse is the snapshot clients load on connect and on state_changed.
 type StateResponse struct {
+	DesktopVersion string                  `json:"desktop_version,omitempty"`
 	Desktop        *desktopView            `json:"desktop,omitempty"`
 	Device         string                  `json:"device,omitempty"`
 	ChatGPT        chatgpt.State           `json:"chatgpt"`
@@ -89,8 +90,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, StateResponse{
-		Desktop: s.resume(r),
-		Device:  device(r).Name, ChatGPT: s.engine.ChatGPT.State(),
+		Desktop: s.resume(r), DesktopVersion: s.version,
+		Device: device(r).Name, ChatGPT: s.engine.ChatGPT.State(),
 		Connections: services, MCP: servers, ConnectorError: problem,
 		CompanionName: settings.CompanionName,
 		SessionID:     sessionID,

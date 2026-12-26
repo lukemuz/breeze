@@ -1,6 +1,7 @@
 import { ChatGPTSettings } from '../components/ChatGPT';
 import { Connections } from '../components/Connections';
 import { Accounts } from '../components/Accounts';
+import { useWorkspace } from '../lib/workspace';
 import { useState } from 'react';
 import { Cpu, FolderTree, Globe, Mic, Moon, Sparkles, Sun, SunMoon } from 'lucide-react';
 import type { BreezeState } from '../lib/api';
@@ -517,6 +518,31 @@ const themes: { id: Theme; label: string; icon: typeof Sun }[] = [
   { id: 'dark', label: 'Dark', icon: Moon },
 ];
 
+function DesktopSettings({ version }: { version: string }) {
+  const w = useWorkspace();
+  const [stopped, setStopped] = useState(false);
+  async function quit() {
+    if (!confirm('Quit Breeze on this computer? Running tasks will stop and your phone will disconnect until you reopen Breeze.')) return;
+    try {
+      await w.client.quit();
+      setStopped(true);
+    } catch {
+      w.notify('Could not quit Breeze. Try again on the host computer.');
+    }
+  }
+  return (
+    <section className={cardClass + ' flex flex-wrap items-center gap-3 p-5 text-sm'}>
+      <div className="flex-1">
+        <h2 className="font-semibold">Breeze Desktop · {version}</h2>
+        <p className="mt-1 text-xs text-dim">Closing this tab keeps Breeze running for your phone.</p>
+      </div>
+      <a className="link" href="https://github.com/lukemuz/breeze/releases/latest" target="_blank" rel="noreferrer">Check for updates ↗</a>
+      <button className={secondaryButton} onClick={quit}>Quit Breeze</button>
+      {stopped && <div className="fixed inset-0 z-50 grid place-items-center bg-page p-6 text-ink" role="status">Breeze has stopped. You can close this tab.</div>}
+    </section>
+  );
+}
+
 function Appearance() {
   const current = useTheme();
   return (
@@ -583,6 +609,7 @@ export function SettingsView({
           <p className="text-sm text-dim">Connect to breezed to change settings.</p>
         )}
         <Appearance />
+        {state?.desktop_version && !state.device && location.hostname === '127.0.0.1' && <DesktopSettings version={state.desktop_version} />}
         {state && !state.device && <ConnectionSettings connection={connection} onApply={applyConnection} />}
       </div>
     </div>

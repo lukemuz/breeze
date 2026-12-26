@@ -24,6 +24,12 @@ Try [working in a folder](docs/guide.md#folders), or read the [design and releas
 
 ## Install
 
+[Download Breeze Desktop](https://github.com/lukemuz/breeze/releases/latest) and extract the archive for your computer. Open **Breeze** and choose **Try the demo without an account** or connect a model. The app opens in your browser. Leave it running to use your phone.
+
+See [which download to choose, how to update and how to quit](docs/install.md). Until a release is published, build a preview with `make desktop` or use a desktop artifact from [Actions](https://github.com/lukemuz/breeze/actions/workflows/desktop.yml).
+
+## Build from source
+
 You need Git, Make, [Go](https://go.dev/dl/) 1.26 or newer and [Node.js](https://nodejs.org) 22.6 or newer. Breeze builds on Linux, macOS and Windows. The background service below is for Linux.
 
 On Arch or Omarchy:

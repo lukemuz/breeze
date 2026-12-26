@@ -401,6 +401,7 @@ export interface PublicSettings {
 }
 
 export interface BreezeState {
+  desktop_version?: string;
   device?: string;
   desktop?: { session: string; note?: string };
   chatgpt?: ChatGPTState;
@@ -496,6 +497,9 @@ export class BreezeClient {
     return `${wsBase}/api/events?token=${encodeURIComponent(this.token)}`;
   }
 
+  quit() {
+    return this.post('/api/desktop/quit');
+  }
   desktopView(session: string, note?: string) {
     return this.post('/api/desktop-view', { session, note });
   }

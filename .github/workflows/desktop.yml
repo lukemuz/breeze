@@ -1,0 +1,47 @@
+name: Breeze Desktop
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: go test ./... && npm --prefix ui ci && npm --prefix ui test
+      - name: Bundle six desktop downloads
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: |
+          node -e 'if (!/^[a-zA-Z0-9][a-zA-Z0-9.+-]*$/.test(process.env.VERSION)) process.exit(1)'
+          make packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: bin/packages/*/*
+          if-no-files-found: error
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop
+          path: downloads
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes downloads/*/*
