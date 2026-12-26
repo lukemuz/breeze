@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,8 +20,15 @@ import (
 	"github.com/lukemuz/breeze/internal/workers"
 )
 
+type artifactView struct {
+	artifacts.Meta
+	Folder string `json:"folder,omitempty"`
+}
+
 // StateResponse is the snapshot clients load on connect and on state_changed.
 type StateResponse struct {
+	Desktop        *desktopView            `json:"desktop,omitempty"`
+	Device         string                  `json:"device,omitempty"`
 	ChatGPT        chatgpt.State           `json:"chatgpt"`
 	Connections    []connectors.Connection `json:"connections"`
 	MCP            []connectors.Server     `json:"mcp"`
@@ -42,7 +50,7 @@ type StateResponse struct {
 	Workers        []workers.WorkerInfo    `json:"workers"`
 	Jobs           []workers.Job           `json:"jobs"`
 	Memory         []memory.Doc            `json:"memory"`
-	Artifacts      []artifacts.Meta        `json:"artifacts"`
+	Artifacts      []artifactView          `json:"artifacts"`
 	Settings       config.PublicSettings   `json:"settings"`
 	ServerTime     string                  `json:"server_time"`
 }
@@ -56,13 +64,37 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	msgs, busy, draft, activity := s.engine.Messages(r.Context(), sessionID)
 	docs, _ := s.engine.Memory.List()
 	arts, _ := s.engine.Artifacts.List()
+	threads := s.engine.Threads(r.Context())
+	folders := make(map[string]string, len(threads))
+	for _, thread := range threads {
+		folders[thread.ID] = thread.Folder
+	}
+	views := make([]artifactView, 0, len(arts))
+	for _, art := range arts {
+		folder, ok := folders[art.Chat]
+		if !ok && art.Chat != "" {
+			// Archived conversations still own their documents.
+			if owner, err := s.engine.Chats.Get(r.Context(), art.Chat); err == nil {
+				folder = owner.Folder
+				folders[art.Chat] = folder
+			}
+		}
+		views = append(views, artifactView{art, folder})
+	}
 	services, servers, problem := s.engine.Connections.Snapshot()
+	decisions := s.engine.Approvals.ListAll()
+	if device(r).ID != "" {
+		for i := range decisions {
+			decisions[i].CanAlways = false
+		}
+	}
 	writeJSON(w, http.StatusOK, StateResponse{
-		ChatGPT:     s.engine.ChatGPT.State(),
+		Desktop: s.resume(r),
+		Device:  device(r).Name, ChatGPT: s.engine.ChatGPT.State(),
 		Connections: services, MCP: servers, ConnectorError: problem,
 		CompanionName: settings.CompanionName,
 		SessionID:     sessionID,
-		Threads:       s.engine.Threads(r.Context()),
+		Threads:       threads,
 		ChatModel:     s.engine.ChatModel(r.Context(), sessionID),
 		ChatNotes:     s.engine.ChatNotes(r.Context(), sessionID),
 		ChatFollow:    s.engine.Following(r.Context(), sessionID),
@@ -71,13 +103,13 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		ChatBusy:      busy,
 		LiveDraft:     draft,
 		LiveActivity:  activity,
-		Approvals:     s.engine.Approvals.ListAll(),
+		Approvals:     decisions,
 		PendingCount:  len(s.engine.Approvals.ListPending()),
 		Inbox:         s.engine.Inbox.Active(),
 		Workers:       s.engine.Workers.Detect(settings),
 		Jobs:          s.engine.Workers.ListJobs(),
 		Memory:        docs,
-		Artifacts:     arts,
+		Artifacts:     views,
 		Settings:      settings.Public(),
 		ServerTime:    time.Now().UTC().Format(time.RFC3339),
 	})
@@ -113,6 +145,8 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	defer ping.Stop()
 	for {
 		select {
+		case <-device(r).revoked:
+			return
 		case <-done:
 			return
 		case <-r.Context().Done():
@@ -147,8 +181,26 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, 200, nil)
 }
 
+var validSend = regexp.MustCompile("^[a-zA-Z0-9-]{16,80}$")
+
+func (s *Server) handleDelivery(w http.ResponseWriter, r *http.Request) {
+	var req struct{ ID, Session string }
+	if decodeJSON(r, &req) != nil || !validSend.MatchString(req.ID) || req.Session == "" {
+		writeError(w, 400, "Invalid delivery")
+		return
+	}
+	status, err := s.engine.Chats.Delivery(r.Context(), req.ID, req.Session, true)
+	if err != nil || status == "" {
+		writeError(w, 409, "Cannot verify delivery.")
+		return
+	}
+	writeOK(w, 200, map[string]any{"status": status})
+}
+
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Work        *engine.Work
+		RequestID   string              `json:"request_id"`
 		MCP         []string            `json:"mcp"`
 		SessionID   string              `json:"session_id"`
 		Message     string              `json:"message"`
@@ -164,11 +216,54 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "message or attachment is required")
 		return
 	}
+	if req.SessionID == "" {
+		req.SessionID = engine.MainSession
+	}
+	if req.RequestID != "" {
+		if !validSend.MatchString(req.RequestID) || req.Sync {
+			writeError(w, 400, "Invalid asynchronous request ID.")
+			return
+		}
+		done := make(chan struct{})
+		if pending, loaded := s.accepting.LoadOrStore(req.RequestID, done); loaded {
+			select {
+			case <-pending.(chan struct{}):
+			case <-r.Context().Done():
+				return
+			}
+		} else {
+			defer func() { close(done); s.accepting.Delete(req.RequestID) }()
+		}
+	}
+	duplicate := func() bool {
+		if req.RequestID == "" {
+			return false
+		}
+		status, err := s.engine.Chats.Delivery(r.Context(), req.RequestID, req.SessionID, false)
+		if err != nil {
+			writeError(w, 500, "Cannot verify delivery.")
+			return true
+		}
+		if status == "" {
+			return false
+		}
+		if status == "unsent" {
+			writeError(w, 409, "This send was canceled.")
+			return true
+		}
+		writeOK(w, 202, map[string]any{"status": status})
+		return true
+	}
+	if duplicate() {
+		return
+	}
 	if s.engine.SessionBusy(req.SessionID) {
 		writeError(w, http.StatusConflict, engine.ErrBusy.Error())
 		return
 	}
 	chatReq := engine.ChatRequest{
+		Work:        req.Work,
+		RequestID:   req.RequestID,
 		SessionID:   req.SessionID,
 		Text:        req.Message,
 		Tools:       req.MCP,
@@ -177,6 +272,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if !req.Sync {
 		if err := s.engine.StartChatRequest(context.Background(), chatReq); err != nil {
+			if duplicate() {
+				return
+			}
 			code := http.StatusBadRequest
 			if errors.Is(err, engine.ErrBusy) {
 				code = http.StatusConflict
@@ -184,7 +282,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			writeError(w, code, err.Error())
 			return
 		}
-		writeOK(w, http.StatusAccepted, nil)
+		writeOK(w, http.StatusAccepted, map[string]any{"status": "accepted"})
 		return
 	}
 	reply, err := s.engine.SendChatRequest(r.Context(), chatReq)
@@ -205,13 +303,14 @@ func (s *Server) handleThreads(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.engine.Threads(r.Context()))
 	case http.MethodPost:
 		var req struct {
-			Title   string   `json:"title"`
+			Title   string `json:"title"`
+			Folder  string
 			NoteIDs []string `json:"note_ids"`
 		}
 		if r.ContentLength != 0 {
 			_ = decodeJSON(r, &req)
 		}
-		t, err := s.engine.CreateThread(r.Context(), req.Title, req.NoteIDs...)
+		t, err := s.engine.CreateInFolder(r.Context(), req.Folder, req.Title, req.NoteIDs...)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -301,6 +400,10 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Always && device(r).ID != "" {
+		writeError(w, 403, "Approve this action once or use the desktop to change permissions.")
 		return
 	}
 	if req.Approved == nil {

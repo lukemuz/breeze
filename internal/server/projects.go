@@ -3,30 +3,48 @@ package server
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 
+	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/projects"
 )
 
+type folderView struct {
+	projects.Project
+	Linked bool `json:"linked"`
+}
+
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
+	desktop := device(r).ID == ""
+	view := func(p projects.Project) folderView {
+		linked := p.Root != ""
+		if !desktop {
+			p.Root = ""
+		}
+		return folderView{p, linked}
+	}
 	if r.Method == "POST" {
 		var p projects.Project
 		if decodeJSON(r, &p) != nil {
-			writeError(w, 400, "invalid project")
+			writeError(w, 400, "invalid folder")
 			return
 		}
-		p, err := s.engine.Projects.Save(p)
+		if !desktop && p.Root != "" {
+			writeError(w, 403, "Open a directory on the desktop.")
+			return
+		}
+		p, err := s.engine.SaveFolder(p, desktop)
 		if err != nil {
-			status := 500
-			if errors.Is(err, projects.ErrInvalid) {
-				status = 400
-			}
+			status := 400
 			if errors.Is(err, projects.ErrConflict) {
 				status = 409
 			}
 			writeError(w, status, err.Error())
 			return
 		}
-		writeJSON(w, 200, p)
+		writeJSON(w, 200, view(p))
 		return
 	}
 	list, err := s.engine.ProjectList()
@@ -34,5 +52,69 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, list)
+	out := []folderView{}
+	for _, p := range list {
+		out = append(out, view(p))
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) handleFileChat(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Session, Folder string }
+	if decodeJSON(r, &req) != nil {
+		writeError(w, 400, "choose a folder")
+		return
+	}
+	turnError(w, s.engine.FileChat(r.Context(), req.Session, req.Folder), 200)
+}
+
+func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var preview engine.Preview
+	var err error
+	if q.Get("diff") == "true" {
+		preview, err = s.engine.Changes(r.Context(), q.Get("folder"), q.Get("path"))
+	} else {
+		preview, err = s.engine.Preview(q.Get("folder"), q.Get("path"))
+	}
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, preview)
+}
+
+// The authenticated desktop can choose directories by name. This endpoint
+// never reads their file contents and is absent from the phone allowlist.
+func (s *Server) handleDirectories(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Path string }
+	if decodeJSON(r, &req) != nil {
+		writeError(w, 400, "Choose a directory.")
+		return
+	}
+	path := req.Path
+	if path == "" {
+		path, _ = os.UserHomeDir()
+	}
+	dir, err := filepath.EvalSymlinks(path)
+	if err != nil || !filepath.IsAbs(dir) {
+		writeError(w, 400, "Cannot open this directory.")
+		return
+	}
+	dirs, err := os.ReadDir(dir)
+	if err != nil {
+		writeError(w, 400, "Cannot read this directory.")
+		return
+	}
+	type entry struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	list := []entry{}
+	for _, d := range dirs {
+		if d.IsDir() && !strings.HasPrefix(d.Name(), ".") && d.Name() != "node_modules" {
+			list = append(list, entry{d.Name(), filepath.Join(dir, d.Name())})
+		}
+	}
+	writeJSON(w, 200, map[string]any{"path": dir, "parent": filepath.Dir(dir), "entries": list, "selectable": s.engine.CanLink(dir)})
 }

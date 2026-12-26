@@ -39,6 +39,7 @@ func (s *Server) handleSaveNote(w http.ResponseWriter, r *http.Request) {
 		noteError(w, err)
 		return
 	}
+	req.Editor = ""
 	n, err := s.engine.Notebook.Save(req)
 	s.saved(w, n, err)
 }

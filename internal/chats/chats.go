@@ -43,8 +43,9 @@ type Chat struct {
 
 // Options are a chat's settings and running state.
 type Options struct {
-	Model config.ModelChoice `json:"model,omitzero"`
-	Notes []string           `json:"notes,omitempty"`
+	Folder string             `json:"folder,omitempty"`
+	Model  config.ModelChoice `json:"model,omitzero"`
+	Notes  []string           `json:"notes,omitempty"`
 	// Condensed stands in for older messages when talking to a model.
 	Condensed Condensed `json:"condensed,omitzero"`
 	// Offered lists suggestions already made, so they are not repeated.
@@ -58,8 +59,13 @@ type Options struct {
 
 // Follow is something Breeze keeps doing in a chat on its own.
 type Follow struct {
-	What  string    `json:"what"`
-	Since time.Time `json:"since"`
+	Target  string             `json:"target,omitempty"`
+	Model   config.ModelChoice `json:"model,omitempty"`
+	Folder  string             `json:"folder,omitempty"`
+	Notes   []string           `json:"notes,omitempty"`
+	Allowed []string           `json:"allowed,omitempty"`
+	What    string             `json:"what"`
+	Since   time.Time          `json:"since"`
 	// Next is when to look again. Zero waits for the user.
 	Next time.Time `json:"next,omitzero"`
 	// Again is the last requested time, such as "tomorrow 08:00" or "6h". It
@@ -113,6 +119,8 @@ type Message struct {
 }
 
 type Details struct {
+	Sources    map[string]string   `json:"sources,omitempty"`
+	RequestID  string              `json:"request_id,omitempty"`
 	Model      *config.ModelChoice `json:"model,omitempty"`
 	Suggestion *Suggestion         `json:"suggestion,omitempty"`
 	Remembered []memory.Change     `json:"remembered,omitempty"`
@@ -163,6 +171,8 @@ type Store struct {
 }
 
 const schema = `
+CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, session TEXT NOT NULL, status TEXT NOT NULL) STRICT;
+UPDATE deliveries SET status='interrupted' WHERE status='accepted';
 CREATE TABLE IF NOT EXISTS chats (
 	id TEXT PRIMARY KEY,
 	title TEXT NOT NULL DEFAULT '',
@@ -412,6 +422,15 @@ func (s *Store) Append(ctx context.Context, chat, parent, from string, msgs ...M
 			}
 			if m.At.IsZero() {
 				m.At = now
+			}
+			if m.RequestID != "" {
+				res, err := q.ExecContext(ctx, "INSERT OR IGNORE INTO deliveries VALUES (?,?,'accepted')", m.RequestID, chat)
+				if err != nil {
+					return err
+				}
+				if n, err := res.RowsAffected(); err != nil || n != 1 {
+					return ErrDelivery
+				}
 			}
 			m.Parent, parent = parent, m.ID
 			if err := s.insert(ctx, q, chat, m); err != nil {

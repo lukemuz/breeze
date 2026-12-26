@@ -115,7 +115,7 @@ type PublicVoice struct {
 type NotifySettings struct {
 	// AppURL is the HTTPS address phones use. Empty means Tailscale's.
 	AppURL string `json:"app_url"`
-	// IncludeDetails puts what Breeze found in the notification. When false only titles are sent.
+	// IncludeDetails puts what Breeze found in the notification. Leave off to hide chat titles and messages.
 	IncludeDetails bool `json:"include_details"`
 	// QuietStart and QuietEnd ("22:00", "07:00") hold back pushes that are not urgent. Empty disables quiet hours.
 	QuietStart string `json:"quiet_start"`
@@ -166,7 +166,7 @@ func Default(workspaceRoot string) Settings {
 		LocalModel:      localModel,
 		WorkspaceRoot:   workspaceRoot,
 		CompanionName:   "Breeze",
-		Notify:          NotifySettings{IncludeDetails: true},
+		Notify:          NotifySettings{},
 		Workers: map[string]WorkerConfig{
 			"agy": {
 				Enabled:         true,

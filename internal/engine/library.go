@@ -85,9 +85,9 @@ var errLibrary = errors.New("library item unavailable")
 
 // Never infer grants from a project name or return raw store records. Access
 // is checked again on each call, even for IDs supplied by earlier searches.
-func (e *Engine) libraryLookup(tool string, in lookup) (string, error) {
+func (e *Engine) libraryLookup(session, tool string, in lookup) (string, error) {
 	if tool == "notebook_read" {
-		n, err := e.chatNote(in.ID)
+		n, err := e.scopedNote(session, in.ID)
 		if err != nil {
 			return "", errLibrary
 		}
@@ -101,10 +101,11 @@ func (e *Engine) libraryLookup(tool string, in lookup) (string, error) {
 	if err != nil {
 		return "", errLibrary
 	}
+	folder := e.scope(session)
 	notes := all[:0]
 	rows := []libraryItem{}
 	for _, n := range all {
-		if !n.InChat() {
+		if !n.InChat() || n.Project != folder {
 			continue
 		}
 		notes = append(notes, n)
@@ -145,7 +146,7 @@ func (e *Engine) libraryLookup(tool string, in lookup) (string, error) {
 	return libraryResult(item, rows, "", next)
 }
 
-func (e *Engine) libraryBindings() []luft.ToolBinding {
+func (e *Engine) libraryBindings(session string) []luft.ToolBinding {
 	var bindings []luft.ToolBinding
 	for _, spec := range []struct{ name, desc string }{
 		{"notebook_search", "Search active shared notes by title, body or project key, newest first. Omit query to browse."},
@@ -157,7 +158,7 @@ func (e *Engine) libraryBindings() []luft.ToolBinding {
 		if strings.HasSuffix(spec.name, "_read") {
 			field = luft.String("id", "ID from search", luft.Required())
 		}
-		t, fn := luft.NewTypedTool(spec.name, spec.desc, luft.Object(field, luft.Integer("offset", "Use next_offset from a previous result to continue.")), func(_ context.Context, in lookup) (string, error) { return e.libraryLookup(spec.name, in) })
+		t, fn := luft.NewTypedTool(spec.name, spec.desc, luft.Object(field, luft.Integer("offset", "Use next_offset from a previous result to continue.")), func(_ context.Context, in lookup) (string, error) { return e.libraryLookup(session, spec.name, in) })
 		bindings = append(bindings, luft.ToolBinding{Tool: t, Func: fn, Meta: luft.ToolMetadata{Source: "library", ReadOnly: true}})
 	}
 	return bindings

@@ -24,11 +24,21 @@ func (s *Server) address(ctx context.Context) (phone.Setup, string) {
 }
 
 func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
+	if c := device(r); c.ID != "" {
+		var list = []notify.Device{}
+		for _, d := range s.engine.Notify.Devices() {
+			if d.Owner == c.ID {
+				list = append(list, d)
+			}
+		}
+		writeJSON(w, 200, map[string]any{"devices": list, "push_key": s.engine.Notify.PublicKey()})
+		return
+	}
 	setup, address := s.address(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"setup": setup, "address": address, "port": s.port,
-		"signed_in": s.codes.Used(),
-		"push_key":  s.engine.Notify.PublicKey(), "devices": s.engine.Notify.Devices(),
+		"signed_in": s.codes.Used(), "sessions": s.devices.list(),
+		"push_key": s.engine.Notify.PublicKey(), "devices": s.engine.Notify.Devices(),
 	})
 }
 
@@ -52,7 +62,7 @@ func (s *Server) handlePhoneCode(w http.ResponseWriter, r *http.Request) {
 
 // handlePair needs no token. It trades a code for one.
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Code string }
+	var req struct{ Code, Name string }
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -62,11 +72,33 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]string{"token": s.token})
+	token, err := s.devices.issue(req.Name)
+	if err != nil {
+		writeError(w, 500, "Could not pair this device.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token})
 }
 
 func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
+	owner := device(r).ID
+	if owner != "" {
+		s.devices.Lock()
+		defer s.devices.Unlock()
+		select {
+		case <-device(r).revoked:
+			writeError(w, 401, "Signed out")
+			return
+		default:
+		}
+	}
 	if id := r.PathValue("id"); id != "" {
+		for _, d := range s.engine.Notify.Devices() {
+			if id == d.ID && owner != "" && owner != d.Owner {
+				writeError(w, 403, "Choose this device.")
+				return
+			}
+		}
 		if err := s.engine.Notify.Remove(id); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -82,7 +114,7 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	d, err := s.engine.Notify.Add(req.Subscription, req.Name)
+	d, err := s.engine.Notify.AddFor(req.Subscription, req.Name, owner)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

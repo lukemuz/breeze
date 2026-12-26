@@ -510,3 +510,41 @@ func TestArchiveAPI(t *testing.T) {
 		t.Fatal("still archived")
 	}
 }
+
+func TestReconcileDelivery(t *testing.T) {
+	e := newEnv(t)
+	id := "pending-0000000001"
+	send := func(id string) int {
+		return e.do(t, "POST", "/api/chat", map[string]string{"request_id": id, "session_id": "main", "message": "Just once"}).StatusCode
+	}
+	settle := func(id string) string {
+		r := e.do(t, "POST", "/api/chat/delivery", map[string]string{"id": id, "session": "main"})
+		var out struct{ Status string }
+		if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Status
+	}
+	if send(id) != 202 || send(id) != 202 {
+		t.Fatal("duplicate acknowledgment")
+	}
+	for until := time.Now().Add(3 * time.Second); e.eng.IsBusy() && time.Now().Before(until); {
+		time.Sleep(time.Millisecond)
+	}
+	if settle(id) != "complete" || send(id) != 202 {
+		t.Fatal("lost receipt")
+	}
+	late := "pending-0000000002"
+	if settle(late) != "unsent" || send(late) != 409 {
+		t.Fatal("late send accepted")
+	}
+	count := 0
+	for _, m := range e.state(t).Messages {
+		if m.Role == "user" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("%d messages", count)
+	}
+}

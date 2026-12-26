@@ -21,6 +21,7 @@ var ErrSession = chats.ErrNotFound
 
 // Thread describes one chat in the list.
 type Thread struct {
+	Folder    string `json:"folder,omitempty"`
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	Preview   string `json:"preview,omitempty"`
@@ -100,7 +101,7 @@ func (e *Engine) changeChat(ctx context.Context, id string, change func(*chats.C
 
 func (e *Engine) thread(c chats.Chat) Thread {
 	t := Thread{
-		ID: c.ID, Title: c.Name(), Preview: oneLine(plainReport(c.Preview), 90), Busy: e.SessionBusy(c.ID),
+		ID: c.ID, Folder: c.Folder, Title: c.Name(), Preview: oneLine(plainReport(c.Preview), 90), Busy: e.SessionBusy(c.ID),
 		Empty:  c.Head == "" && len(c.Notes) == 0,
 		Unread: c.Unread, Follow: e.followView(c, false),
 	}
@@ -129,12 +130,23 @@ func (e *Engine) Threads(ctx context.Context) []Thread {
 
 // CreateThread starts an empty chat, optionally with notes attached.
 func (e *Engine) CreateThread(ctx context.Context, title string, notes ...string) (Thread, error) {
+	return e.CreateInFolder(ctx, "", title, notes...)
+}
+
+func (e *Engine) CreateInFolder(ctx context.Context, folder, title string, notes ...string) (Thread, error) {
+	if err := e.checkFolder(folder); err != nil {
+		return Thread{}, err
+	}
+	if len(notes) > maxChatNotes {
+		return Thread{}, errLibrary
+	}
 	for _, id := range notes {
 		if _, err := e.attachable(id); err != nil {
 			return Thread{}, err
 		}
 	}
 	c := chats.Chat{ID: chats.NewChatID(), Title: oneLine(title, 64), Updated: time.Now()}
+	c.Folder = folder
 	c.Notes = notes
 	if err := e.Chats.Create(ctx, c); err != nil {
 		return Thread{}, err
@@ -174,8 +186,12 @@ func (e *Engine) ArchiveThread(ctx context.Context, id string) error {
 	if c.ID == MainSession {
 		// Free the ID, so the next message starts a new main chat.
 		c.ID = chats.NewChatID()
-		if err := e.Chats.Rekey(ctx, MainSession, c.ID); err != nil {
-			return err
+		err := e.Artifacts.RekeyChat(MainSession, c.ID)
+		if err == nil {
+			err = e.Chats.Rekey(ctx, MainSession, c.ID)
+		}
+		if err != nil {
+			return errors.Join(err, e.Artifacts.RekeyChat(c.ID, MainSession))
 		}
 	}
 	return e.changeChat(ctx, c.ID, func(c *chats.Chat) error {

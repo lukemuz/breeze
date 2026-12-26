@@ -1,6 +1,6 @@
 // Package server exposes breezed over HTTP and WebSocket.
 //
-// Every /api/* route except /api/health requires the bearer token. The token
+// Every /api/* route except /api/health and /api/pair requires the bearer token. The token
 // may be passed as a query parameter only on the WebSocket endpoint, because
 // browsers cannot set headers on WebSocket upgrades. CORS is answered only for
 // known origins (the Vite dev server, same-origin, and any
@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/phone"
@@ -44,15 +45,18 @@ type Options struct {
 
 // Server serves the breezed HTTP + WebSocket API and optional web UI.
 type Server struct {
-	engine   *engine.Engine
-	token    string
-	staticFS fs.FS
-	origins  map[string]bool
-	mux      *http.ServeMux
+	accepting sync.Map // request ID to channel closed after durable acceptance
+	recent    recentView
+	engine    *engine.Engine
+	token     string
+	staticFS  fs.FS
+	origins   map[string]bool
+	mux       *http.ServeMux
 
 	port      string
 	tailscale phone.Run
 	codes     phone.Codes
+	devices   devices
 }
 
 // ErrNoToken is returned when Options.Token is empty.
@@ -82,6 +86,11 @@ func New(eng *engine.Engine, opts Options) (*Server, error) {
 			s.origins[strings.ToLower(o)] = true
 		}
 	}
+	if eng != nil {
+		if err := s.devices.load(eng.DataDir); err != nil {
+			return nil, err
+		}
+	}
 	s.routes()
 	return s, nil
 }
@@ -101,9 +110,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		if r.URL.Path != "/api/health" && r.URL.Path != "/api/pair" && !s.authorized(r) {
-			writeError(w, http.StatusUnauthorized, "unauthorized: missing or wrong token")
-			return
+		if r.URL.Path != "/api/health" && r.URL.Path != "/api/pair" {
+			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+				token = ""
+				if r.URL.Path == "/api/events" {
+					token = r.URL.Query().Get("token")
+				}
+			}
+			if subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
+				r = s.authorizePhone(w, r, token)
+				if r == nil {
+					return
+				}
+			}
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	}
@@ -123,21 +143,11 @@ func (s *Server) originAllowed(r *http.Request, origin string) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && strings.EqualFold(u.Host, r.Host)
 }
 
-func (s *Server) authorized(r *http.Request) bool {
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		return subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(s.token)) == 1
-	}
-	if r.URL.Path == "/api/events" {
-		if q := r.URL.Query().Get("token"); q != "" {
-			return subtle.ConstantTimeCompare([]byte(q), []byte(s.token)) == 1
-		}
-	}
-	return false
-}
-
 func (s *Server) routes() {
 	m := s.mux
 	m.HandleFunc("GET /api/health", s.handleHealth)
+	m.HandleFunc("POST /api/directories", s.handleDirectories)
+	m.HandleFunc("POST /api/desktop-view", s.handleDesktopView)
 	m.HandleFunc("GET /api/state", s.handleState)
 	m.HandleFunc("GET /api/briefing", s.handleBriefing)
 	m.HandleFunc("POST /api/briefing/summary", s.handleBriefingSummary)
@@ -149,6 +159,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /auth/callback", s.handleSignIn)
 	m.HandleFunc("GET /oauth/callback", s.handleSignIn)
 	m.HandleFunc("POST /api/mcp/{server}", s.handleMCP)
+	m.HandleFunc("POST /api/chat/delivery", s.handleDelivery)
 	m.HandleFunc("POST /api/chat", s.handleChat)
 	m.HandleFunc("POST /api/chat/retry", s.handleChatRetry)
 	m.HandleFunc("POST /api/chat/edit", s.handleChatEdit)
@@ -177,6 +188,8 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /api/accounts", s.handleAccounts)
 	m.HandleFunc("POST /api/accounts", s.handleAccounts)
+	m.HandleFunc("POST /api/chat/folder", s.handleFileChat)
+	m.HandleFunc("GET /api/folder/preview", s.handlePreview)
 	m.HandleFunc("GET /api/projects", s.handleProjects)
 	m.HandleFunc("POST /api/projects", s.handleProjects)
 	m.HandleFunc("GET /api/notes", s.handleNotes)
@@ -212,6 +225,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/settings", s.handleSettingsUpdate)
 	m.HandleFunc("PUT /api/settings", s.handleSettingsUpdate)
 	m.HandleFunc("POST /api/notify/test", s.handleNotifyTest)
+	m.HandleFunc("DELETE /api/phone/devices/{id}", s.handleRevoke)
 	m.HandleFunc("GET /api/phone", s.handlePhone)
 	m.HandleFunc("POST /api/phone/code", s.handlePhoneCode)
 	m.HandleFunc("POST /api/pair", s.handlePair)

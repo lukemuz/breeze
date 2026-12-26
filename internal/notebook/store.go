@@ -30,6 +30,7 @@ const marker = "<!-- breeze "
 const maxSize = 1024 * 1024
 
 type Metadata struct {
+	Editor     string `json:"editor,omitempty"`
 	SourceChat string `json:"source_chat,omitempty"`
 	Title      string `json:"title"`
 	Project    string `json:"project"`
@@ -139,32 +140,86 @@ func read(path, id string) (Note, error) {
 	n.Tasks = tasks(n.Body)
 	return n, nil
 }
-func (s *Store) get(id string) (Note, error) {
-	if !validID.MatchString(id) {
-		return Note{}, ErrMissing
+
+// The membership key is independent of the display title. Never use the
+// supplied name as a path. A linked directory stays entirely untouched.
+func (s *Store) Folder(name string) string {
+	if name == "" {
+		return s.dir
 	}
-	return read(filepath.Join(s.dir, id+".md"), id)
+	slug := strings.Trim(regexp.MustCompile("[^a-z0-9]+").ReplaceAllString(strings.ToLower(name), "-"), "-")
+	hash := sha256.Sum256([]byte(name))
+	return filepath.Join(s.dir, fmt.Sprintf("folder-%s-%x", slug[:min(40, len(slug))], hash[:8]))
 }
+
+func (s *Store) EnsureFolder(name string) (string, error) {
+	dir := s.Folder(name)
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return "", ErrMissing
+	}
+	return dir, nil
+}
+
+func (s *Store) dirs() ([]string, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	dirs := []string{s.dir}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), "folder-") {
+			dirs = append(dirs, filepath.Join(s.dir, entry.Name()))
+		}
+	}
+	return dirs, nil
+}
+func (s *Store) locate(id string) (Note, string, error) {
+	if !validID.MatchString(id) {
+		return Note{}, "", ErrMissing
+	}
+	dirs, err := s.dirs()
+	if err != nil {
+		return Note{}, "", err
+	}
+	for _, dir := range dirs {
+		path := filepath.Join(dir, id+".md")
+		n, err := read(path, id)
+		if !errors.Is(err, ErrMissing) {
+			return n, path, err
+		}
+	}
+	return Note{}, "", ErrMissing
+}
+func (s *Store) get(id string) (Note, error) { n, _, err := s.locate(id); return n, err }
 func (s *Store) Get(id string) (Note, error) { s.mu.RLock(); defer s.mu.RUnlock(); return s.get(id) }
 
 func (s *Store) List() ([]Note, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	entries, err := os.ReadDir(s.dir)
+	dirs, err := s.dirs()
 	if err != nil {
 		return nil, err
 	}
 	out := []Note{}
-	for _, entry := range entries {
-		id, ok := strings.CutSuffix(entry.Name(), ".md")
-		if !ok || !validID.MatchString(id) || !entry.Type().IsRegular() {
-			continue
-		}
-		n, err := s.get(id)
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, n)
+		for _, entry := range entries {
+			id, ok := strings.CutSuffix(entry.Name(), ".md")
+			if !ok || !validID.MatchString(id) || !entry.Type().IsRegular() {
+				continue
+			}
+			n, err := read(filepath.Join(dir, entry.Name()), id)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, n)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
 	return out, nil
@@ -191,6 +246,7 @@ func (s *Store) save(n Note) (Note, error) {
 	if n.Origin != "assistant" {
 		n.Origin = ""
 	}
+	var from string
 	if n.ID == "" {
 		var b [8]byte
 		if _, err := rand.Read(b[:]); err != nil {
@@ -206,7 +262,8 @@ func (s *Store) save(n Note) (Note, error) {
 			return Note{}, ErrConflict
 		}
 	} else {
-		old, err := s.get(n.ID)
+		old, path, err := s.locate(n.ID)
+		from = path
 		if err != nil {
 			return Note{}, err
 		}
@@ -227,7 +284,20 @@ func (s *Store) save(n Note) (Note, error) {
 			return Note{}, err
 		}
 	}
-	if err := write(filepath.Join(s.dir, n.ID+".md"), n); err != nil {
+	dir, err := s.EnsureFolder(n.Project)
+	if err != nil {
+		return Note{}, err
+	}
+	to := filepath.Join(dir, n.ID+".md")
+	if from != "" && from != to {
+		if _, err := os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
+			return Note{}, ErrConflict
+		}
+		if err := os.Rename(from, to); err != nil {
+			return Note{}, err
+		}
+	}
+	if err := write(to, n); err != nil {
 		return Note{}, err
 	}
 	return s.get(n.ID)
@@ -320,6 +390,7 @@ func (s *Store) Toggle(id, revision string, line int, done bool) (Note, error) {
 		}
 		lines[line] = lines[line][:idx] + value + lines[line][idx+1:]
 		n.Body = strings.Join(lines, "\n")
+		n.Editor = ""
 		return s.save(n)
 	}
 	return Note{}, errors.New("task no longer exists")

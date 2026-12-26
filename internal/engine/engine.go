@@ -33,10 +33,11 @@ import (
 
 // ChatMessage is the UI-friendly flattened transcript row.
 type ChatMessage struct {
-	Suggestion *Suggestion     `json:"suggestion,omitempty"`
-	Remembered []memory.Change `json:"remembered,omitempty"`
-	Saved      []SavedChange   `json:"saved,omitempty"`
-	Model      *ModelChoice    `json:"model,omitempty"`
+	Sources    map[string]string `json:"sources,omitempty"`
+	Suggestion *Suggestion       `json:"suggestion,omitempty"`
+	Remembered []memory.Change   `json:"remembered,omitempty"`
+	Saved      []SavedChange     `json:"saved,omitempty"`
+	Model      *ModelChoice      `json:"model,omitempty"`
 	// Versions are the wordings of this user message, oldest first. Replies
 	// are the answers to it, each named by its first message.
 	Versions    *Versions        `json:"versions,omitempty"`
@@ -73,6 +74,7 @@ type Versions struct {
 // always tagged with SessionID); approval, job, artifact_updated,
 // state_changed.
 type WireEvent struct {
+	Position  int    `json:"position,omitempty"`
 	Type      string `json:"type"`
 	SessionID string `json:"session_id,omitempty"`
 	Text      string `json:"text,omitempty"`

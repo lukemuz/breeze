@@ -14,6 +14,8 @@ import (
 )
 
 type Project struct {
+	Root    string   `json:"root,omitempty"`
+	Pinned  bool     `json:"pinned,omitempty"`
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Title   string   `json:"title"`
@@ -22,8 +24,8 @@ type Project struct {
 }
 
 var (
-	ErrConflict = errors.New("Project changed. Reopen Projects before editing.")
-	ErrInvalid  = errors.New("Choose a project key and title up to 120 bytes")
+	ErrConflict = errors.New("This folder changed. Open it again before editing.")
+	ErrInvalid  = errors.New("Choose a short folder name")
 )
 
 type Store struct {
@@ -92,4 +94,18 @@ func (s *Store) List(names []string, includeEmpty bool) ([]Project, error) {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list, nil
+}
+
+func (s *Store) Get(name string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return Project{}, err
+	}
+	p, ok := all[briefing.Key("project", name)]
+	if !ok || name == "" || p.Name != name {
+		return Project{}, os.ErrNotExist
+	}
+	return p, nil
 }
