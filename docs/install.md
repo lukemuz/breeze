@@ -1,6 +1,6 @@
 # Get Breeze
 
-Choose your computer on the [downloads page](https://github.com/lukemuz/breeze/releases/latest). The desktop app includes the server and web interface. You need a browser. Model accounts are optional for the demo.
+Choose your computer on the [downloads page](https://github.com/lukemuz/breeze/releases/latest). The desktop app includes the server and web interface. You need a browser. Model accounts are optional for the demo. To save API keys or sign-ins, unlock your desktop keyring. On Linux you need a running Secret Service. PDF text extraction uses the optional `pdftotext` utility.
 
 | Computer | Download | Open |
 | --- | --- | --- |

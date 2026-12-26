@@ -2,7 +2,6 @@
 package keystore
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -33,41 +32,25 @@ func Key(parent context.Context, id string, create bool) ([]byte, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
-	native := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
-	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
-	defer cancel()
 	problem := errors.New("unlock the desktop keyring or configure BREEZE_CONNECTION_KEY_FILE")
-	// Preserve the attributes of existing Linux Secret Service entries.
-	attrs := []string{"application", "breeze", "vault", id}
-	if !native {
-		problem = errors.New("unlock the desktop keyring and install secret-tool or configure BREEZE_CONNECTION_KEY_FILE")
-	}
 	if create {
 		key := make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
 			return nil, err
 		}
-		encoded := base64.StdEncoding.EncodeToString(key)
-		if native {
-			if keyring.Set("Breeze", id, encoded) != nil {
-				return nil, problem
-			}
-		} else {
-			cmd := exec.CommandContext(ctx, "secret-tool", append([]string{"store", "--label=Breeze"}, attrs...)...)
-			cmd.Stdin = bytes.NewBufferString(encoded)
-			if cmd.Run() != nil {
-				return nil, problem
-			}
+		if keyring.Set("Breeze", id, base64.StdEncoding.EncodeToString(key)) != nil {
+			return nil, problem
 		}
 		return key, nil
 	}
-	var encoded string
-	var err error
-	if native {
-		encoded, err = keyring.Get("Breeze", id)
-	} else {
+	encoded, err := keyring.Get("Breeze", id)
+	if err != nil && runtime.GOOS == "linux" {
+		// Existing Linux vaults used different Secret Service attributes.
+		// Only these old entries need the extra utility.
+		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+		defer cancel()
 		var output []byte
-		output, err = exec.CommandContext(ctx, "secret-tool", append([]string{"lookup"}, attrs...)...).Output()
+		output, err = exec.CommandContext(ctx, "secret-tool", "lookup", "application", "breeze", "vault", id).Output()
 		encoded = strings.TrimSpace(string(output))
 	}
 	if err != nil {
