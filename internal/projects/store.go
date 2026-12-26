@@ -14,6 +14,7 @@ import (
 )
 
 type Project struct {
+	Color   string   `json:"color,omitempty"`
 	Root    string   `json:"root,omitempty"`
 	Pinned  bool     `json:"pinned,omitempty"`
 	ID      string   `json:"id"`
@@ -44,6 +45,11 @@ func (s *Store) load() (map[string]Project, error) {
 }
 
 func (s *Store) Save(p Project) (Project, error) {
+	switch p.Color {
+	case "", "Honey", "Peach", "Rose", "Lilac", "Sky", "Mint":
+	default:
+		return Project{}, errors.New("choose a folder color")
+	}
 	p.Name = strings.TrimSpace(p.Name)
 	p.Title = strings.TrimSpace(p.Title)
 	if p.Name == "" || p.Title == "" || len(p.Name) > 120 || len(p.Title) > 120 || strings.ContainsAny(p.Name+p.Title, "\r\n") || len(p.Apps) > 100 {

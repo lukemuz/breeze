@@ -10,7 +10,10 @@ func TestProjectNamesAndVisibility(t *testing.T) {
 	if _, err := s.Save(Project{Name: "bad\nkey", Title: "title"}); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
-	p := Project{Name: "Move", Title: "Colorado"}
+	if _, err := s.Save(Project{Name: "Move", Title: "Colorado", Color: "Unknown"}); err == nil {
+		t.Fatal("accepted an unknown color")
+	}
+	p := Project{Name: "Move", Title: "Colorado", Color: "Mint"}
 	saved, err := s.Save(p)
 	if err != nil {
 		t.Fatal(err)
@@ -23,7 +26,7 @@ func TestProjectNamesAndVisibility(t *testing.T) {
 		t.Fatal(visible, err)
 	}
 	all, err := s.List([]string{"move"}, true)
-	if err != nil || len(all) != 2 || all[0].ID != saved.ID || all[0].Title != "Colorado" {
+	if err != nil || len(all) != 2 || all[0].ID != saved.ID || all[0].Title != "Colorado" || all[0].Color != "Mint" {
 		t.Fatal(all, err)
 	}
 }

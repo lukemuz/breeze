@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, MoreHorizontal, Pencil, Repeat, Search, SquarePen, X } from 'lucide-react';
+import { Archive, MoreHorizontal, Pencil, Repeat, Settings, X } from 'lucide-react';
 import type { ChatThread } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import { followStatus } from '../lib/follow';
-import { chatTitle, visibleChats } from '../lib/notes';
+import { chatTitle } from '../lib/notes';
+import { FolderTree, type FolderNav } from './Folders';
 import { ChatArchives } from './ChatArchives';
 import { Menu } from './Menu';
 
@@ -14,16 +15,18 @@ export interface ChatListProps {
   onNew: () => void;
   onRename: (id: string, title: string) => Promise<boolean>;
   onArchive: (id: string) => void;
-  onOngoing: () => void;
+  nav: FolderNav;
+  hasDraft: (id: string) => boolean;
 }
 
 function Row({
   thread,
+  draft,
   active,
   onOpen,
   onRename,
   onArchive,
-}: { thread: ChatThread; active: boolean } & Omit<ChatListProps, 'threads' | 'active' | 'onNew' | 'onOngoing'>) {
+}: { thread: ChatThread; active: boolean; draft: boolean } & Omit<ChatListProps, 'threads' | 'active' | 'onNew' | 'nav' | 'hasDraft'>) {
   const [name, setName] = useState<string>();
   const title = chatTitle(thread);
   if (name !== undefined)
@@ -60,12 +63,11 @@ function Row({
         onClick={() => onOpen(thread.id)}
       >
         {thread.busy && <span role="img" aria-label="Working" className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />}
-        {!thread.busy && thread.unread && !active && <span role="img" aria-label="Unread" className="size-2 shrink-0 rounded-full bg-news" />}
-        <span
-          className={
-            'min-w-0 flex-1 truncate ' + (active ? 'text-strong' : thread.unread ? 'font-semibold text-strong' : 'text-soft')
-          }
-        >
+        {!thread.busy && thread.unread && !active && (
+          <span role="img" aria-label="Unread" className="size-2 shrink-0 rounded-full bg-news" />
+        )}
+        <span className={'min-w-0 flex-1 truncate ' + (active ? 'text-strong' : thread.unread ? 'font-semibold text-strong' : 'text-soft')}>
+          {draft && <span className="text-accent">Draft · </span>}
           {title}
         </span>
         {thread.asking && <span className="shrink-0 text-xs text-accent">Needs you</span>}
@@ -79,7 +81,9 @@ function Row({
             />
           </span>
         )}
-        {!thread.empty && <span className="shrink-0 text-xs text-faint">{relativeTime(thread.updated_at).replace(/^just | ago$/, '')}</span>}
+        {!thread.empty && (
+          <span className="shrink-0 text-xs text-faint">{relativeTime(thread.updated_at).replace(/^just | ago$/, '')}</span>
+        )}
       </button>
       {!thread.empty ? (
         <Menu
@@ -100,34 +104,32 @@ function Row({
 }
 
 export function ChatList(props: ChatListProps) {
-  const following = props.threads.filter((t) => t.follow).length;
-  const link = 'flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-sm text-soft hover:bg-hover lg:min-h-9';
+  const link = 'flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-dim hover:bg-hover';
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
-      <button type="button" className={link} onClick={props.onNew}>
-        <SquarePen size={16} className="text-dim" /> New chat
-      </button>
-      <a href="#search" className={link} title="Search chats (Ctrl or ⌘ + K)">
-        <Search size={16} className="text-faint" /> Search
-      </a>
-      {following > 0 && (
-        <button type="button" className={link} onClick={props.onOngoing}>
-          <Repeat size={16} className="text-faint" /> Ongoing <span className="ml-auto text-xs text-faint">{following}</span>
-        </button>
-      )}
-      <nav aria-label="Chats" className="mt-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto border-t border-line pt-2">
-        {visibleChats(props.threads, props.active).map((t) => (
-          <Row
-            key={t.id}
-            thread={t}
-            active={t.id === props.active}
-            onOpen={props.onOpen}
-            onRename={props.onRename}
-            onArchive={props.onArchive}
-          />
-        ))}
+    <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
+      <nav aria-label="Library and chats" className="min-h-0 flex-1 overflow-auto pt-1.5">
+        <FolderTree nav={props.nav} onNew={props.onNew} />
+        {props.threads
+          .filter((t) => !t.empty || props.hasDraft(t.id))
+          .map((t) => (
+            <Row
+              key={t.id}
+              thread={t}
+              draft={props.hasDraft(t.id)}
+              active={t.id === props.active}
+              onOpen={props.onOpen}
+              onRename={props.onRename}
+              onArchive={props.onArchive}
+            />
+          ))}
       </nav>
-      <ChatArchives className={link} onRestored={props.onOpen} />
+      <div className="mt-2 flex items-center justify-between border-t border-line pt-2">
+        <ChatArchives className={link} onRestored={props.onOpen} />
+        <button className={link} onClick={() => props.nav.section('settings')}>
+          <Settings size={15} />
+          Settings
+        </button>
+      </div>
     </div>
   );
 }
@@ -153,17 +155,17 @@ export function ChatDrawer({ open, onClose, ...props }: ChatListProps & { open: 
       onClick={(e) => {
         if (e.target === e.currentTarget || (e.target as HTMLElement).closest('a[href="#search"]')) onClose();
       }}
-      className="m-0 h-dvh max-h-none w-[min(20rem,85vw)] max-w-none border-r border-line bg-bar text-ink backdrop:bg-scrim xl:hidden"
+      className="m-0 h-dvh max-h-none w-[min(20rem,85vw)] max-w-none border-r border-line bg-bar text-ink backdrop:bg-scrim lg:hidden"
     >
       {open && (
         <div className="flex h-full flex-col pt-safe pb-safe">
           <div className="flex items-center justify-between px-4 pt-3">
-            <h2 className="font-semibold">Chats</h2>
+            <h2 className="font-semibold">Breeze</h2>
             <button type="button" aria-label="Close chats" className="rounded-lg p-2 hover:bg-hover" onClick={onClose}>
               <X size={18} />
             </button>
           </div>
-          <ChatList {...props} onOpen={then(props.onOpen)} onNew={then(props.onNew)} onOngoing={then(props.onOngoing)} />
+          <ChatList {...props} onOpen={then(props.onOpen)} onNew={then(props.onNew)} />
         </div>
       )}
     </dialog>

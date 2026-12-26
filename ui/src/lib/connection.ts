@@ -1,3 +1,4 @@
+import { clearWork } from './drafts';
 // Where the UI finds breezed and its token, in priority order:
 //  1. A link like http://127.0.0.1:8787/#token=... (printed by breezed) puts
 //     the token in the URL fragment, which is never sent to the server. We
@@ -48,6 +49,12 @@ export function resolveConnection(): Connection {
 
 export function saveConnection(url: string, token: string): void {
   const u = clean(url);
+  const old = localStorage.getItem(LS_TOKEN);
+  if (old && old !== token.trim()) {
+    clearWork(localStorage.getItem(LS_SERVER_URL) || defaultUrl());
+    localStorage.removeItem('breeze.push_id');
+    void window.caches?.delete('breeze-open');
+  }
   if (u) localStorage.setItem(LS_SERVER_URL, u);
   else localStorage.removeItem(LS_SERVER_URL);
   if (token.trim()) localStorage.setItem(LS_TOKEN, token.trim());

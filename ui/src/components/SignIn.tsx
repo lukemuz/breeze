@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Share, SquarePlus, Wind } from 'lucide-react';
+import { deviceName } from '../lib/device';
 import { BreezeClient } from '../lib/api';
 import type { Connection } from '../lib/connection';
 import { errorMessage } from '../lib/format';
@@ -74,7 +75,7 @@ export function SignIn({ connection, code, onToken }: { connection: Connection; 
           await new BreezeClient(connection.url, value).getState();
           return onToken(value);
         }
-        onToken((await new BreezeClient(connection.url, '').pair(value)).token);
+        onToken((await new BreezeClient(connection.url, '').pair(value,deviceName())).token);
       } catch (err) {
         const status = (err as { status?: number }).status;
         setProblem(

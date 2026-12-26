@@ -203,10 +203,10 @@ export function Agenda() {
           <button className={secondaryButton} onClick={() => setWeek(!week)}>
             {week ? 'List view' : 'Week view'}
           </button>
-          <Select size="small" value={project} className="max-w-40" onChange={(e) => setProject(e.target.value)} aria-label="Project">
-            <option value="">All projects</option>
+          <Select size="small" value={project} className="max-w-40" onChange={(e) => setProject(e.target.value)} aria-label="Folder">
+            <option value="">All folders</option>
             {projects.map((p) => (
-              <option key={p}>{p}</option>
+              <option key={p} value={p}>{w.folderTitle(p)}</option>
             ))}
           </Select>
           {week && (
@@ -274,7 +274,7 @@ export function Agenda() {
             );
           })}
         </div>
-        {!week && !tasks.length && <p className="py-10 text-center text-sm text-dim">Nothing to do{project ? ' in ' + project : ''}. Tasks from all your notes appear here.</p>}
+        {!week && !tasks.length && <p className="py-10 text-center text-sm text-dim">Nothing to do{project ? ' in ' + w.folderTitle(project) : ''}. Tasks from all your notes appear here.</p>}
         <button type="button" className="link text-xs" onClick={() => setShowDone(!showDone)}>
           {showDone ? 'Hide completed tasks' : 'Show completed tasks'}
         </button>

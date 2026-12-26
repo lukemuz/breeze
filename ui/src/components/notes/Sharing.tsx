@@ -13,8 +13,7 @@ export function SharingSelect({
   disabled?: boolean;
   hint?: boolean;
 }) {
-  // The local-model option only appears on notes that already use it.
-  const options = sharingOptions.filter((o) => o.id !== 'local' || value === 'local');
+  const options = sharingOptions;
   return (
     <div className="text-xs text-dim">
       <label className="flex flex-wrap items-center gap-x-2 gap-y-1">

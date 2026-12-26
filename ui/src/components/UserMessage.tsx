@@ -7,7 +7,6 @@ import { Remembered } from './Remembered';
 import { iconAction } from './ReplyActions';
 import { VersionSwitch } from './VersionSwitch';
 
-
 export function UserMessage({
   message,
   latest,
@@ -42,16 +41,14 @@ export function UserMessage({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === 'Escape') setText(undefined);
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !window.matchMedia('(pointer: coarse)').matches) {
               e.preventDefault();
               void save();
             }
           }}
         />
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {!latest && (
-            <span className="mr-auto text-xs text-dim">The chat continues from here. You can switch back to this version.</span>
-          )}
+          {!latest && <span className="mr-auto text-xs text-dim">The chat continues from here. You can switch back to this version.</span>}
           <button type="button" className={secondaryButton} onClick={() => setText(undefined)}>
             Cancel
           </button>
@@ -87,6 +84,20 @@ export function UserMessage({
           </div>
         )}
         {message.body && <div>{message.body}</div>}
+        {message.sources && (
+          <details className="text-xs text-dim">
+            <summary>Sources used</summary>
+            {Object.entries(message.sources).map(([key, rev]) => {
+              const n = key.startsWith('note:') ? w.notes.find((n) => n.id === key.slice(5)) : undefined;
+              return (
+                <div key={key} className="mt-1">
+                  {n?.title ?? (key.startsWith('file:') ? key.slice(5) : 'Document')} · {rev.slice(0, 8)}
+                  {n && n.revision !== rev ? ' · Updated since' : ''}
+                </div>
+              );
+            })}
+          </details>
+        )}
       </div>
       <div className="mt-0.5 flex items-center text-xs text-faint">
         <div className="flex focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
@@ -107,14 +118,7 @@ export function UserMessage({
           >
             {copied ? <Check size={15} className="text-good" /> : <Copy size={15} />}
           </button>
-          <button
-            type="button"
-            className={iconAction}
-            aria-label="Edit"
-            title="Edit"
-            disabled={busy}
-            onClick={() => setText(message.body)}
-          >
+          <button type="button" className={iconAction} aria-label="Edit" title="Edit" disabled={busy} onClick={() => setText(message.body)}>
             <Pencil size={15} />
           </button>
         </div>

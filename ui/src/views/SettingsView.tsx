@@ -76,8 +76,8 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
           />
           <span>
             <strong className="block text-sm font-medium text-ink">Generate a daily briefing for Today</strong>
-            Use this provider for a short summary of shared tasks and chats with news. Breeze checks for changes from 8 am
-            and when you open Today. Model usage applies. Private notes and local mail and calendar details stay on this device.
+            Use this provider for a short summary of shared tasks and chats with news. Breeze checks for changes from 8 am and when you open
+            Today. Model usage applies. Private notes and local mail and calendar details stay on this device.
             {s.provider === 'chatgpt' && !state.chatgpt?.background && (
               <span className="mt-1 block text-accent">This needs “Let Breeze use your plan while you’re away” above.</span>
             )}
@@ -241,10 +241,7 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
       </label>
       <div className="space-y-2.5">
         {state.workers.map((w) => (
-          <div
-            key={w.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-page p-3.5"
-          >
+          <div key={w.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-page p-3.5">
             <div>
               <div className="flex items-center gap-2">
                 <span className={`h-2 w-2 rounded-full ${w.installed ? 'bg-good' : 'bg-faint'}`} />
@@ -293,11 +290,7 @@ function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
                     </option>
                   ))}
               </Select>
-              <Select
-                value={w.mode}
-                onChange={(e) => save({ toggle_worker: { id: w.id, mode: e.target.value } })}
-                size="small"
-              >
+              <Select value={w.mode} onChange={(e) => save({ toggle_worker: { id: w.id, mode: e.target.value } })} size="small">
                 <option value="read-only">read-only</option>
                 <option value="plan">plan</option>
                 <option value="accept-edits">accept-edits</option>
@@ -339,9 +332,8 @@ function ConnectionSettings({ connection, onApply }: { connection: Connection; o
         <h2 className="text-base font-semibold text-ink">Breeze server</h2>
       </div>
       <p className="text-xs text-dim">
-        The address of your Breeze server and its token. The token is in{' '}
-        <code className="font-mono text-soft">~/.breeze/token</code> on the machine running breezed, and breezed prints a sign-in
-        link when it starts.
+        The address of your Breeze server and its token. The token is in <code className="font-mono text-soft">~/.breeze/token</code> on the
+        machine running breezed, and breezed prints a sign-in link when it starts.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <input
@@ -380,8 +372,8 @@ function VoiceSettings({ state, save }: { state: BreezeState; save: Save }) {
         <h2 className="text-base font-semibold text-ink">Voice input</h2>
       </div>
       <p className="text-xs text-dim">
-        Press the mic button or <kbd className="rounded bg-active px-1 py-0.5 font-mono text-xs">Alt+V</kbd> in Chat. Uses browser
-        speech recognition when available, or point to any OpenAI-compatible <code>/v1/audio/transcriptions</code> server (such as local{' '}
+        Press the mic button or <kbd className="rounded bg-active px-1 py-0.5 font-mono text-xs">Alt+V</kbd> in Chat. Uses browser speech
+        recognition when available, or point to any OpenAI-compatible <code>/v1/audio/transcriptions</code> server (such as local{' '}
         <code>whisper.cpp</code> or Faster-Whisper).
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -420,7 +412,11 @@ function VoiceSettings({ state, save }: { state: BreezeState; save: Save }) {
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         {v?.has_stt_api_key && (
-          <button type="button" onClick={() => save({ voice: { clear_stt_api_key: true } }, 'Voice key removed')} className={secondaryButton}>
+          <button
+            type="button"
+            onClick={() => save({ voice: { clear_stt_api_key: true } }, 'Voice key removed')}
+            className={secondaryButton}
+          >
             Remove key
           </button>
         )}
@@ -462,11 +458,7 @@ function SearchSettings({ state, save }: { state: BreezeState; save: Save }) {
       </div>
       <label className="block text-xs text-dim">
         Search with
-        <Select
-          className="mt-1"
-          value={mode}
-          onChange={(e) => void save({ search: { mode: e.target.value } }, 'Web search updated')}
-        >
+        <Select className="mt-1" value={mode} onChange={(e) => void save({ search: { mode: e.target.value } }, 'Web search updated')}>
           {searchModes.map((m) => (
             <option key={m.id} value={m.id} disabled={m.id === 'brave' && !saved}>
               {m.label}
@@ -503,7 +495,11 @@ function SearchSettings({ state, save }: { state: BreezeState; save: Save }) {
           />
         </label>
         {saved && (
-          <button type="button" className={secondaryButton} onClick={() => save({ search: { clear_brave_api_key: true } }, 'Brave key removed')}>
+          <button
+            type="button"
+            className={secondaryButton}
+            onClick={() => save({ search: { clear_brave_api_key: true } }, 'Brave key removed')}
+          >
             Remove key
           </button>
         )}
@@ -561,7 +557,15 @@ export function SettingsView({
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6">
       <div className="mx-auto max-w-3xl space-y-6">
-        {state ? (
+        {state?.device ? (
+          <>
+            <div className="text-sm">Signed in on {state.device}. Manage models, connections and devices on the desktop.</div>
+            <NotificationSettings state={state} save={save} />
+            <button className={secondaryButton} onClick={() => applyConnection(connection.url, '')}>
+              Sign out of Breeze
+            </button>
+          </>
+        ) : state ? (
           <>
             <ModelSettings key={`model-${state.settings.provider}`} state={state} save={save} />
             <SearchSettings state={state} save={save} />
@@ -579,7 +583,7 @@ export function SettingsView({
           <p className="text-sm text-dim">Connect to breezed to change settings.</p>
         )}
         <Appearance />
-        <ConnectionSettings connection={connection} onApply={applyConnection} />
+        {state && !state.device && <ConnectionSettings connection={connection} onApply={applyConnection} />}
       </div>
     </div>
   );

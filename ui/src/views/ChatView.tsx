@@ -1,3 +1,4 @@
+import type { useDraft } from '../lib/useDraft';
 import { useWorkspace } from '../lib/workspace';
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -11,12 +12,12 @@ import {
   Paperclip,
   Plus,
   Scale,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react';
 import type { ApprovalItem, AttachmentInput, ChatMessage, ModelChoice, NoteRef } from '../lib/api';
 import { ApprovalCard, JobCard, JobReportCard } from '../components/Cards';
+import { PaperPlane, Starters } from '../components/Welcome';
 import { Markdown } from '../components/Markdown';
 
 import { chatDefaults } from '../lib/connections';
@@ -204,6 +205,13 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
 export function ChatView({
   messages,
   composer,
+  folder,
+  ready,
+  workView,
+  hasTarget,
+  alongside,
+  contextBar,
+  drafts,
   setComposer,
   busy,
   draft,
@@ -218,6 +226,7 @@ export function ChatView({
   onEdit,
   notes,
   onNotes,
+  switching,
   onModel,
   onStop,
   onCancelJob,
@@ -226,6 +235,13 @@ export function ChatView({
 }: {
   messages: ChatMessage[];
   composer: string;
+  folder: string;
+  ready: boolean;
+  workView?: React.ReactNode;
+  hasTarget: boolean;
+  alongside: boolean;
+  contextBar: React.ReactNode;
+  drafts: ReturnType<typeof useDraft>;
   setComposer: (s: string) => void;
   busy: boolean;
   draft: string;
@@ -242,6 +258,7 @@ export function ChatView({
   onEdit: (id: string, text: string, tools: string[]) => Promise<boolean>;
   notes: NoteRef[];
   onNotes: (ids: string[]) => void;
+  switching: boolean;
   onModel: (model?: ModelChoice) => void;
   onStop: () => void;
   onCancelJob: (id: string) => void;
@@ -256,6 +273,12 @@ export function ChatView({
   const unconfigured =
     (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) || (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
+  }, [composer, alongside, !!workView]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pickingNotes, setPickingNotes] = useState(false);
   const [pickingModel, setPickingModel] = useState(false);
@@ -280,23 +303,23 @@ export function ChatView({
         w.notify(err instanceof Error ? err.message : 'Unsupported attachment');
       }
     }
-    if (added.length) setAttachments((cur) => [...cur, ...added].slice(0, MAX_ATTACHMENTS));
+    if (added.length) {
+      const next = [...attachments, ...added].slice(0, MAX_ATTACHMENTS);
+      setAttachments(next);
+      drafts.update({ files: next.map((a) => a.name) });
+    }
   };
   const send = async (overrideText?: string) => {
     const t = (overrideText ?? composer).trim();
     const pending = attachments;
-    if ((!t && !pending.length) || busy || unconfigured) return;
-    setComposer('');
-    setAttachments([]);
+    if (!ready || drafts.draft.pending || drafts.draft.recovered || (!t && !pending.length) || busy || unconfigured) return;
     const payload = pending.map(({ name, media_type, data }) => ({ name, media_type, data }));
     setSent((n) => n + 1);
-    if (!(await onSend(t, provider === 'mock' ? [] : tools, payload))) {
-      setComposer(t);
-      setAttachments(pending);
-    }
+    if (await onSend(t, provider === 'mock' ? [] : tools, payload)) setAttachments([]);
     composerRef.current?.focus();
   };
-  const empty = !messages.length && !busy;
+  const empty = !messages.length && !busy && !workView;
+  const welcome = empty && !hasTarget && !artifact && !notes.length && !approvals.length && !attachments.length;
   const { cards, reports, visible } = conversationJobs(messages, w.state?.jobs ?? []);
   const rows = conversationRows(visible);
   const surfaces = inlineSurfaces(rows);
@@ -310,10 +333,15 @@ export function ChatView({
     setSent((n) => n + 1);
     return onEdit(id, text, provider === 'mock' ? [] : tools);
   };
-  const saveNote = async (body: string) => {
-    const title = body.trim().split('\n')[0].replace(/^#+\s*/, '').replace(/[*_`]/g, '').slice(0, 60);
-    const n = await w.save({ body, title: title || 'Chat note', origin: 'assistant', access: 'private' });
-    if (n) w.openNote(n.id);
+  const saveNote = async (body: string, source_chat: string) => {
+    const title = body
+      .trim()
+      .split('\n')[0]
+      .replace(/^#+\s*/, '')
+      .replace(/[*_`]/g, '')
+      .slice(0, 60);
+    const n = await w.save({ body, title: title || 'Chat note', origin: 'assistant', access: 'general', project: folder, source_chat });
+    if (n) w.openNote(n.id, n.project);
   };
   const lastQuestion = messages.filter((m) => m.role === 'user').at(-1)?.id;
   const last = rows.at(-1);
@@ -346,131 +374,161 @@ export function ChatView({
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <ChatTranscript sent={sent} empty={empty}>
-            {empty && (
-              <div className="space-y-4 text-center">
-                <Sparkles size={26} className="mx-auto text-primary" />
-                <h1 className="text-3xl font-semibold tracking-tight text-strong sm:text-4xl">What’s on your mind?</h1>
-                {unconfigured ? (
-                  <button type="button" className="text-sm text-accent" onClick={w.settings}>
-                    Choose a model to start chatting →
-                  </button>
-                ) : (
-                  <p className="text-sm text-dim">
-                    {provider === 'mock'
-                      ? 'Demo mode · replies and checks are simulated.'
-                      : 'Think through a decision, look something up, or ask me to keep an eye on something.'}
-                  </p>
+        <div className="flex min-h-0 flex-1">
+          {workView}
+          {(!workView || alongside) && (
+            <div className={'flex min-w-0 ' + (workView ? 'w-[42%] shrink-0 border-l border-line' : 'flex-1')}>
+              <ChatTranscript sent={sent} empty={empty}>
+                {empty && (
+                  <div className="welcome text-center">
+                    <PaperPlane />
+                    <h1 className="display-title text-balance text-strong">{folder ? w.folderTitle(folder) : 'What’s on your mind?'}</h1>
+                    {unconfigured ? (
+                      <button type="button" className="mt-3 text-sm font-medium text-accent" onClick={w.settings}>
+                        Choose a model to start chatting →
+                      </button>
+                    ) : provider === 'mock' ? (
+                      <p className="mt-2 text-xs text-dim">Demo mode · Replies are simulated</p>
+                    ) : null}
+                  </div>
                 )}
-              </div>
-            )}
-            {rows.map((m, idx) => {
-              const turnSurfaces = surfaces.get(idx);
-              if (Array.isArray(m)) {
-                const calls = m.filter((call) => !cards.has(call.id) && !hasReceipt(call, receipts));
-                const saved = m.flatMap((call) => call.saved ?? []);
-                if (!calls.length && !saved.length && !turnSurfaces && !m.some((call) => cards.has(call.id))) return null;
-                return (
-                  <div key={m[0].id} className="space-y-3">
-                    {calls.length > 0 && <Activity calls={calls} />}
-                    {saved.length > 0 && <Saved changes={saved} />}
-                    {m.map((call) => {
-                      const job = cards.get(call.id);
-                      return job && <JobCard key={job.id} job={job} compact onCancel={onCancelJob} />;
-                    })}
-                    {turnSurfaces && (
-                      <ChatSurfaces
-                        surfaces={turnSurfaces}
-                        openArtifact={openArtifact}
-                        onOpenToday={onOpenToday}
+                {rows.map((m, idx) => {
+                  const turnSurfaces = surfaces.get(idx);
+                  if (Array.isArray(m)) {
+                    const calls = m.filter((call) => !cards.has(call.id) && !hasReceipt(call, receipts));
+                    const saved = m.flatMap((call) => call.saved ?? []);
+                    if (!calls.length && !saved.length && !turnSurfaces && !m.some((call) => cards.has(call.id))) return null;
+                    return (
+                      <div key={m[0].id} className="space-y-3">
+                        {calls.length > 0 && <Activity calls={calls} />}
+                        {saved.length > 0 && <Saved changes={saved} />}
+                        {m.map((call) => {
+                          const job = cards.get(call.id);
+                          return job && <JobCard key={job.id} job={job} compact onCancel={onCancelJob} />;
+                        })}
+                        {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
+                      </div>
+                    );
+                  }
+                  if (m.role === 'wake') return <WakeDivider key={m.id} at={m.created_at} />;
+                  if (m.role === 'user')
+                    return (
+                      <UserMessage
+                        key={m.id}
+                        message={m}
+                        latest={m.id === lastQuestion}
+                        busy={busy || unconfigured || !ready}
+                        onEdit={(text) => edit(m.id, text)}
                       />
+                    );
+                  const report = reports.get(m.id);
+                  const reply = (
+                    <div className="min-w-0">
+                      <Markdown content={report?.body ?? m.body} />
+                      <ReplyActions
+                        message={m}
+                        versions={answers.get(m.id)}
+                        latest={!report && !woke && !m.saved && idx === rows.length - 1}
+                        busy={busy || unconfigured || !ready}
+                        onRetry={retry}
+                      >
+                        <Menu
+                          label="Save this reply"
+                          className={iconAction}
+                          items={[
+                            { label: 'Save as a note', icon: NotebookText, onSelect: () => void saveNote(m.body, m.id) },
+                            {
+                              label: folder ? 'Save as a decision' : 'Edit before saving',
+                              icon: Scale,
+                              onSelect: () => w.decision(m.body, m.id),
+                            },
+                          ]}
+                        >
+                          <Bookmark size={15} />
+                        </Menu>
+                      </ReplyActions>
+                      {m.remembered && <Remembered changes={m.remembered} />}
+                      {m.saved && <Saved changes={m.saved} />}
+                      {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
+                    </div>
+                  );
+                  return (
+                    <div key={m.id} className="space-y-3">
+                      {report ? <JobReportCard report={report}>{reply}</JobReportCard> : reply}
+                      {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
+                    </div>
+                  );
+                })}
+
+                {unanswered && (
+                  <div className="flex items-center justify-end gap-x-2 text-xs text-dim">
+                    <span>No reply yet. Check for completed actions before retrying.</span>
+                    <RetryMenu busy={busy || unconfigured || !ready} onRetry={retry} />
+                  </div>
+                )}
+
+                {(busy || draft || activity) && (
+                  <div className="min-w-0">
+                    {draft ? (
+                      <>
+                        <Markdown content={draft} />
+                        <span className="inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
+                      </>
+                    ) : (
+                      <div className="inline-flex items-center gap-2 text-sm text-dim">
+                        <Loader2 size={15} className="animate-spin text-faint" />
+                        <span>{activity || 'Thinking…'}</span>
+                        {elapsedSec > 0 && <span className="text-faint tabular-nums">{elapsedSec}s</span>}
+                      </div>
                     )}
                   </div>
-                );
-              }
-              if (m.role === 'wake') return <WakeDivider key={m.id} at={m.created_at} />;
-              if (m.role === 'user')
-                return <UserMessage key={m.id} message={m} latest={m.id === lastQuestion} busy={busy || unconfigured} onEdit={(text) => edit(m.id, text)} />;
-              const report = reports.get(m.id);
-              const reply = (
-                <div className="min-w-0">
-                  <Markdown content={report?.body ?? m.body} />
-                  <ReplyActions
-                    message={m}
-                    versions={answers.get(m.id)}
-                    latest={!report && !woke && !m.saved && idx === rows.length - 1}
-                    busy={busy || unconfigured}
-                    onRetry={retry}
-                  >
-                    <Menu
-                      label="Save this reply"
-                      className={iconAction}
-                      items={[
-                        { label: 'Save as a note', icon: NotebookText, onSelect: () => void saveNote(m.body) },
-                        { label: 'Save as a decision', icon: Scale, onSelect: () => w.decision(m.body) },
-                      ]}
-                    >
-                      <Bookmark size={15} />
-                    </Menu>
-                  </ReplyActions>
-                  {m.remembered && <Remembered changes={m.remembered} />}
-                  {m.saved && <Saved changes={m.saved} />}
-                  {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
-                </div>
-              );
-              return (
-                <div key={m.id} className="space-y-3">
-                  {report ? (
-                    <JobReportCard report={report}>{reply}</JobReportCard>
-                  ) : (
-                    reply
-                  )}
-                  {turnSurfaces && (
-                    <ChatSurfaces
-                      surfaces={turnSurfaces}
-                      openArtifact={openArtifact}
-                      onOpenToday={onOpenToday}
-                    />
-                  )}
-                </div>
-              );
-            })}
-
-            {unanswered && (
-              <div className="flex items-center justify-end gap-x-2 text-xs text-dim">
-                <span>No reply yet.</span>
-                <RetryMenu busy={busy || unconfigured} onRetry={retry} />
-              </div>
-            )}
-
-            {(busy || draft || activity) && (
-              <div className="min-w-0">
-                {draft ? (
-                  <>
-                    <Markdown content={draft} />
-                    <span className="inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
-                  </>
-                ) : (
-                  <div className="inline-flex items-center gap-2 text-sm text-dim">
-                    <Loader2 size={15} className="animate-spin text-faint" />
-                    <span>{activity || 'Thinking…'}</span>
-                    {elapsedSec > 0 && <span className="text-faint tabular-nums">{elapsedSec}s</span>}
-                  </div>
                 )}
-              </div>
-            )}
-        </ChatTranscript>
+              </ChatTranscript>
+            </div>
+          )}
+        </div>
 
-        <div
-          className={
-            'max-h-[70%] shrink-0 overflow-y-auto bg-page px-3 pt-1 pb-3 sm:px-4 ' +
-            (empty ? 'mb-[24dvh]' : 'pb-safe')
-          }
-        >
+        <div className={'max-h-[70%] shrink-0 overflow-y-auto px-3 pt-1 pb-safe sm:px-5 ' + (welcome ? 'welcome-composer' : '')}>
           <div className="mx-auto max-w-3xl space-y-3">
             {approvals.map((a) => (
               <ApprovalCard key={a.id} item={a} busy={approvalBusy} onResolve={onResolveApproval} />
             ))}
+            {drafts.failed && ready && (
+              <p role="alert" className="text-xs text-danger">
+                Could not save the draft on this device. Keep this page open.
+              </p>
+            )}
+            {drafts.checking && ready && (
+              <p role="status" className="text-xs text-dim">
+                Checking delivery…
+              </p>
+            )}
+            {drafts.draft.recovered && (
+              <div className="text-sm text-dim">
+                A previous message was not delivered.{' '}
+                <button
+                  className="link"
+                  onClick={() =>
+                    drafts.update({
+                      text: [drafts.draft.recovered?.text, composer].filter(Boolean).join('\n'),
+                      files: drafts.draft.recovered?.files,
+                      recovered: undefined,
+                    })
+                  }
+                >
+                  Add it to this draft
+                </button>
+              </div>
+            )}
+            {!!drafts.draft.files?.length && !attachments.length && (
+              <p className="text-xs text-accent">
+                Please reattach {drafts.draft.files.join(', ')}.{' '}
+                <button className="link" onClick={() => drafts.update({ files: [] })}>
+                  Dismiss
+                </button>
+              </p>
+            )}
+            {!welcome && contextBar}
             <AttachedNotes notes={notes} onChange={onNotes} />
             <NotePicker open={pickingNotes} onClose={() => setPickingNotes(false)} attached={notes.map((n) => n.id)} onChange={onNotes} />
             {!!attachments.length && (
@@ -489,7 +547,11 @@ export function ChatView({
                     <button
                       type="button"
                       aria-label={`Remove ${att.name}`}
-                      onClick={() => setAttachments((cur) => cur.filter((_, idx) => idx !== i))}
+                      onClick={() => {
+                        const next = attachments.filter((_, idx) => idx !== i);
+                        setAttachments(next);
+                        drafts.update({ files: next.map((a) => a.name) });
+                      }}
                       className="rounded p-0.5 text-faint hover:bg-hover hover:text-ink"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -509,10 +571,10 @@ export function ChatView({
                 e.target.value = '';
               }}
             />
-            <div className="rounded-2xl border border-edge bg-surface p-1.5 transition focus-within:border-primary/60">
+            <div className="composer rounded-[1.4rem] border border-edge bg-surface p-2 transition focus-within:border-primary/70">
               <textarea
                 ref={composerRef}
-                rows={Math.min(6, Math.max(1, composer.split('\n').length))}
+                rows={welcome ? 2 : 1}
                 value={composer}
                 onChange={(e) => setComposer(e.target.value)}
                 onPaste={(e) => {
@@ -530,14 +592,14 @@ export function ChatView({
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing) return;
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === 'Enter' && !e.shiftKey && (!window.matchMedia('(pointer: coarse)').matches || e.ctrlKey || e.metaKey)) {
                     e.preventDefault();
                     void send();
                   }
                 }}
                 placeholder={artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…'}
                 aria-label="Message Breeze"
-                className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-[15px] text-ink placeholder:text-faint focus:outline-none"
+                className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base sm:text-[15px] text-ink placeholder:text-faint focus:outline-none"
               />
               <div className="flex items-center gap-0.5">
                 <Menu
@@ -556,26 +618,28 @@ export function ChatView({
                 >
                   <Plus className="h-5 w-5" />
                 </Menu>
-                {provider !== 'mock' && (
+                {model && provider !== 'mock' && (
                   <button
                     type="button"
                     aria-label={'Change model. Now using ' + modelName(model)}
                     title="Change model"
+                    disabled={switching}
                     className="inline-flex h-9 min-w-0 items-center gap-1 rounded-xl px-2 text-xs text-dim hover:bg-hover hover:text-ink"
                     onClick={() => setPickingModel(true)}
                   >
-                    <span className="truncate">{modelName(model) || 'Choose a model'}</span>
+                    <span className="truncate">{switching ? 'Switching…' : modelName(model) || 'Choose a model'}</span>
                     <ChevronDown size={13} className="shrink-0" />
                   </button>
                 )}
                 {provider !== 'mock' && <ToolPicker disabled={busy} value={tools} change={setTools} />}
                 <span className="flex-1" />
+                {welcome && contextBar}
                 {!busy && (
                   <VoiceButton
-                    disabled={busy || unconfigured}
+                    disabled={busy || unconfigured || !ready}
                     onTranscript={(text, autoSend) => {
                       const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
-                      if (autoSend) void send(combined);
+                      if (autoSend && ready && !navigator.maxTouchPoints) void send(combined);
                       else {
                         setComposer(combined);
                         composerRef.current?.focus();
@@ -595,16 +659,33 @@ export function ChatView({
                 ) : (
                   <button
                     type="button"
-                    disabled={(!composer.trim() && !attachments.length) || unconfigured}
+                    disabled={
+                      !ready ||
+                      !!drafts.draft.pending ||
+                      !!drafts.draft.recovered ||
+                      (!composer.trim() && !attachments.length) ||
+                      unconfigured
+                    }
                     onClick={() => void send()}
                     aria-label="Send message"
-                    className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary transition hover:bg-primary-hover disabled:bg-active disabled:text-faint"
+                    className="send-button ml-1 flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary transition hover:bg-primary-hover disabled:bg-active disabled:text-faint"
                   >
                     <ArrowUp className="h-4 w-4 stroke-[2.5]" />
                   </button>
                 )}
               </div>
             </div>
+            {welcome && !unconfigured && ready && (
+              <div className={composer ? 'invisible pointer-events-none' : ''}>
+                <Starters
+                  folder={!!folder}
+                  pick={(text) => {
+                    setComposer(text);
+                    composerRef.current?.focus();
+                  }}
+                />
+              </div>
+            )}
             <ModelSheet
               open={pickingModel}
               onClose={() => setPickingModel(false)}
@@ -613,7 +694,7 @@ export function ChatView({
               onPick={onModel}
               onReset={model && !model.default ? () => onModel() : undefined}
             />
-            {usingPlan && (
+            {usingPlan && !(welcome && unconfigured) && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
                 {unconfigured ? (
                   <button type="button" className="text-accent" onClick={w.settings}>

@@ -1,4 +1,4 @@
-import { Loader2, Wind } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import type { BreezeState } from '../lib/api';
 import { chatTitle } from '../lib/notes';
 import { JobCard } from './Cards';
@@ -9,7 +9,7 @@ export function BackgroundWork({ state, cancelJob }: { state: BreezeState | null
   const checks = (state?.threads ?? []).filter((t) => t.follow?.checking);
   const jobs = (state?.jobs ?? []).filter((j) => j.status === 'running');
   const count = checks.length + jobs.length;
-  if (!count) return <Wind className="size-6 shrink-0 text-primary" />;
+  if (!count) return null;
   return (
     <>
       <button

@@ -133,44 +133,48 @@ export function NotificationSettings({ state, save }: { state: BreezeState; save
           </div>
         ))}
       </div>
-      <form
-        className="flex flex-wrap items-end gap-x-3 gap-y-4 border-t border-line pt-4 text-xs text-dim"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save({ notify: { quiet_start: quietStart, quiet_end: quietEnd } }, 'Quiet hours saved');
-        }}
-      >
-        <label className="block min-w-0 flex-1 sm:flex-none">
-          Quiet from
-          <input type="time" className={`${inputClass} mt-1`} value={quietStart} onChange={(e) => setQuietStart(e.target.value)} />
-        </label>
-        <label className="block min-w-0 flex-1 sm:flex-none">
-          until
-          <input type="time" className={`${inputClass} mt-1`} value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
-        </label>
-        {(quietStart !== n.quiet_start || quietEnd !== n.quiet_end) && <button className={`${primaryButton} mb-0.5`}>Save</button>}
-        <p className="w-full text-faint">Only things that need you get through during quiet hours.</p>
-      </form>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <label className="flex items-center gap-2 text-xs text-soft">
-          <input
-            type="checkbox"
-            checked={n.include_details}
-            onChange={(e) => void save({ notify: { include_details: e.target.checked } }, 'Notifications saved')}
-          />
-          Show what Breeze found, not only the title
-        </label>
-        {devices.length > 0 && (
-          <button
-            type="button"
-            className={secondaryButton}
-            disabled={busy}
-            onClick={() => void run(() => client.testNotify(), 'Test sent')}
+      {!state.device && (
+        <>
+          <form
+            className="flex flex-wrap items-end gap-x-3 gap-y-4 border-t border-line pt-4 text-xs text-dim"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save({ notify: { quiet_start: quietStart, quiet_end: quietEnd } }, 'Quiet hours saved');
+            }}
           >
-            Send a test
-          </button>
-        )}
-      </div>
+            <label className="block min-w-0 flex-1 sm:flex-none">
+              Quiet from
+              <input type="time" className={`${inputClass} mt-1`} value={quietStart} onChange={(e) => setQuietStart(e.target.value)} />
+            </label>
+            <label className="block min-w-0 flex-1 sm:flex-none">
+              until
+              <input type="time" className={`${inputClass} mt-1`} value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
+            </label>
+            {(quietStart !== n.quiet_start || quietEnd !== n.quiet_end) && <button className={`${primaryButton} mb-0.5`}>Save</button>}
+            <p className="w-full text-faint">Only things that need you get through during quiet hours.</p>
+          </form>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs text-soft">
+              <input
+                type="checkbox"
+                checked={n.include_details}
+                onChange={(e) => void save({ notify: { include_details: e.target.checked } }, 'Notifications saved')}
+              />
+              Show chat titles and message details
+            </label>
+            {devices.length > 0 && (
+              <button
+                type="button"
+                className={secondaryButton}
+                disabled={busy}
+                onClick={() => void run(() => client.testNotify(), 'Test sent')}
+              >
+                Send a test
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </section>
   );
 }

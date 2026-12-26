@@ -10,7 +10,24 @@ export interface AttachmentInput {
   data: string;
 }
 
+export interface Work {
+  diff?: boolean;
+  references: Record<string, string>;
+  folder: string;
+  note?: string;
+  file?: string;
+  revision?: string;
+  destination: ModelChoice;
+  shared?: boolean;
+}
+export interface Preview {
+  diff?: string;
+  entries?: { name: string; dir: boolean }[];
+  text?: string;
+  revision?: string;
+}
 export interface ChatThread {
+  folder?: string;
   id: string;
   title: string;
   preview?: string;
@@ -26,6 +43,7 @@ export interface ChatThread {
 
 /** What Breeze keeps doing in a chat on its own. */
 export interface ChatFollow {
+  model?: ModelChoice;
   what: string;
   since: string;
   /** Missing while paused or waiting for the user. */
@@ -101,6 +119,7 @@ export interface PushDevice {
 }
 
 export interface PhoneSetup {
+  sessions?: PushDevice[];
   setup: 'install' | 'signin' | 'serve' | 'ready';
   address: string;
   port: string;
@@ -124,6 +143,7 @@ export interface SavedChange {
 }
 
 export interface ChatMessage {
+  sources?: Record<string, string>;
   model?: ModelChoice;
   /** Wordings of this user message, and the answers it received. */
   versions?: MessageVersions;
@@ -174,6 +194,10 @@ export interface InboxItem {
 }
 
 export interface Project {
+  color?: string;
+  root?: string;
+  pinned?: boolean;
+  linked?: boolean;
   id: string;
   name: string;
   title: string;
@@ -183,6 +207,7 @@ export interface Project {
 export type NoteAccess = 'private' | 'local' | 'selected' | 'general' | 'always';
 export type Task = { line: number; text: string; due?: string; done: boolean };
 export type Note = {
+  editor?: string;
   source_chat?: string;
   archived?: boolean;
   id: string;
@@ -328,6 +353,7 @@ export interface MemoryDoc {
 }
 
 export interface ArtifactMeta {
+  folder?: string;
   slug: string;
   title: string;
   description: string;
@@ -375,6 +401,8 @@ export interface PublicSettings {
 }
 
 export interface BreezeState {
+  device?: string;
+  desktop?: { session: string; note?: string };
   chatgpt?: ChatGPTState;
   connections?: ServiceConnection[];
   mcp?: MCPServer[];
@@ -403,6 +431,7 @@ export interface BreezeState {
 }
 
 export interface WireEvent {
+  position?: number;
   type:
     | 'connected'
     | 'token'
@@ -438,8 +467,18 @@ export class BreezeClient {
     const headers: Record<string, string> = { ...(init?.headers as Record<string, string> | undefined) };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
     if (init?.body) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
-    const data = await res.json().catch(() => ({}));
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      signal:
+        path.startsWith('/api/state') || path === '/api/chat' || path === '/api/chat/delivery' || path === '/api/chat/model'
+          ? AbortSignal.timeout(15000)
+          : undefined,
+      ...init,
+      headers,
+    });
+    const data = await res.json().catch(() => {
+      if (res.ok) throw new Error('Incomplete response');
+      return {};
+    });
     if (!res.ok) {
       const err = new Error(data?.error || `HTTP ${res.status}`) as Error & { status?: number };
       err.status = res.status;
@@ -457,6 +496,9 @@ export class BreezeClient {
     return `${wsBase}/api/events?token=${encodeURIComponent(this.token)}`;
   }
 
+  desktopView(session: string, note?: string) {
+    return this.post('/api/desktop-view', { session, note });
+  }
   getState(session = MAIN_SESSION): Promise<BreezeState> {
     return this.request('/api/state?session=' + encodeURIComponent(session));
   }
@@ -469,8 +511,12 @@ export class BreezeClient {
     attachments: AttachmentInput[] = [],
     /** The artifact the user has been looking at in this chat. */
     artifact = '',
+    request_id?: string,
+    work?: Work,
   ): Promise<{ ok: boolean; error?: string }> {
     return this.post('/api/chat', {
+      request_id,
+      work,
       session_id: session,
       message,
       mcp,
@@ -479,8 +525,8 @@ export class BreezeClient {
       sync: false,
     });
   }
-  retryChat(session: string, mcp: string[], model?: ModelChoice, artifact = ''): Promise<{ ok: boolean }> {
-    return this.post('/api/chat/retry', { session_id: session, mcp, artifact, ...model });
+  retryChat(session: string, mcp: string[], model?: ModelChoice, artifact = '', work?: Work): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/retry', { session_id: session, mcp, artifact, work, ...model });
   }
   setChatModel(session: string, model?: ModelChoice): Promise<{ ok: boolean }> {
     return this.post('/api/chat/model', { session_id: session, ...model });
@@ -494,14 +540,29 @@ export class BreezeClient {
   showVersion(session: string, message: string): Promise<{ ok: boolean }> {
     return this.post('/api/chat/version', { session_id: session, message_id: message });
   }
-  createThread(title = '', note_ids: string[] = []): Promise<{ ok: boolean; thread: ChatThread }> {
-    return this.post('/api/chat/threads', { title, note_ids });
+  delivery(session: string, id: string): Promise<{ status: 'unsent' | 'accepted' | 'interrupted' | 'complete' }> {
+    return this.post('/api/chat/delivery', { session, id });
+  }
+  directories(path: string): Promise<{ path: string; parent: string; selectable: boolean; entries: { name: string; path: string }[] }> {
+    return this.post('/api/directories', { path });
+  }
+  fileChat(session: string, folder: string): Promise<unknown> {
+    return this.post('/api/chat/folder', { session, folder });
+  }
+  preview(folder: string, path: string, diff = false): Promise<Preview> {
+    return this.request('/api/folder/preview?' + new URLSearchParams({ folder, path, diff: String(diff) }));
+  }
+  revoke(id: string): Promise<unknown> {
+    return this.request('/api/phone/devices/' + encodeURIComponent(id), { method: 'DELETE' });
+  }
+  createThread(title = '', note_ids: string[] = [], folder = ''): Promise<{ ok: boolean; thread: ChatThread }> {
+    return this.post('/api/chat/threads', { title, note_ids, folder });
   }
   renameThread(id: string, title: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
   }
-  editChat(session: string, message: string, text: string, mcp: string[], artifact = ''): Promise<{ ok: boolean }> {
-    return this.post('/api/chat/edit', { session_id: session, message_id: message, text, mcp, artifact });
+  editChat(session: string, message: string, text: string, mcp: string[], artifact = '', work?: Work): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/edit', { session_id: session, message_id: message, text, mcp, artifact, work });
   }
   setChatNotes(session: string, note_ids: string[]): Promise<{ ok: boolean }> {
     return this.post('/api/chat/notes', { session_id: session, note_ids });
@@ -531,8 +592,10 @@ export class BreezeClient {
   }
 
   searchConversations(query: string, from: string, to: string, offset: number, signal: AbortSignal) {
-    return this.request<{hits: ConversationHit[]; next_offset?: number}>('/api/chat/search', {
-      method: 'POST', body: JSON.stringify({ query, from, to, offset }), signal,
+    return this.request<{ hits: ConversationHit[]; next_offset?: number }>('/api/chat/search', {
+      method: 'POST',
+      body: JSON.stringify({ query, from, to, offset }),
+      signal,
     });
   }
   conversation(ref: string, signal: AbortSignal) {
@@ -559,8 +622,8 @@ export class BreezeClient {
     return this.post('/api/phone/code');
   }
   /** Needs no token. Trades a code from another device for one. */
-  pair(code: string): Promise<{ token: string }> {
-    return this.post('/api/pair', { code });
+  pair(code: string, name = ''): Promise<{ token: string }> {
+    return this.post('/api/pair', { code, name });
   }
   addPush(name: string, subscription: PushSubscriptionJSON): Promise<PushDevice> {
     return this.post('/api/push', { name, subscription });

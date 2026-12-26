@@ -42,7 +42,7 @@ export function OngoingView({
             <FollowControls chat={t.id} follow={t.follow!} />
           </section>
         ))}
-        {(jobs.length > 0 || workers.some((v) => v.enabled && v.installed)) && (
+        {!w.state?.device && (jobs.length > 0 || workers.some((v) => v.enabled && v.installed)) && (
           <details className="pt-4">
             <summary className="cursor-pointer py-2 text-sm text-dim hover:text-ink">Coding CLI jobs ({jobs.length})</summary>
             <div className="pt-2">

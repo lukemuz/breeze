@@ -29,7 +29,7 @@ function InlineChecklistCard({ note }: { note: Note }) {
         <div className="min-w-0">
           <h3 className="truncate text-sm font-semibold text-ink">{noteTitle(note)}</h3>
           <p className="text-xs text-faint">
-            {doneCount} of {note.tasks.length} done{note.project ? ` · ${note.project}` : ''}
+            {doneCount} of {note.tasks.length} done{note.project ? ` · ${w.folderTitle(note.project)}` : ''}
           </p>
         </div>
         <button type="button" onClick={() => w.openNote(note.id)} className="shrink-0 text-xs link">

@@ -89,7 +89,7 @@ export function Markdown({ content, tasks, onToggle }: { content: string; tasks?
             const task = byLine.get((node?.position?.start.line ?? 0) - 1);
             if (!task || !onToggle || !className?.includes('task-list-item')) return <li className="leading-7">{children}</li>;
             return (
-              <li className="relative ml-1 list-none leading-7 [&>input:disabled]:hidden [&>p>input:disabled]:hidden">
+              <li className="task-row relative ml-1 list-none leading-7 [&>input:disabled]:hidden [&>p>input:disabled]:hidden">
                 <input
                   aria-label={task.text}
                   className="absolute top-[0.3rem] -left-6"
