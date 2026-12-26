@@ -42,8 +42,8 @@ type signInNotice struct {
 }
 
 func (n signInNotice) Write(b []byte) (int, error) {
-	if bytes.Contains(b, []byte("Authentication required")) {
-		n.cancel(errors.New("open Antigravity on the host, run agy login and retry this message"))
+	if bytes.Contains(bytes.ToLower(b), []byte("authentication required")) {
+		n.cancel(errors.New("run agy login on the host computer, then retry this message"))
 	}
 	return len(b), nil
 }
@@ -109,9 +109,9 @@ func (a *ChatAgent) Turn(ctx context.Context, dir, resume, prompt string, stream
 		if size > 32<<20 {
 			break
 		}
-		if a.provider == config.ProviderAntigravity && bytes.HasPrefix(scanner.Bytes(), []byte("Authentication required")) {
+		if a.provider == config.ProviderAntigravity && !bytes.HasPrefix(scanner.Bytes(), []byte("{")) {
 			_, _ = (signInNotice{stop}).Write(scanner.Bytes())
-			break
+			continue
 		}
 		result.event(a.provider, scanner.Bytes(), stream)
 	}

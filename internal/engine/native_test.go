@@ -23,7 +23,7 @@ printf '%s\n' "$@" > "$TEST_ROOT/args"
 printf '%s\n' "$PWD" > "$TEST_ROOT/dir"
 /bin/cat > "$TEST_ROOT/input"
 if test -f "$TEST_ROOT/hang"; then exec /bin/sleep 60; fi
-if test -f "$TEST_ROOT/error"; then echo "private diagnostic" >&2; exit 1; fi
+if test -f "$TEST_ROOT/error"; then echo "Error: authentication required. private diagnostic" >&2; exit 1; fi
 case "$0" in
   *claude)
     echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude answer"}}}'
@@ -197,7 +197,7 @@ func TestNativeHandoffAndStop(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "error"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.SendMessage(ctx, MainSession, "fail"); err == nil || strings.Contains(err.Error(), "private diagnostic") {
+	if _, err := e.SendMessage(ctx, MainSession, "fail"); err == nil || !strings.Contains(err.Error(), "agy login") || strings.Contains(err.Error(), "private diagnostic") {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "hang"), nil, 0600); err != nil {
