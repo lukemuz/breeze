@@ -1,5 +1,6 @@
 import { ChatGPTSettings } from '../components/ChatGPT';
 import { Connections } from '../components/Connections';
+import { ModelSheet } from '../components/ModelPicker';
 import { Accounts } from '../components/Accounts';
 import { agentHint, agentLimits, agentSetup, installedAgents, isAgent } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
@@ -24,6 +25,8 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
   const [localModel, setLocalModel] = useState(s.local_model);
   const [name, setName] = useState(s.companion_name);
   const agents = installedAgents(state.workers);
+  const [picker, setPicker] = useState('');
+  const selectedAgent = agents.find((w) => w.id === picker);
   const providers = [
     { id: 'chatgpt', label: 'ChatGPT', sub: 'Use your plan' },
     { id: 'local', label: 'Local', sub: 'On your computer' },
@@ -34,13 +37,6 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
       <div className="flex items-center gap-2">
         <Cpu className="h-4 w-4 text-dim" />
         <h2 className="text-base font-semibold text-ink">Model</h2>
-        <button
-          type="button"
-          className={'ml-auto text-xs ' + (s.provider === 'mock' ? 'text-ink' : 'text-dim hover:text-ink')}
-          onClick={() => save({ provider: 'mock' }, 'Switched to Demo')}
-        >
-          {s.provider === 'mock' ? 'Demo mode · scripted replies' : 'Try Demo'}
-        </button>
       </div>
       <div className="grid grid-cols-3 gap-2">
         {providers.map((p) => {
@@ -78,7 +74,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
                   <span>
                     Show {w.name} in chat
                     <span className="block text-xs text-dim">
-                      Choose {w.id === 'agy' ? 'Gemini or another model' : 'your model'} in <code>{w.binary}</code>.
+                      {w.chat ? 'Switch models in the chat box or type /model.' : 'Enable to choose a model.'}
                     </span>
                   </span>
                 </label>
@@ -90,10 +86,25 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
                 >
                   {active ? 'Default' : 'Make default'}
                 </button>
+                {w.chat && (
+                  <button type="button" className={secondaryButton + ' max-w-full'} onClick={() => setPicker(w.id)}>
+                    <span className="truncate">{w.name} model · {w.chat_model === 'default' ? 'CLI default' : w.chat_model}</span>
+                  </button>
+                )}
               </div>
             );
           })}
         </div>
+      )}
+      {selectedAgent && (
+        <ModelSheet
+          open
+          agent={selectedAgent.id}
+          title={selectedAgent.name + ' default model'}
+          current={{ provider: selectedAgent.id, model: selectedAgent.chat_model || 'default' }}
+          onClose={() => setPicker('')}
+          onPick={(m) => void save({ toggle_worker: { id: m.provider, chat_model: m.model } }, 'Default model updated')}
+        />
       )}
       {isAgent(s.provider) && !agents.some((w) => w.id === s.provider && w.chat) && (
         <p className="text-accent">Your default agent is unavailable. Enable it or choose a different default.</p>
@@ -108,7 +119,7 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
             <ChatGPTSettings plan={state.chatgpt} selected={false} />
           </details>
         ))}
-      {s.provider !== 'mock' && !isAgent(s.provider) && (
+      {s.provider && !isAgent(s.provider) && (
         <label className="flex cursor-pointer items-start gap-3 border-t border-line pt-4 text-xs leading-relaxed text-dim">
           <input
             type="checkbox"

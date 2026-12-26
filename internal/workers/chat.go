@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/lukemuz/breeze/internal/config"
 )
@@ -28,7 +29,12 @@ func (m *Manager) ChatAgent(s config.Settings) (*ChatAgent, error) {
 		if p.IsCLI() && w.ID == string(p) && w.Installed && w.Enabled && w.Chat {
 			path, err := exec.LookPath(w.Binary)
 			if err == nil && path == w.BinaryPath {
-				return &ChatAgent{w.Name, path, p, s.Workers[w.ID]}, nil
+				cfg := s.Workers[w.ID]
+				cfg.Model = cfg.EffectiveChatModel()
+				if cfg.Model == "default" {
+					cfg.Model = ""
+				}
+				return &ChatAgent{w.Name, path, p, cfg}, nil
 			}
 		}
 	}
@@ -177,4 +183,69 @@ func (r *chatResult) event(p config.ProviderKind, line []byte, stream func(strin
 	if e.Event == "result" && e.Result.Status == "SUCCESS" {
 		r.id, r.text = e.Result.ID, e.Result.Response
 	}
+}
+
+func (a *ChatAgent) Name() string { return a.name }
+
+type AgentModel struct{ ID, Name string }
+
+var agentModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,149}$`)
+
+// Models requests catalog metadata only. Do not expose raw CLI diagnostics,
+// which can contain authentication links, paths or account information.
+func (a *ChatAgent) Models(ctx context.Context) ([]AgentModel, error) {
+	unavailable := fmt.Errorf("Could not list %s models. Check sign-in on the host and reopen the picker.", a.name)
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var cmd *exec.Cmd
+	switch a.provider {
+	case config.ProviderAntigravity:
+		cmd = exec.CommandContext(ctx, a.path, "models")
+	case config.ProviderClaudeCode:
+		cmd = exec.CommandContext(ctx, a.path, "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk", "--disable-slash-commands")
+		cmd.Stdin = strings.NewReader(`{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}` + "\n")
+	default:
+		return nil, unavailable
+	}
+	prepareCommand(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, unavailable
+	}
+	var models []AgentModel
+	seen := map[string]bool{"default": true}
+	add := func(id, name string) {
+		name = strings.TrimSpace(name)
+		if !agentModelID.MatchString(id) || seen[id] || name == "" || len(name) > 160 || strings.ContainsAny(name, "\x1b\t\r\n") {
+			return
+		}
+		seen[id] = true
+		models = append(models, AgentModel{id, name})
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if a.provider == config.ProviderAntigravity {
+			if id, name, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok {
+				add(id, name)
+			}
+			continue
+		}
+		var event struct {
+			Type     string
+			Response struct {
+				RequestID string `json:"request_id"`
+				Response  struct {
+					Models []struct{ Value, DisplayName string }
+				}
+			}
+		}
+		if json.Unmarshal([]byte(line), &event) == nil && event.Type == "control_response" && event.Response.RequestID == "models" {
+			for _, model := range event.Response.Response.Models {
+				add(model.Value, model.DisplayName)
+			}
+		}
+	}
+	if len(models) == 0 {
+		return nil, unavailable
+	}
+	return models, nil
 }

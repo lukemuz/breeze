@@ -111,7 +111,7 @@ func (e *Engine) fitHistory(ctx context.Context, cfg config.Settings, history []
 		prior = condensed{}
 	}
 	view := prior.view(history)
-	if n, _ := countTokens(view); n <= limit*3/4 || cfg.Provider == config.ProviderMock {
+	if n, _ := countTokens(view); n <= limit*3/4 {
 		return view, prior
 	}
 	// Keep the newest turns whole, up to a third of the limit.

@@ -158,6 +158,7 @@ func (s *Server) routes() {
 		m.HandleFunc("POST /api/desktop/open", s.desktop.Activate)
 		m.HandleFunc("POST /api/desktop/launch", s.handleLaunch)
 		m.HandleFunc("POST /api/desktop/quit", s.handleQuit)
+		m.HandleFunc("POST /api/desktop/reveal", s.handleReveal)
 	}
 	m.HandleFunc("POST /api/directories", s.handleDirectories)
 	m.HandleFunc("POST /api/desktop-view", s.handleDesktopView)
@@ -193,6 +194,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/chat/threads", s.handleThreads)
 	m.HandleFunc("PATCH /api/chat/threads/{id}", s.handleThreads)
 	m.HandleFunc("DELETE /api/chat/threads/{id}", s.handleThreads)
+	m.HandleFunc("DELETE /api/chat/threads/{id}/permanent", func(w http.ResponseWriter, r *http.Request) {
+		turnError(w, s.engine.DeleteThread(r.Context(), r.PathValue("id"), r.URL.Query().Get("head")), http.StatusOK)
+	})
 	m.HandleFunc("GET /api/chat/archives", s.handleArchives)
 	m.HandleFunc("GET /api/chat/archives/{id}", s.handleArchives)
 	m.HandleFunc("POST /api/chat/archives/{id}/restore", s.handleRestore)
@@ -206,6 +210,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/folder/preview", s.handlePreview)
 	m.HandleFunc("GET /api/projects", s.handleProjects)
 	m.HandleFunc("POST /api/projects", s.handleProjects)
+	m.HandleFunc("POST /api/projects/work", s.handleWorkFolder)
 	m.HandleFunc("GET /api/notes", s.handleNotes)
 	m.HandleFunc("POST /api/notes", s.handleSaveNote)
 	m.HandleFunc("GET /api/notes/{id}/history", s.handleNoteHistory)

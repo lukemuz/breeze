@@ -14,8 +14,7 @@ import (
 	"github.com/lukemuz/luft"
 )
 
-// Native sessions live outside the selected directory and the private host
-// data. A linked directory can contain executable project configuration.
+// General chats run outside the Library and private host data.
 func (e *Engine) nativeDir(chat string) (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -26,7 +25,7 @@ func (e *Engine) nativeDir(chat string) (string, error) {
 	return dir, os.MkdirAll(dir, 0700)
 }
 
-func (e *Engine) nativeTurn(ctx context.Context, agent *workers.ChatAgent, dir string, model ModelChoice, base turnBase, req ChatRequest, history []luft.Message, shared string, stream func(luft.ContentBlock)) (string, *chats.NativeSession, error) {
+func (e *Engine) nativeTurn(ctx context.Context, agent *workers.ChatAgent, dir string, model ModelChoice, base turnBase, req ChatRequest, history []luft.Message, shared string, library *nativeLibrary, stream func(luft.ContentBlock)) (string, *chats.NativeSession, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(e.context(), cancel)
@@ -34,7 +33,8 @@ func (e *Engine) nativeTurn(ctx context.Context, agent *workers.ChatAgent, dir s
 
 	// A change to the live context (including removing a shared document)
 	// starts a clean session seeded from Breeze's current conversation branch.
-	scope := fmt.Sprintf("%x", sha256.Sum256([]byte(dir+"\x00"+shared)))
+	auto := req.Work != nil && req.Work.AgentAuto
+	scope := fmt.Sprintf("%x:%t", sha256.Sum256([]byte(dir+"\x00"+shared)), auto)
 	last := len(base.path) - 1
 	resume := ""
 	if last > 0 && !req.Retry && req.Edit == "" {
@@ -66,9 +66,29 @@ func (e *Engine) nativeTurn(ctx context.Context, agent *workers.ChatAgent, dir s
 	if prompt.Len() > 512<<10 {
 		return "", nil, errors.New("this chat is too large for the installed agent. Share a smaller selection")
 	}
-	answer, id, err := agent.Turn(ctx, dir, resume, prompt.String(), func(text string) {
+	send := func(text string) {
 		stream(luft.ContentBlock{Type: luft.TypeText, Text: text})
-	})
+	}
+	var answer, id string
+	var err error
+	if len(library.links) == 0 {
+		answer, id, err = agent.Turn(ctx, dir, resume, prompt.String(), send)
+	} else {
+		approve := func(ctx context.Context, tool, detail string) (bool, error) {
+			if !library.current(e, base.Folder) {
+				return false, errRoot
+			}
+			ok, err := e.Approvals.Request(ctx, base.ID, "agent_permission", agent.Name()+" · "+tool, []byte(detail))
+			if ok && !library.current(e, base.Folder) {
+				return false, errRoot
+			}
+			return ok, err
+		}
+		if !library.current(e, base.Folder) {
+			return "", nil, errRoot
+		}
+		answer, id, err = agent.WorkspaceTurn(ctx, dir, resume, prompt.String(), library.workspace != "", auto, approve, send)
+	}
 	if err != nil {
 		return "", nil, err
 	}

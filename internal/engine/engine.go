@@ -105,6 +105,8 @@ type Engine struct {
 	notify      func(context.Context, notify.Message) (bool, error)
 	Chats       *chats.Store
 
+	agyCatalog, claudeCatalog modelCatalog
+
 	// WebTransport is used by the model's web_fetch tool. It refuses
 	// non-public addresses by default; tests may replace it.
 	WebTransport http.RoundTripper

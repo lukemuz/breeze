@@ -18,7 +18,7 @@ const searchPrompt = "\nWeb search is on. Search before answering when the answe
 // do it themselves. The rest, including local models, get a Breeze tool.
 func (e *Engine) webSearch(cfg config.Settings) (hosted []luft.ProviderTool, local *luft.ToolBinding) {
 	mode := cfg.Search.Mode
-	if mode == config.SearchOff || cfg.Provider == config.ProviderMock {
+	if mode == config.SearchOff {
 		return nil, nil
 	}
 	if mode == config.SearchAuto {

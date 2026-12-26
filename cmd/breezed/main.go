@@ -54,9 +54,12 @@ func run() error {
 	token := flag.String("token", os.Getenv("BREEZE_TOKEN"), "Bearer token for /api/* (default: generated and stored in <data>/token)")
 	staticDir := flag.String("static", os.Getenv("BREEZE_STATIC_DIR"), "Optional directory containing the built web UI (ui/dist)")
 	allowOrigins := flag.String("allow-origin", os.Getenv("BREEZE_ALLOW_ORIGINS"), "Comma-separated extra browser origins allowed to call the API (e.g. https://breeze.tailnet.ts.net)")
-	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (chatgpt | local | openrouter | claude | agy | mock)")
+	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (chatgpt | local | openrouter | claude | agy)")
 	background := flag.Bool("background", false, "Serve without opening a browser")
 	flag.Parse()
+	if *providerFlag != "" && !config.ProviderKind(*providerFlag).Valid() {
+		return fmt.Errorf("unknown provider %q", *providerFlag)
+	}
 	isApp := bundledUI != nil
 	if isApp {
 		// GUI launchers often inherit only the system PATH.

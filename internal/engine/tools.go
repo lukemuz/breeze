@@ -34,12 +34,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	if folder == "" {
 		bindings = append(bindings, e.rememberBinding(sessionID))
 	} else {
-		s.WorkspaceRoot = ""
-		if p, err := e.Projects.Get(folder); err == nil && p.Root != "" {
-			if root, err := e.linkedRoot(p.Root); err == nil && p.Root == root {
-				s.WorkspaceRoot = root
-			}
-		}
+		s.WorkspaceRoot, _ = e.FolderPath(folder, true)
 	}
 	hosted, search := e.webSearch(s)
 	if search != nil {
@@ -94,9 +89,6 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 				}
 				if folder != "" || workerInfo.RequireApproval || shared != "" {
 					title := fmt.Sprintf("%s · %s · %s", workerInfo.ID, workerInfo.Mode, s.WorkspaceRoot) + shared
-					if s.Provider == config.ProviderMock {
-						title = "Demo simulation · " + title
-					}
 					raw, _ := json.Marshal(in)
 					item, err := e.Approvals.Review(ctx, sessionID, "delegate_"+workerInfo.ID, title, raw, "prompt", func(prompt string) (string, error) {
 						if strings.TrimSpace(prompt) == "" {
@@ -122,16 +114,16 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 				}
 				current := e.Settings.Get()
 				if folder != "" {
-					p, err := e.Projects.Get(folder)
-					if err != nil || p.Root != s.WorkspaceRoot || !e.separateWorkspace(p.Root) {
+					root, err := e.FolderPath(folder, true)
+					if err != nil || root != s.WorkspaceRoot {
 						return "", errRoot
 					}
-					current.WorkspaceRoot = p.Root
+					current.WorkspaceRoot = root
 				}
 				if current.WorkspaceRoot != s.WorkspaceRoot || current.Workers[workerInfo.ID] != s.Workers[workerInfo.ID] || e.providerChanged(s) {
 					return "", errors.New("worker settings changed. Request a new approval")
 				}
-				job, err := e.startWorkerJob(s, workerInfo.ID, in.Prompt, in.WorkDir, sessionID, s.Provider == config.ProviderMock, in.MCP...)
+				job, err := e.startWorkerJob(s, workerInfo.ID, in.Prompt, in.WorkDir, sessionID, in.MCP...)
 				if err != nil {
 					return "", err
 				}
@@ -186,7 +178,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 			if err != nil {
 				return "", err
 			}
-			items = slices.DeleteFunc(items, func(a artifacts.Meta) bool { return !e.artifactIn(session, a.Chat) })
+			items = slices.DeleteFunc(items, func(a artifacts.Meta) bool { return !e.artifactIn(session, a) })
 			b, _ := json.MarshalIndent(items, "", "  ")
 			return string(b), nil
 		},
@@ -201,7 +193,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		luft.Object(luft.String("slug", "Artifact slug", luft.Required())),
 		func(_ context.Context, in artReadIn) (string, error) {
 			art, err := e.Artifacts.Get(in.Slug)
-			if err == nil && !e.artifactIn(session, art.Chat) {
+			if err == nil && !e.artifactIn(session, art.Meta) {
 				return "", errLibrary
 			}
 			if err != nil {
@@ -234,7 +226,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		),
 		func(ctx context.Context, in artWriteIn) (string, error) {
 			slug := artifacts.SanitizeSlug(cmp.Or(in.Slug, in.Title))
-			if old, err := e.Artifacts.Get(slug); err == nil && !e.artifactIn(session, old.Chat) {
+			if old, err := e.Artifacts.Get(slug); err == nil && !e.artifactIn(session, old.Meta) {
 				return "", errLibrary
 			}
 			art, err := e.changeArtifact(ctx, session, slug, "html", func() (artifacts.Meta, error) {
@@ -269,7 +261,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		),
 		func(ctx context.Context, in artEditIn) (string, error) {
 			art, err := e.Artifacts.Get(in.Slug)
-			if err == nil && !e.artifactIn(session, art.Chat) {
+			if err == nil && !e.artifactIn(session, art.Meta) {
 				return "", errLibrary
 			}
 			if err != nil {
@@ -307,7 +299,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 				raw = json.RawMessage(asStr)
 			}
 			art, err := e.Artifacts.Get(in.Slug)
-			if err == nil && !e.artifactIn(session, art.Chat) {
+			if err == nil && !e.artifactIn(session, art.Meta) {
 				return "", errLibrary
 			}
 			if err != nil {
@@ -396,9 +388,9 @@ func ResolveWorkDir(workspaceRoot, workDir string) (string, error) {
 // non-empty, receives the finished report in its chat history. Both chat
 // delegation and Library use this path.
 func (e *Engine) StartWorkerJob(workerID, prompt, workDir, originSession string) (workers.Job, error) {
-	return e.startWorkerJob(e.Settings.Get(), workerID, prompt, workDir, originSession, false)
+	return e.startWorkerJob(e.Settings.Get(), workerID, prompt, workDir, originSession)
 }
-func (e *Engine) startWorkerJob(s config.Settings, workerID, prompt, workDir, originSession string, simulate bool, reads ...string) (workers.Job, error) {
+func (e *Engine) startWorkerJob(s config.Settings, workerID, prompt, workDir, originSession string, reads ...string) (workers.Job, error) {
 	cfg, ok := s.Workers[workerID]
 	if !ok || !cfg.Enabled {
 		return workers.Job{}, fmt.Errorf("%w: %s", ErrWorkerDisabled, workerID)
@@ -417,19 +409,12 @@ func (e *Engine) startWorkerJob(s config.Settings, workerID, prompt, workDir, or
 		}
 	}
 	if len(reads) > 0 {
-		if simulate {
-			return workers.Job{}, errors.New("worker reads disabled in demo mode")
-		}
 		if _, err := e.Connections.Resolve(reads); err != nil {
 			return workers.Job{}, err
 		}
 		return e.Workers.StartWithReads(workerID, prompt, dir, cfg, workers.Reads{Manager: e.Connections, IDs: reads}, func(job workers.Job, runErr error) { e.onWorkerJobDone(originSession, name, job, runErr) })
 	}
-	start := e.Workers.StartBackground
-	if simulate {
-		start = e.Workers.Simulate
-	}
-	return start(workerID, prompt, dir, cfg, func(job workers.Job, runErr error) {
+	return e.Workers.StartBackground(workerID, prompt, dir, cfg, func(job workers.Job, runErr error) {
 		e.onWorkerJobDone(originSession, name, job, runErr)
 	})
 }
@@ -467,7 +452,7 @@ func (e *Engine) onWorkerJobDone(sessionID, workerName string, job workers.Job, 
 }
 
 func reviewReads(worker string, s config.Settings, selected []connectors.Tool, ids []string) (string, error) {
-	if s.Provider == config.ProviderMock || !s.Workers[worker].ShareReads || (worker != "claude" && worker != "codex") || len(ids) > 32 {
+	if !s.Workers[worker].ShareReads || (worker != "claude" && worker != "codex") || len(ids) > 32 {
 		return "", errors.New("Breeze tools are not enabled for this worker")
 	}
 	allowed := map[string]string{}

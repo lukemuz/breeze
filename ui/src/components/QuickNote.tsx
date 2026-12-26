@@ -78,7 +78,7 @@ export function QuickNote() {
               onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void save(); } }} />
             <select className={inputClass} aria-label="Note folder" value={project} onChange={(e) => setProject(e.target.value)}>
               <option value="">Library</option>
-              {w.folders.map((p) => <option key={p.id} value={p.name}>{p.title}</option>)}
+              {w.folders.map((p) => <option key={p.id} value={p.name}>{w.folderTitle(p.name)}</option>)}
             </select>
             {problem && <p role="alert" className="text-danger">{problem}</p>}
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">

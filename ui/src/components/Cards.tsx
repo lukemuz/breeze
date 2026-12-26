@@ -16,6 +16,7 @@ export function ApprovalCard({
 }) {
   const [edit, setEdit] = useState<string>();
   const note = item.editor === 'note' ? JSON.parse(item.detail) : undefined;
+  const native = item.tool === 'agent_permission';
   const follow = item.tool === 'follow_up';
   const rows = item.editor === 'json' ? argumentRows(item.detail) : [];
   const worker = item.editor === 'prompt' ? JSON.parse(item.detail) : undefined;
@@ -28,7 +29,7 @@ export function ApprovalCard({
         </div>
         <span className="text-xs text-faint">{relativeTime(item.created_at)}</span>
       </div>
-      <p className="mt-1.5 text-sm font-medium text-ink">{rows.length ? item.title.replaceAll('_', ' ') : item.title}</p>
+      <p className="mt-1.5 break-words text-sm font-medium text-ink">{rows.length ? item.title.replaceAll('_', ' ') : item.title}</p>
       {note && (
         <div className="mt-2 text-xs leading-relaxed text-soft">
           <p>{note.project ? note.project + ' · ' : ''}This reply used outside sources, so check the text first.</p>
@@ -66,6 +67,8 @@ export function ApprovalCard({
                   </div>
                 ))}
               </dl>
+            ) : native ? (
+              <pre className="whitespace-pre-wrap break-all">{JSON.stringify(JSON.parse(item.detail), null, 2)}</pre>
             ) : item.tool.startsWith('delegate_') ? (
               formatApprovalDetail(item.detail)
             ) : (
@@ -88,7 +91,7 @@ export function ApprovalCard({
           className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-on-primary transition hover:bg-primary-hover disabled:opacity-50"
         >
           <Check className="h-3.5 w-3.5" />
-          {follow ? 'Keep going' : edit !== undefined ? 'Allow with edits' : item.can_always ? 'Allow once' : 'Allow'}
+          {follow ? 'Keep going' : edit !== undefined ? 'Allow with edits' : item.can_always || native ? 'Allow once' : 'Allow'}
         </button>
         {item.can_always && edit === undefined && (
           <button type="button" className={secondaryButton} disabled={busy} onClick={() => onResolve(item.id, true, undefined, true)}>

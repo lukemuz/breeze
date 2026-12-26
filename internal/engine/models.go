@@ -142,14 +142,17 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 	if cfg.LocalBaseURL != "" && cfg.LocalModel != "" {
 		out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderLocal, Model: cfg.LocalModel}, Name: cfg.LocalModel, Images: true})
 	}
+	var agentErr error
 	for _, w := range e.Workers.Detect(cfg) {
 		p := config.ProviderKind(w.ID)
 		if p.IsCLI() && w.Installed && w.Enabled && w.Chat {
-			out = append(out, ModelOption{ModelChoice: cliChoice(cfg, p), Name: w.Name})
+			list, err := e.AgentModels(ctx, p)
+			agentErr = errors.Join(agentErr, err)
+			out = append(out, list...)
 		}
 	}
 	if cfg.EffectiveOpenRouterKey() == "" {
-		return out, nil
+		return out, agentErr
 	}
 	catalog, err := e.openRouterCatalog(ctx)
 	for _, m := range catalog {
@@ -157,10 +160,40 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 			out = append(out, m)
 		}
 	}
-	return out, err
+	return out, errors.Join(agentErr, err)
 }
 
-func (e *Engine) checkChoice(c ModelChoice) error {
+func (e *Engine) AgentModels(ctx context.Context, provider config.ProviderKind) ([]ModelOption, error) {
+	cfg := e.Settings.Get()
+	cfg.Provider = provider
+	agent, err := e.Workers.ChatAgent(cfg)
+	if err != nil {
+		return nil, err
+	}
+	c := &e.agyCatalog
+	if provider == config.ProviderClaudeCode {
+		c = &e.claudeCatalog
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.next) {
+		return c.items, c.err
+	}
+	c.items = []ModelOption{{ModelChoice: ModelChoice{Provider: cfg.Provider, Model: "default"}, Name: agent.Name()}}
+	models, err := agent.Models(ctx)
+	c.err = err
+	c.next = time.Now().Add(5 * time.Minute)
+	if err != nil {
+		c.next = time.Now().Add(10 * time.Second)
+	} else {
+		for _, model := range models {
+			c.items = append(c.items, ModelOption{ModelChoice: ModelChoice{Provider: cfg.Provider, Model: model.ID}, Name: model.Name})
+		}
+	}
+	return c.items, c.err
+}
+
+func (e *Engine) checkChoice(ctx context.Context, c ModelChoice) error {
 	switch c.Provider {
 	case config.ProviderOpenRouter:
 		if len(c.Model) > 150 || !openRouterID.MatchString(c.Model) {
@@ -171,9 +204,9 @@ func (e *Engine) checkChoice(c ModelChoice) error {
 			return errModelChoice
 		}
 	case config.ProviderLocal:
-	case config.ProviderClaudeCode, config.ProviderAntigravity:
-		cfg := e.Settings.Get()
-		if c != cliChoice(cfg, c.Provider) || !cfg.Workers[string(c.Provider)].Chat {
+	case config.ProviderAntigravity, config.ProviderClaudeCode:
+		list, _ := e.AgentModels(ctx, c.Provider)
+		if !slices.ContainsFunc(list, func(o ModelOption) bool { return o.ModelChoice == c }) {
 			return errModelChoice
 		}
 	default:
@@ -196,7 +229,7 @@ func (e *Engine) providerChanged(cfg config.Settings) bool {
 func (e *Engine) SetChatModel(ctx context.Context, session string, c ModelChoice) error {
 	if c.Provider == "" {
 		c = ModelChoice{}
-	} else if err := e.checkChoice(c); err != nil {
+	} else if err := e.checkChoice(ctx, c); err != nil {
 		return err
 	}
 	if c.Provider == config.ProviderLocal {
@@ -236,10 +269,7 @@ func modelProblem(err error) string {
 }
 
 func cliChoice(cfg config.Settings, p config.ProviderKind) ModelChoice {
-	model := cfg.Workers[string(p)].Model
-	if model == "" {
-		model = "default"
-	}
+	model := cfg.Workers[string(p)].EffectiveChatModel()
 	return ModelChoice{Provider: p, Model: model}
 }
 

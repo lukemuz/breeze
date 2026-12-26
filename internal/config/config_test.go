@@ -47,7 +47,7 @@ func TestSealedMigrationAndRollback(t *testing.T) {
 	}
 	before := s.Get()
 	s.path = filepath.Join(dir, "missing", "settings.json")
-	_, err = s.Update(func(v *Settings) { v.LocalAPIKey = "other"; delete(v.Workers, "codex"); v.Provider = ProviderMock })
+	_, err = s.Update(func(v *Settings) { v.LocalAPIKey = "other"; delete(v.Workers, "codex"); v.Provider = ProviderChatGPT })
 	if err == nil || !reflect.DeepEqual(before, s.Get()) {
 		t.Fatal("failed update did not roll back", err)
 	}
@@ -80,5 +80,20 @@ func TestNoKeyNeededForDefaultsAndEnv(t *testing.T) {
 	raw, err := os.ReadFile(s.path)
 	if err != nil || bytes.Contains(raw, []byte("env-only")) || !s.Get().Public().HasOpenRouterAPIKey {
 		t.Fatal("environment fallback")
+	}
+}
+
+func TestRetiredProviderRequiresSelection(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("OPENROUTER_API_KEY", "unused")
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"provider":"mock","companion_name":"Wind"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Get(); got.Provider != "" || got.CompanionName != "Wind" {
+		t.Fatal("expected preserved settings with no active provider")
 	}
 }

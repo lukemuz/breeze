@@ -38,9 +38,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}
-	if _, err := eng.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderMock }); err != nil {
-		t.Fatal(err)
-	}
+	eng.SetCustomProvider(&morningModel{})
 	eng.Workers.SetRunner(
 		func(_ context.Context, binary string, args []string, _ string, onLine func(string)) (string, error) {
 			if onLine != nil {
@@ -249,6 +247,7 @@ func TestChatRemembersAndSettingsRedact(t *testing.T) {
 	}
 	t.Setenv("BREEZE_CONNECTION_KEY_FILE", key)
 	e := newEnv(t)
+	e.eng.SetCustomProvider(&morningModel{steps: []string{"remember"}, input: json.RawMessage(`{"text":"check flights next Tuesday"}`)})
 	resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "remember check flights next Tuesday", "sync": true})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("chat: %d", resp.StatusCode)
@@ -298,6 +297,7 @@ func TestChatRemembersAndSettingsRedact(t *testing.T) {
 func TestChatFailureKeepsNothingAndReportsError(t *testing.T) {
 	e := newEnv(t)
 	t.Setenv("OPENROUTER_API_KEY", "")
+	e.eng.SetCustomProvider(nil)
 	_, _ = e.eng.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderOpenRouter; s.OpenRouterAPIKey = "" })
 	resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "hello", "sync": true})
 	var out struct {
@@ -315,6 +315,7 @@ func TestChatFailureKeepsNothingAndReportsError(t *testing.T) {
 
 func TestDelegationRequiresApproval(t *testing.T) {
 	e := newEnv(t)
+	e.eng.SetCustomProvider(&morningModel{steps: []string{"delegate_claude"}, input: json.RawMessage(`{"prompt":"summarize this repo"}`)})
 	resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "ask claude to summarize this repo"})
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d", resp.StatusCode)
@@ -423,8 +424,9 @@ func TestArtifactsAreNotServedRawAndDataPersists(t *testing.T) {
 	}
 }
 
-func TestDemoModeKeepsGoing(t *testing.T) {
+func TestScheduledChatKeepsGoing(t *testing.T) {
 	e := newEnv(t)
+	e.eng.SetCustomProvider(&morningModel{create: json.RawMessage(`{"what":"watch the Tauri changelog for v3","next":"6h","asked":true}`)})
 	if resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "watch the Tauri changelog for v3", "sync": true}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("chat: %d", resp.StatusCode)
 	}

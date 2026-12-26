@@ -6,7 +6,6 @@ import { errorMessage } from '../lib/format';
 import { inputClass, primaryButton } from './Cards';
 import { ChatGPTSettings } from './ChatGPT';
 import { Sheet } from './Sheet';
-import { PaperPlane } from './Welcome';
 
 const providers = [
   { id: 'chatgpt', title: 'ChatGPT', hint: 'Sign in with your plan', Icon: MessagesSquare },
@@ -24,9 +23,11 @@ export function FirstRun() {
     !state?.desktop_version ||
     state.device ||
     closed ||
-    state.settings.provider !== 'openrouter' ||
-    state.settings.has_openrouter_api_key ||
-    state.threads?.some((t) => !t.empty)
+    (!!state.chat_model?.provider && !state.chat_model.default) ||
+    (state.settings.provider &&
+      (state.settings.provider !== 'openrouter' ||
+        state.settings.has_openrouter_api_key ||
+        state.threads?.some((t) => !t.empty)))
   )
     return null;
   const { settings: s, chatgpt } = state;
@@ -61,22 +62,8 @@ export function FirstRun() {
       <div className="space-y-4 overflow-y-auto px-1 pb-3">
         {!choice ? (
           <>
-            <div className="rounded-2xl bg-well px-4 py-3">
-              <div className="flex items-center gap-2">
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold">Explore Breeze</h3>
-                  <p className="mt-1 text-xs text-dim">Make a packing list or try a reminder. Replies are scripted. Your changes are saved on this computer.</p>
-                </div>
-                <div className="setup-illustration w-28 shrink-0">
-                  <PaperPlane />
-                </div>
-              </div>
-              <button className={primaryButton + ' mt-3 w-full'} disabled={busy} onClick={() => void start('mock')}>
-                Try the demo without an account
-              </button>
-            </div>
             <div className="grid grid-cols-2 gap-2">
-              <p className="col-span-2 font-medium">Or choose a model or agent</p>
+              <p className="col-span-2 mb-1 text-soft">Choose a model or agent to start chatting.</p>
               {choices.map(({ id, title, hint, Icon }) => (
                 <button
                   key={id}
@@ -95,7 +82,10 @@ export function FirstRun() {
                 </button>
               ))}
             </div>
-            <p className="text-center text-xs text-dim">Chats are saved on this computer. You can switch models anytime.</p>
+            <div className="text-center">
+              <button className="link" onClick={() => setClosed(true)}>Set up later</button>
+              <p className="mt-2 text-xs text-dim">You can use Library without a model. Chats are saved on this computer.</p>
+            </div>
           </>
         ) : (
           <form
@@ -112,8 +102,7 @@ export function FirstRun() {
               <div className="space-y-3 text-sm leading-relaxed text-dim">
                 <p>{agentHint}</p>
                 <p>
-                  Open <code>{choice}</code> on your computer first to sign in and choose{' '}
-                  {choice === 'agy' ? 'Gemini or another available model' : 'a model'}.
+                  Open <code>{choice}</code> on this computer first to sign in. Type <code>/model</code> in Breeze to choose a model.
                 </p>
                 <p>{agentLimits}</p>
               </div>

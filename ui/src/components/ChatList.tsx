@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, MoreHorizontal, Pencil, Repeat, Settings, X } from 'lucide-react';
+import { Archive, MoreHorizontal, Pencil, Repeat, Settings, Trash2, X } from 'lucide-react';
 import type { ChatThread } from '../lib/api';
 import { relativeTime } from '../lib/format';
 import { followStatus } from '../lib/follow';
@@ -15,6 +15,7 @@ export interface ChatListProps {
   onNew: () => void;
   onRename: (id: string, title: string) => Promise<boolean>;
   onArchive: (id: string) => void;
+  onDelete: (id: string, head: string, title: string) => Promise<boolean>;
   nav: FolderNav;
   hasDraft: (id: string) => boolean;
 }
@@ -26,6 +27,7 @@ function Row({
   onOpen,
   onRename,
   onArchive,
+  onDelete,
 }: { thread: ChatThread; active: boolean; draft: boolean } & Omit<ChatListProps, 'threads' | 'active' | 'onNew' | 'nav' | 'hasDraft'>) {
   const [name, setName] = useState<string>();
   const title = chatTitle(thread);
@@ -92,6 +94,13 @@ function Row({
           items={[
             { label: 'Rename', icon: Pencil, onSelect: () => setName(title) },
             { label: 'Archive', icon: Archive, disabled: thread.busy, onSelect: () => onArchive(thread.id) },
+            {
+              label: 'Delete chat',
+              icon: Trash2,
+              danger: true,
+              disabled: thread.busy || !thread.head,
+              onSelect: () => void onDelete(thread.id, thread.head, title),
+            },
           ]}
         >
           <MoreHorizontal size={16} />
@@ -120,11 +129,12 @@ export function ChatList(props: ChatListProps) {
               onOpen={props.onOpen}
               onRename={props.onRename}
               onArchive={props.onArchive}
+              onDelete={props.onDelete}
             />
           ))}
       </nav>
       <div className="mt-2 flex items-center justify-between border-t border-line pt-2">
-        <ChatArchives className={link} onRestored={props.onOpen} />
+        <ChatArchives className={link} onRestored={props.onOpen} onDelete={props.onDelete} />
         <button className={link} onClick={() => props.nav.section('settings')}>
           <Settings size={15} />
           Settings

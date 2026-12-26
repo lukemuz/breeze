@@ -113,10 +113,6 @@ func TestWebSearchRouting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	set(func(s *config.Settings) { s.Provider = config.ProviderMock })
-	if got := route(); got != "" {
-		t.Fatal("demo searched with", got)
-	}
 	for provider, want := range map[config.ProviderKind]string{config.ProviderOpenRouter: "openrouter", config.ProviderChatGPT: "chatgpt", config.ProviderLocal: "web_search"} {
 		set(func(s *config.Settings) { s.Provider, s.Search.Mode = provider, config.SearchAuto })
 		if got := route(); got != want {

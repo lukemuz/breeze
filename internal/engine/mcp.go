@@ -70,9 +70,6 @@ func (e *Engine) chatMCP(session string, cfg config.Settings, tools []connectors
 			if err != nil {
 				return "", err
 			}
-			if cfg.Provider == config.ProviderMock {
-				return "", errors.New("external tools disabled in demo mode")
-			}
 			edited := false
 			if !t.ReadOnly {
 				if _, dup := attempted.LoadOrStore(t.ID+args, true); dup {

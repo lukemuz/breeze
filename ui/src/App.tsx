@@ -37,7 +37,7 @@ import { NotesView } from './views/NotesView';
 import { WorkspaceContext, useNotebook } from './lib/workspace';
 
 import { FolderIcon } from './components/FolderIcon';
-import { FolderForm, FolderPage, type FolderNav, type FileView, type FolderAction } from './components/Folders';
+import { FolderForm, FolderPage, folderTrail, type FolderNav, type FileView, type FolderAction } from './components/Folders';
 import { Document, FilePreview } from './components/Document';
 import { Using, useSharing } from './components/Using';
 import { useDraft } from './lib/useDraft';
@@ -102,7 +102,7 @@ export default function App({ connection, setConnection }: { connection: Connect
 
   const book = useNotebook(client, showToast);
   const [switching, setSwitching] = useState(false);
-  const folderTitle = (name: string) => folders.find((f) => f.name === name)?.title || name;
+  const folderTitle = (name: string) => folderTrail(folders, name).map((p) => p.title).join(' / ') || name;
   const [folderRevision, refreshFolders] = useState(0);
   useEffect(() => {
     let current = true;
@@ -446,7 +446,13 @@ export default function App({ connection, setConnection }: { connection: Connect
   const focus = note && inChat(note) ? note : undefined;
   const liveFile = file?.folder === folder ? file : undefined;
   const workShown = shown && !!(note || liveFile);
-  const sharing = useSharing(state, book.notes, folder, focus, liveFile);
+  const agentFolder = folders.find((p) => p.name === folder && p.linked);
+  const workspace = !!agentFolder?.agent_workspace;
+  const linked = folder ? !!agentFolder : folders.some((p) => p.linked && !p.parent);
+  const [autoFor, setAutoFor] = useState('');
+  const permissionKey = JSON.stringify([session, folder, workspace, state?.chat_model?.provider]);
+  const auto = linked && autoFor === permissionKey;
+  const sharing = useSharing(state, book.notes, folder, workspace, auto, focus, liveFile);
   const unread = threads.filter((t) => t.unread).length;
   // A chat counts as read once it is on screen and someone is there.
   const reading = tab === 'chat' && state?.session_id === session && !!threads.find((t) => t.id === session)?.unread;
@@ -474,9 +480,14 @@ export default function App({ connection, setConnection }: { connection: Connect
     }
   };
 
-  const archiveChat = async (id: string) => {
-    if (drafts.has(id) && !window.confirm('Archive this chat and discard its unsent draft?')) return;
-    if (!(await attempt(() => client.archiveThread(id), 'Chat archived'))) return;
+  const removeChat = async (id: string, deletion?: { head: string; title: string }) => {
+    if (deletion) {
+      if (!window.confirm(`Permanently delete “${deletion.title}”? This removes the conversation, attachments and scheduled checks from Breeze. Saved notes and artifacts stay in Library. This cannot be undone.`)) return false;
+      if (!(await attempt(() => client.deleteThread(id, deletion.head), 'Chat deleted'))) return false;
+    } else {
+      if (drafts.has(id) && !window.confirm('Archive this chat and discard its unsent draft?')) return false;
+      if (!(await attempt(() => client.archiveThread(id), 'Chat archived'))) return false;
+    }
     drafts.clear(id);
     localStorage.removeItem(storage + 'target.' + id);
     if (id === session) {
@@ -484,7 +495,14 @@ export default function App({ connection, setConnection }: { connection: Connect
       setFile(undefined);
       show(false);
     }
+    const parent = threads.find((t) => t.id === id)?.folder;
+    if (parent) {
+      const last = storage + 'folder.' + parent;
+      if (localStorage.getItem(last) === id) localStorage.removeItem(last);
+    }
+    if (panel?.chat === id) setPanel(null);
     if (id === session && id !== MAIN_SESSION) await newChat();
+    return true;
   };
 
   const discuss = async (n: { id: string; title: string }) => {
@@ -612,6 +630,12 @@ export default function App({ connection, setConnection }: { connection: Connect
       browse(name);
       setTab('folder');
     },
+    workIn: async (folder, path) => {
+      const { name } = await client.workInFolder(folder, path);
+      setFolders(await client.projects());
+      refreshFolders((v) => v + 1);
+      nav.folder(name);
+    },
     start: (name) => {
       setDrawer(false);
       void newChat(name);
@@ -681,7 +705,8 @@ export default function App({ connection, setConnection }: { connection: Connect
     onOpen: openChat,
     onNew: () => void newChat(),
     onRename: (id: string, title: string) => attempt(() => client.renameThread(id, title)),
-    onArchive: (id: string) => void archiveChat(id),
+    onArchive: (id: string) => void removeChat(id),
+    onDelete: (id: string, head: string, title: string) => removeChat(id, { head, title }),
     nav,
   };
 
@@ -726,7 +751,7 @@ export default function App({ connection, setConnection }: { connection: Connect
                 <ChevronRight className="hidden shrink-0 text-faint lg:block" size={14} />
                 <button className="hidden max-w-52 items-center gap-2 text-dim hover:text-ink lg:flex" onClick={() => nav.folder(folder)}>
                   <FolderIcon size={18} color={project.color} />
-                  <span className="truncate">{project.title}</span>
+                  <span className="truncate">{folderTitle(project.name)}</span>
                 </button>
               </>
             )}
@@ -740,7 +765,7 @@ export default function App({ connection, setConnection }: { connection: Connect
               {project && tab === 'chat' && (
                 <span className="flex items-center justify-center gap-1 text-xs text-faint">
                   <FolderIcon color={project.color} size={14} />
-                  <span className="truncate">{project.title}</span>
+                  <span className="truncate">{folderTitle(project.name)}</span>
                 </span>
               )}
             </button>
@@ -798,6 +823,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           <ConversationSearch openThread={openChat} folders={folders} openFolder={nav.folder} />
           {form && (
             <FolderForm
+              key={form.kind}
               {...form}
               nav={nav}
               current={folders.find((p) => p.name === formFolder)}
@@ -852,6 +878,11 @@ export default function App({ connection, setConnection }: { connection: Connect
                   workView={targetView}
                   hasTarget={!!target || !!liveFile}
                   alongside={wide && alongside}
+                  agentAccess={linked ? {
+                    label: workspace ? folderTitle(folder) : folder ? folderTitle(folder) + ' · Browse' : 'Library · Browse',
+                    auto,
+                    change: (value) => setAutoFor(value ? permissionKey : ''),
+                  } : undefined}
                   contextBar={
                     <>
                       {target && !focus && (
@@ -925,6 +956,8 @@ export default function App({ connection, setConnection }: { connection: Connect
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
                   onCancelJob={todayActions.cancelJob}
                   onResolveApproval={resolveApproval}
+                  onNewChat={() => void newChat(folder)}
+                  onLibrary={() => nav.folder('')}
                   onOpenToday={() => setTab('today')}
                 />
               </div>

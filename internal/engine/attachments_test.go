@@ -20,7 +20,7 @@ var tinyPNG = []byte{
 
 func TestAttachmentsValidationAndFlattening(t *testing.T) {
 	e := newTestEngine(t)
-	e.SetCustomProvider(builtInMockProvider{})
+	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{say("OK")}})
 	ctx := t.Context()
 
 	// Fake image bytes must be rejected.
@@ -83,7 +83,7 @@ func TestAttachmentsValidationAndFlattening(t *testing.T) {
 
 func TestMultiThreadChatLifecycle(t *testing.T) {
 	e := newTestEngine(t)
-	e.SetCustomProvider(builtInMockProvider{})
+	e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{say("OK")}})
 	ctx := t.Context()
 
 	th, err := e.CreateThread(ctx, "")

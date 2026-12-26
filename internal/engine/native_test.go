@@ -14,11 +14,20 @@ import (
 
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/notebook"
+	"github.com/lukemuz/breeze/internal/projects"
 )
 
 const agentStub = `#!/bin/sh
 set -e
 test -z "$BREEZE_TOKEN$OPENROUTER_API_KEY" 2>/dev/null || exit 3
+if test "$1" = --print; then
+  echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"sonnet","displayName":"Sonnet"},{"value":"opus","displayName":"Opus"}]}}}'
+  exit 0
+fi
+if test "$1" = models; then
+  printf 'Fetching available models...\nexample-high\tExample (High)\nexample-low\tExample (Low)\n'
+  exit 0
+fi
 printf '%s\n' "$@" > "$TEST_ROOT/args"
 printf '%s\n' "$PWD" > "$TEST_ROOT/dir"
 /bin/cat > "$TEST_ROOT/input"
@@ -210,5 +219,143 @@ func TestNativeHandoffAndStop(t *testing.T) {
 	}
 	if e.IsBusy() {
 		t.Fatal("stopped turn still running")
+	}
+}
+
+func TestAgentModelSelection(t *testing.T) {
+	e, dir := installedTestAgents(t)
+	chatAccess(t, e, true)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		provider      config.ProviderKind
+		first, second string
+	}{
+		{"claude", "opus", "sonnet"}, {"agy", "example-high", "example-low"},
+	} {
+		list, err := e.AgentModels(ctx, tc.provider)
+		if err != nil || len(list) != 3 {
+			t.Fatal(list, err)
+		}
+		thread, err := e.CreateThread(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		choose := func(model string) error {
+			return e.SetChatModel(ctx, thread.ID, ModelChoice{Provider: tc.provider, Model: model})
+		}
+		if choose("--invalid") == nil {
+			t.Fatal("accepted model outside catalog")
+		}
+		for _, model := range []string{tc.first, tc.second, "default"} {
+			if err := choose(model); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.SendMessage(ctx, thread.ID, "test"); err != nil {
+				t.Fatal(err)
+			}
+			args := capture(t, dir, "args")
+			if strings.Contains(args, "--resume") || strings.Contains(args, "--conversation") ||
+				(model == "default" && strings.Contains(args, "--model")) ||
+				(model != "default" && !strings.Contains(args, "--model\n"+model)) {
+				t.Fatal("unexpected model or reused session", args)
+			}
+			if e.Settings.Get().Workers[string(tc.provider)].ChatModel != "" {
+				t.Fatal("overwrote defaults")
+			}
+		}
+	}
+}
+
+func TestNativeProjectPermissions(t *testing.T) {
+	e, home := installedTestAgents(t)
+	chatAccess(t, e, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	root := filepath.Join(home, "Projects")
+	if err := os.MkdirAll(filepath.Join(root, "alpha"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := e.SaveFolder(projects.Project{Name: "Projects", Title: "Projects", Root: root}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpha, err := e.WorkInFolder(parent.Name, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, err := e.nativeLibrary("")
+	if err != nil || library.workspace != "" || !strings.Contains(library.prompt(), "~/Projects") || strings.Contains(library.prompt(), "alpha") {
+		t.Fatal("general chat must know links, not all children", library, err)
+	}
+	chat, err := e.CreateInFolder(ctx, alpha.Name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := cliChoice(e.Settings.Get(), config.ProviderClaudeCode)
+	if err = e.SetChatModel(ctx, chat.ID, model); err != nil {
+		t.Fatal(err)
+	}
+	work := Work{Folder: alpha.Name, Destination: model}
+	req := ChatRequest{SessionID: chat.ID, Text: "test", Work: &work}
+	if _, err = e.SendChatRequest(ctx, req); err == nil {
+		t.Fatal("accepted stale workspace")
+	}
+	work.AgentWorkspace = true
+	const script = `#!/bin/sh
+pwd > "$TEST_ROOT/dir"
+printf '%s\n' "$@" > "$TEST_ROOT/args"
+IFS= read -r line
+echo '{"type":"control_request","request_id":"outside","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"../beta/readme"}}}'
+IFS= read -r line
+printf '%s' "$line" > "$TEST_ROOT/decision"
+echo '{"type":"result","subtype":"success","session_id":"c1","result":"Finished"}'
+`
+	if err = os.WriteFile(filepath.Join(home, "claude"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		work.AgentAuto = i == 2
+		done := make(chan error, 1)
+		go func() { _, err := e.SendChatRequest(ctx, req); done <- err }()
+		for len(e.Approvals.ListPending()) == 0 {
+			select {
+			case err := <-done:
+				t.Fatal("no approval", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+		item := e.Approvals.ListPending()[0]
+		if item.SessionID != chat.ID || item.CanAlways || !strings.Contains(item.Detail, "../beta/readme") || capture(t, home, "dir") != alpha.Root {
+			t.Fatal(item)
+		}
+		args := capture(t, home, "args")
+		if strings.Contains(args, "--resume") != (i == 1) || strings.Contains(args, "--permission-mode\nauto") != work.AgentAuto || strings.Contains(args, "bypass") {
+			t.Fatal(args)
+		}
+		if i == 2 {
+			parent.Root = ""
+			if _, err = e.SaveFolder(parent, true); err != nil {
+				t.Fatal(err)
+			}
+			if err = <-done; err == nil || len(e.Approvals.ListPending()) > 0 {
+				t.Fatal("unlink did not stop agent", err)
+			}
+			if child, err := e.Projects.Get(alpha.Name); err != nil || child.AgentWorkspace {
+				t.Fatal(child, err)
+			}
+			return
+		}
+		if _, err = e.Approvals.Resolve(item.ID, i == 1); err != nil {
+			t.Fatal(err)
+		}
+		if err = <-done; err != nil {
+			t.Fatal(err)
+		}
+		reply := capture(t, home, "decision")
+		if !strings.Contains(reply, `"request_id":"outside"`) || strings.Contains(reply, `"behavior":"allow"`) != (i == 1) {
+			t.Fatal(reply)
+		}
 	}
 }

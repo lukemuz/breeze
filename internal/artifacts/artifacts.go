@@ -29,6 +29,8 @@ type Meta struct {
 	UpdatedAt     string `json:"updated_at"`
 	// Chat is where Breeze last worked on it.
 	Chat string `json:"chat,omitempty"`
+	// Folder retains scope after the originating conversation is deleted.
+	Folder string `json:"folder,omitempty"`
 }
 
 // Artifact pairs Meta with its full HTML source.
@@ -249,7 +251,7 @@ func (s *Store) put(meta Meta, html string) (Artifact, error) {
 			meta.RefreshPrompt = existing.RefreshPrompt
 		}
 		if meta.Chat == "" {
-			meta.Chat = existing.Chat
+			meta.Chat, meta.Folder = existing.Chat, existing.Folder
 		}
 	}
 
@@ -275,6 +277,14 @@ func (s *Store) put(meta Meta, html string) (Artifact, error) {
 // RekeyChat keeps artifacts with their original conversation when the
 // default chat is archived and its name becomes available for reuse.
 func (s *Store) RekeyChat(from, to string) error {
+	return s.moveChat(from, to, "")
+}
+
+func (s *Store) DetachChat(from, folder string) error {
+	return s.moveChat(from, "", folder)
+}
+
+func (s *Store) moveChat(from, to, folder string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.dir)
@@ -290,7 +300,7 @@ func (s *Store) RekeyChat(from, to string) error {
 		if err != nil || m.Chat != from {
 			continue
 		}
-		m.Chat = to
+		m.Chat, m.Folder = to, folder
 		if err := s.writeMeta(m); err != nil {
 			return err
 		}
