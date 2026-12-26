@@ -204,6 +204,16 @@ CREATE TABLE IF NOT EXISTS messages (
 	name TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS messages_parent ON messages(chat, parent, seq);
+CREATE TABLE IF NOT EXISTS display_content (
+    message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    content TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS thumbnails (
+    message TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    block INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY(message, block)
+) STRICT;
 `
 
 // Open opens or creates the database at path.
@@ -364,15 +374,30 @@ const upFrom = `WITH RECURSIVE up(id, parent, depth) AS (
 
 // Messages returns the conversation that ends at head, oldest first.
 func (s *Store) Messages(ctx context.Context, head string) ([]Message, error) {
+	return s.messages(ctx, head, false)
+}
+
+// DisplayMessages skips image payloads without changing the original content
+// used for model calls, edits and retries.
+func (s *Store) DisplayMessages(ctx context.Context, head string) ([]Message, error) {
+	return s.messages(ctx, head, true)
+}
+
+func (s *Store) messages(ctx context.Context, head string, display bool) ([]Message, error) {
 	if head == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, upFrom+"SELECT m.id, m.parent, m.at, m.role, m.content, m.details, m.text FROM up JOIN messages m ON m.id = up.id ORDER BY up.depth DESC", head)
+	content := "m.content"
+	if display {
+		content = "coalesce((SELECT content FROM display_content WHERE message = m.id), m.content)"
+	}
+	rows, err := s.db.QueryContext(ctx, upFrom+"SELECT m.id, m.parent, m.at, m.role, "+content+", m.details, m.text FROM up JOIN messages m ON m.id = up.id ORDER BY up.depth DESC", head)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Message
+	var cache []int
 	for rows.Next() {
 		var m Message
 		var at, role, content, details string
@@ -383,9 +408,23 @@ func (s *Store) Messages(ctx context.Context, head string) ([]Message, error) {
 		if err := errors.Join(json.Unmarshal([]byte(content), &m.Content), json.Unmarshal([]byte(details), &m.Details)); err != nil {
 			return nil, err
 		}
+		if display {
+			if blocks := displayBlocks(m.Content); blocks != nil {
+				m.Content = blocks
+				cache = append(cache, len(out))
+			}
+		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Backfill chats from previous releases on first view. Finish
+	// reading before writing since this store has just one connection.
+	for _, i := range cache {
+		cacheDisplay(ctx, s.db, out[i].ID, out[i].Content)
+	}
+	return out, nil
 }
 
 // Versions maps each parent in a chat with more than one child to those
@@ -477,6 +516,11 @@ func (s *Store) insert(ctx context.Context, q queryer, chat string, m *Message) 
 	m.Text, name = s.describe(m.Message)
 	_, err = q.ExecContext(ctx, "INSERT INTO messages (id, chat, parent, at, role, content, details, text, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		m.ID, chat, m.Parent, stamp(m.At), m.Role, string(content), string(details), m.Text, name)
+	if err == nil {
+		if blocks := displayBlocks(m.Content); blocks != nil {
+			cacheDisplay(ctx, q, m.ID, blocks)
+		}
+	}
 	return err
 }
 

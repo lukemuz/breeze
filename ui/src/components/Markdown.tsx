@@ -1,5 +1,5 @@
 import type { Task } from '../lib/api';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
@@ -66,7 +66,7 @@ function CodeBlock({ children, className }: { children?: React.ReactNode; classN
   );
 }
 
-export function Markdown({ content, tasks, onToggle }: { content: string; tasks?: Task[]; onToggle?: (task: Task) => void }) {
+function MarkdownBody({ content, tasks, onToggle }: { content: string; tasks?: Task[]; onToggle?: (task: Task) => void }) {
   const byLine = new Map(tasks?.map((t) => [t.line, t]));
   return (
     <div className="breeze-md space-y-2.5 text-[15px] leading-7 text-ink">
@@ -142,3 +142,5 @@ export function Markdown({ content, tasks, onToggle }: { content: string; tasks?
     </div>
   );
 }
+
+export const Markdown = memo(MarkdownBody);

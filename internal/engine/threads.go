@@ -264,7 +264,7 @@ func (e *Engine) ArchiveMessages(ctx context.Context, id string) ([]ChatMessage,
 	if err != nil {
 		return nil, err
 	}
-	path, err := e.Chats.Messages(ctx, c.Head)
+	path, err := e.Chats.DisplayMessages(ctx, c.Head)
 	if err != nil {
 		return nil, err
 	}

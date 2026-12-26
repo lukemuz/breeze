@@ -138,11 +138,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       }),
       192,
     );
-    assert.ok((await received.getAttribute('src')) === 'data:image/png;base64,' + (await fs.readFile(photo, 'base64')));
+    assert.match(await received.getAttribute('src'), /^blob:/);
+    const photoBytes = await received.evaluate(async (img) => Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
+    assert.deepEqual(Buffer.from(photoBytes), await fs.readFile(photo));
+    const preview = await received.getAttribute('src');
     await computer.getByText('Reply while away', { exact: true }).filter({ visible: true }).first().waitFor();
     await phone.getByText('Reply while away', { exact: true }).filter({ visible: true }).first().waitFor();
     await wait(500);
-    await box(phone).fill('draft while interrupted');
+    assert.equal(await received.getAttribute('src'), preview, 'refresh should reuse the authenticated preview');
+    await received.click();
+    await computer.getByRole('button', { name: 'Show thumbnail' }).getByRole('img').waitFor();
+    assert.notEqual(await received.getAttribute('src'), preview);
+    await box(phone).pressSequentially('draft while interrupted');
     await phone.reload();
     await box(phone).waitFor();
     await phone.getByText('What can I make with leftover rice?', { exact: true }).filter({ visible: true }).first().waitFor();

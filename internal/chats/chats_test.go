@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +167,44 @@ func TestInterruptedDeliveryStaysRecorded(t *testing.T) {
 	}
 	if _, err = s.Append(ctx, "main", "", "", m); !errors.Is(err, ErrDelivery) {
 		t.Fatal("replayed interrupted request", err)
+	}
+}
+
+func TestDisplayMessagesPreserveOriginals(t *testing.T) {
+	s := open(t)
+	m := said(luft.RoleUser, "Look")
+	source := "data:image/png;base64,AQID"
+	m.Content = append(m.Content, luft.ContentBlock{Type: luft.TypeImage, MediaType: "image/png", Source: source})
+	id := s.add(t, "", "", m)[0].ID
+	ctx := t.Context()
+	// Simulate a pre-upgrade database. The first view should backfill it.
+	result, err := s.db.Exec("DELETE FROM display_content WHERE message = ?", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		t.Fatal("new image missing display content")
+	}
+	for range 2 {
+		path, err := s.DisplayMessages(ctx, id)
+		if err != nil || len(path) != 1 || path[0].Content[1].Source != "" || path[0].Content[1].MediaType != "image/png" {
+			t.Fatal(path, err)
+		}
+	}
+	var content string
+	if err := s.db.QueryRow("SELECT content FROM display_content WHERE message = ?", id).Scan(&content); err != nil || strings.Contains(content, "base64") {
+		t.Fatal(content, err)
+	}
+	path, err := s.Messages(ctx, id)
+	if err != nil || path[0].Content[1].Source != source {
+		t.Fatal("model lost image", err)
+	}
+	s.CacheThumbnail(ctx, id, 1, []byte("preview"))
+	if _, err := s.db.Exec("DELETE FROM chats WHERE id='a'"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT (SELECT count(*) FROM display_content) + (SELECT count(*) FROM thumbnails)").Scan(&n); err != nil || n != 0 {
+		t.Fatal("orphaned image data", n, err)
 	}
 }

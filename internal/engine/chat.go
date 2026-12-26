@@ -723,7 +723,7 @@ func (e *Engine) Messages(ctx context.Context, sessionID string) ([]ChatMessage,
 	if err != nil {
 		return []ChatMessage{}, false, "", ""
 	}
-	path, err := e.Chats.Messages(ctx, c.Head)
+	path, err := e.Chats.DisplayMessages(ctx, c.Head)
 	if err != nil {
 		return []ChatMessage{}, false, "", ""
 	}
