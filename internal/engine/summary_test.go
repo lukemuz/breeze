@@ -134,7 +134,7 @@ func TestSummaryProviderAndConcurrency(t *testing.T) {
 		{config.ProviderOpenRouter, config.ProviderLocal, "off"},
 		{config.ProviderLocal, "", "off"},
 		{config.ProviderChatGPT, config.ProviderChatGPT, "unavailable"},
-		{config.ProviderMock, config.ProviderMock, "off"},
+		{"", "", "off"},
 	} {
 		_, err := e.Settings.Update(func(s *config.Settings) { s.Provider = tc.provider; s.BriefingProvider = tc.enabled })
 		if err != nil {

@@ -106,6 +106,15 @@ func Reopen(dir, addr string) (string, error) {
 	return a.Ticket, nil
 }
 
+// OpenDirectory only passes absolute, existing directories to the OS launcher.
+func OpenDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil || !filepath.IsAbs(path) || !info.IsDir() {
+		return errors.New("folder unavailable")
+	}
+	return openTarget(path)
+}
+
 func Workspace(home string) (string, error) {
 	dir := filepath.Join(home, "Breeze")
 	return dir, os.MkdirAll(dir, 0700)

@@ -267,11 +267,126 @@ func TestArchivedArtifactStaysInFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	art, err := e.Artifacts.Get("trip")
-	if err != nil || e.artifactIn(MainSession, art.Chat) || e.artifactIn(MainSession, "missing") {
+	if err != nil || e.artifactIn(MainSession, art.Meta) || e.artifactIn(MainSession, artifacts.Meta{Chat: "missing"}) {
 		t.Fatal("new default chat inherited the archived artifact", err)
 	}
 	fresh, err := e.CreateInFolder(ctx, "Trip", "")
-	if err != nil || !e.artifactIn(fresh.ID, art.Chat) {
+	if err != nil || !e.artifactIn(fresh.ID, art.Meta) {
 		t.Fatal("lost artifact in Trip", err)
+	}
+}
+
+func TestExistingFolderPaths(t *testing.T) {
+	e := newTestEngine(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, "git_repos")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.SaveFolder(projects.Project{Name: "Repos", Title: "My repos", Root: "~/git_repos"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, _ := filepath.EvalSymlinks(dir)
+	if got, err := e.FolderPath(p.Name, true); err != nil || got != canonical {
+		t.Fatal(got, err)
+	}
+	for _, name := range []string{"", p.Name} {
+		if got, err := e.FolderPath(name, false); err != nil || got != e.Notebook.Folder(name) {
+			t.Fatal(got, err)
+		}
+	}
+	if list, err := os.ReadDir(dir); err != nil || len(list) != 0 {
+		t.Fatal("changed the linked directory", list, err)
+	}
+	if _, err := e.FolderPath(dir, false); err == nil {
+		t.Fatal("accepted an arbitrary directory")
+	}
+	if err := os.Rename(dir, dir+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.FolderPath(p.Name, true); err == nil {
+		t.Fatal("accepted a missing link")
+	}
+}
+
+func TestWorkInOneProject(t *testing.T) {
+	e, ctx := newTestEngine(t), t.Context()
+	root := t.TempDir()
+	for _, rel := range []string{"team/alpha", "team/beta", "other", ".hidden", "node_modules"} {
+		if err := os.MkdirAll(filepath.Join(root, rel), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "team/alpha/README.md"), []byte("alpha"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := e.SaveFolder(projects.Project{Name: "Projects", Title: "Projects", Root: root}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", "..", "/tmp", "team/../other", ".hidden", "node_modules", "team/alpha/README.md"} {
+		if _, err := e.WorkInFolder(parent.Name, path); err == nil {
+			t.Fatal("invalid path", path)
+		}
+	}
+	alpha, err := e.WorkInFolder(parent.Name, "team/alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := e.Projects.Get(alpha.Parent)
+	if err != nil || team.Parent != parent.Name || team.Title != "team" || team.AgentWorkspace || !alpha.AgentWorkspace {
+		t.Fatal(team, err)
+	}
+	if all, err := e.ProjectList(); err != nil || len(all) != 3 {
+		t.Fatal("unexpected sibling", all, err)
+	}
+	if _, err := e.Preview(alpha.Name, "../beta"); err == nil {
+		t.Fatal("escaped child scope")
+	}
+	if v, err := e.Preview(alpha.Name, "README.md"); err != nil || v.Text != "alpha" {
+		t.Fatal(v, err)
+	}
+	alpha.Closed = true
+	alpha.Title = "Application"
+	if _, err = e.SaveFolder(alpha, true); err != nil {
+		t.Fatal(err)
+	}
+	again, err := e.WorkInFolder(team.Name, "alpha")
+	if err != nil || again.ID != alpha.ID || again.Closed || again.Title != "Application" {
+		t.Fatal(again, err)
+	}
+	chat, err := e.CreateInFolder(ctx, alpha.Name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.appendToChat(ctx, chat.ID, luft.NewUserMessage("my project")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.Artifacts.Put(artifacts.Meta{Slug: "project", Chat: chat.ID}, "page"); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := e.Chats.Get(ctx, chat.ID)
+	if e.DeleteThread(ctx, chat.ID, "stale") == nil {
+		t.Fatal("accepted stale deletion")
+	}
+	if err = e.DeleteThread(ctx, chat.ID, c.Head); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.Chats.Get(ctx, chat.ID); !errors.Is(err, ErrSession) {
+		t.Fatal("chat still present")
+	}
+	art, err := e.Artifacts.Get("project")
+	if err != nil || art.Chat != "" || art.Folder != alpha.Name || e.artifactIn(MainSession, art.Meta) {
+		t.Fatal("lost artifact scope", err)
+	}
+	parent.Root = ""
+	if _, err = e.SaveFolder(parent, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Preview(alpha.Name, "README.md"); err == nil {
+		t.Fatal("access survived parent unlink")
 	}
 }

@@ -10,11 +10,15 @@ import (
 )
 
 func Open(addr, ticket string) error {
+	return openTarget("http://" + addr + "/#launch=" + ticket)
+}
+
+func openTarget(target string) error {
 	command := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		command = "/usr/bin/open"
 	}
-	return exec.Command(command, "http://"+addr+"/#launch="+ticket).Run()
+	return exec.Command(command, target).Run()
 }
 
 func Alert(message string) {

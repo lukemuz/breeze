@@ -349,7 +349,7 @@ func TestChatModelKeepsToolApprovals(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		if switched {
-			_, _ = e.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderMock })
+			_, _ = e.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderChatGPT })
 		}
 		for _, p := range e.Approvals.ListPending() {
 			e.Approvals.Resolve(p.ID, true)

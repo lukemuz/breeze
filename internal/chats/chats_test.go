@@ -208,3 +208,21 @@ func TestDisplayMessagesPreserveOriginals(t *testing.T) {
 		t.Fatal("orphaned image data", n, err)
 	}
 }
+
+func TestDeleteAllBranches(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	msgs := s.add(t, "", "", said("user", "first"), said("assistant", "a"))
+	s.add(t, "", s.head(t), said("user", "edit"))
+	if _, err := s.db.Exec("INSERT INTO thumbnails VALUES (?,0,x'01')", msgs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, "a", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"chats", "messages", "display_content", "thumbnails"} {
+		var n int
+		if err := s.db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatal(table, n, err)
+		}
+	}
+}

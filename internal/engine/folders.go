@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
@@ -41,8 +42,16 @@ func (e *Engine) SaveFolder(p projects.Project, desktop bool) (projects.Project,
 		if prev, err := e.Projects.Get(p.Name); err == nil {
 			p.Root = prev.Root
 		}
-	} else if p.Root != "" {
-		path, err := e.linkedRoot(p.Root)
+	} else if p.Root != "" && p.Parent == "" {
+		root := p.Root
+		if strings.HasPrefix(filepath.ToSlash(root), "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return p, errRoot
+			}
+			root = filepath.Join(home, root[2:])
+		}
+		path, err := e.linkedRoot(root)
 		if err != nil {
 			return p, err
 		}
@@ -51,8 +60,12 @@ func (e *Engine) SaveFolder(p projects.Project, desktop bool) (projects.Project,
 	if _, err := e.Notebook.EnsureFolder(strings.TrimSpace(p.Name)); err != nil {
 		return p, err
 	}
+	previous, _ := e.Projects.Get(p.Name)
 	saved, err := e.Projects.Save(p)
 	if err == nil {
+		if previous.Root != "" && (saved.Root == "" || previous.AgentWorkspace && !saved.AgentWorkspace) {
+			e.stopLibraryAgents()
+		}
 		e.Changed()
 	}
 	return saved, err
@@ -150,12 +163,8 @@ func visible(name string) bool {
 // a client or a model can select the root. Neither preview nor chat writes it.
 func (e *Engine) Preview(folder, path string) (Preview, error) {
 	var result Preview
-	p, err := e.Projects.Get(folder)
-	if err != nil || p.Root == "" {
-		return result, errRoot
-	}
-	resolved, err := e.linkedRoot(p.Root)
-	if err != nil || resolved != p.Root {
+	resolved, err := e.FolderPath(folder, true)
+	if err != nil {
 		return result, errRoot
 	}
 	root, err := os.OpenRoot(resolved)
@@ -260,12 +269,13 @@ func (e *Engine) scopedNote(session, id string) (notebook.Note, error) {
 	return n, nil
 }
 
-func (e *Engine) artifactIn(session, owner string) bool {
+func (e *Engine) artifactIn(session string, meta artifacts.Meta) bool {
+	owner := meta.Chat
 	if session == owner {
 		return true
 	}
 	if owner == "" {
-		return e.scope(session) == ""
+		return e.scope(session) == meta.Folder
 	}
 	c, err := e.Chats.Get(context.Background(), owner)
 	return err == nil && c.Folder == e.scope(session)
@@ -274,14 +284,16 @@ func (e *Engine) artifactIn(session, owner string) bool {
 // Work is the view the person actually reviewed before pressing Send.
 // A stale screen must not redirect a request or share a different file.
 type Work struct {
-	Diff        bool              `json:"diff,omitempty"`
-	References  map[string]string `json:"references,omitempty"`
-	Folder      string            `json:"folder"`
-	Note        string            `json:"note"`
-	File        string            `json:"file"`
-	Revision    string            `json:"revision"`
-	Destination ModelChoice       `json:"destination"`
-	Shared      bool              `json:"shared"`
+	AgentAuto      bool              `json:"agent_auto,omitempty"`
+	AgentWorkspace bool              `json:"agent_workspace,omitempty"`
+	Diff           bool              `json:"diff,omitempty"`
+	References     map[string]string `json:"references,omitempty"`
+	Folder         string            `json:"folder"`
+	Note           string            `json:"note"`
+	File           string            `json:"file"`
+	Revision       string            `json:"revision"`
+	Destination    ModelChoice       `json:"destination"`
+	Shared         bool              `json:"shared"`
 }
 
 func (e *Engine) prepareWork(ctx context.Context, t *chatTurn, c chats.Chat, req ChatRequest, model ModelChoice) (string, error) {
@@ -336,7 +348,55 @@ func (e *Engine) prepareWork(ctx context.Context, t *chatTurn, c chats.Chat, req
 	return "", nil
 }
 
+// FolderPath selects a saved directory by membership key. Never launch a path
+// supplied by the browser, even for a previously linked folder that moved.
+func (e *Engine) FolderPath(name string, linked bool) (string, error) {
+	if !linked {
+		if err := e.checkFolder(name); err != nil {
+			return "", err
+		}
+		if name == "" {
+			return filepath.Abs(e.Notebook.Folder(""))
+		}
+		dir, err := e.Notebook.EnsureFolder(name)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Abs(dir)
+	}
+	p, err := e.Projects.Get(name)
+	if err != nil || p.Root == "" {
+		return "", errRoot
+	}
+	resolved, err := e.linkedRoot(p.Root)
+	if err != nil || resolved != p.Root {
+		return "", errRoot
+	}
+	return resolved, nil
+}
+
 func (e *Engine) CanLink(dir string) bool {
 	_, err := e.linkedRoot(dir)
 	return err == nil
+}
+
+// WorkInFolder promotes a visible subdirectory to its own chat and note scope.
+func (e *Engine) WorkInFolder(folder, path string) (projects.Project, error) {
+	root, err := e.FolderPath(folder, true)
+	if err != nil || path == "" {
+		return projects.Project{}, errRoot
+	}
+	view, err := e.Preview(folder, path)
+	if err != nil || view.Revision != "" {
+		return projects.Project{}, errRoot
+	}
+	p, err := e.Projects.WorkIn(folder, root, path)
+	if err != nil {
+		return projects.Project{}, err
+	}
+	if _, err := e.Notebook.EnsureFolder(p.Name); err != nil {
+		return projects.Project{}, err
+	}
+	e.Changed()
+	return p, nil
 }

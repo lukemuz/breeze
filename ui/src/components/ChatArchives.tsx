@@ -6,7 +6,11 @@ import { useWorkspace } from '../lib/workspace';
 import { inputClass, primaryButton, secondaryButton } from './Cards';
 import { Markdown } from './Markdown';
 
-export function ChatArchives({ className, onRestored }: { className?: string; onRestored: (thread: string) => void }) {
+export function ChatArchives({ className, onRestored, onDelete }: {
+  className?: string;
+  onRestored: (thread: string) => void;
+  onDelete: (id: string, head: string, title: string) => Promise<boolean>;
+}) {
   const w = useWorkspace();
   const { client } = w;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -130,6 +134,21 @@ export function ChatArchives({ className, onRestored }: { className?: string; on
           <div className="flex justify-between gap-2">
             <button type="button" className={secondaryButton} onClick={() => setSelected(undefined)}>
               Back
+            </button>
+            <button
+              type="button"
+              className="ml-auto px-2 text-danger"
+              disabled={saving || loading}
+              onClick={async () => {
+                setSaving(true);
+                if (await onDelete(selected.id, selected.head, name(selected))) {
+                  setMessages([]);
+                  setSelected(undefined);
+                }
+                setSaving(false);
+              }}
+            >
+              Delete chat
             </button>
             <button type="button" className={primaryButton} disabled={saving || loading} onClick={() => void restore(selected)}>
               Restore chat

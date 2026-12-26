@@ -16,7 +16,21 @@ await fs.writeFile(home + '/xdg-open', '#!/bin/sh\nprintf %s "$1" > "$HOME/opene
 await fs.writeFile(
   home + '/claude',
   `#!/bin/sh
-cat > "$HOME/claude.input"
+if [ "$1" = --print ]; then
+  echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"sonnet","displayName":"Sonnet"},{"value":"opus","displayName":"Opus"}]}}}'
+  exit 0
+fi
+echo "$@" > "$HOME/claude.args"
+IFS= read -r line
+printf '%s' "$line" > "$HOME/claude.input"
+pwd > "$HOME/claude.cwd"
+case "$line" in
+  *'project probe'*)
+    echo '{"type":"control_request","request_id":"p","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"../beta/test.md"}}}'
+    IFS= read -r result
+    printf '%s' "$result" > "$HOME/claude.decision"
+    ;;
+esac
 echo '{"type":"result","subtype":"success","session_id":"claude-chat","result":"A train to Kyoto."}'
 `,
   { mode: 0o700 },
@@ -24,11 +38,39 @@ echo '{"type":"result","subtype":"success","session_id":"claude-chat","result":"
 await fs.writeFile(
   home + '/agy',
   `#!/bin/sh
-cat > "$HOME/agy.input"
-echo '{"event":"result","result":{"conversation_id":"gemini-chat","status":"SUCCESS","response":"Visit Kyoto in May."}}'
+if [ "$1" = models ]; then
+  printf 'example-high\\tExample (High)\\n'
+  exit 0
+fi
+[ "$1" = acp ] || exit 1
+exec /usr/bin/node "$HOME/acp.cjs"
 `,
   { mode: 0o700 },
 );
+await fs.writeFile(home + '/acp.cjs', `
+const fs = require('node:fs');
+const send = (o) => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
+const sessionId = 'gemini-chat';
+let prompt;
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params, result } = JSON.parse(line);
+  fs.appendFileSync(process.env.HOME + '/agy.input', line + '\\n');
+  if (method === 'session/new') return send({ id, result: { sessionId } });
+  if (method === 'session/prompt') {
+    prompt = id;
+    return send({ id: 'review', method: 'session/request_permission', params: {
+      sessionId, toolCall: { title: 'Read itinerary', kind: 'read', rawInput: { path: 'itinerary.md' } },
+      options: [{ kind: 'allow_always', optionId: 'always' }, { kind: 'allow_once', optionId: 'one' }, { kind: 'reject_once', optionId: 'no' }]
+    }});
+  }
+  if (id === 'review') {
+    if (result.outcome.optionId !== 'one') process.exit(1);
+    send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Visit Kyoto in May.' } } } });
+    return send({ id: prompt, result: { stopReason: 'end_turn' } });
+  }
+  send({ id, result: {} });
+});
+`);
 const socket = net.createServer().listen(0, '127.0.0.1');
 await once(socket, 'listening');
 const host = '127.0.0.1:' + socket.address().port;
@@ -51,7 +93,8 @@ try {
   assert(ticket && token && !url.includes(token) && !logs.includes(token) && !logs.includes(ticket));
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium', chromiumSandbox: true });
   const page = await browser.newPage();
-  page.on('pageerror', (e) => console.error(e.message));
+  const errors = [];
+  page.on('pageerror', (e) => { errors.push(e.message); console.error(e.stack); });
   page.setDefaultTimeout(8000);
   const button = (name) => page.getByRole('button', { name }).filter({ visible: true }).first();
   await page.goto(url);
@@ -62,79 +105,127 @@ try {
     await page.screenshot({ path: process.env.BREEZE_TEST_SCREENSHOTS + '/desktop-install.png', animations: 'disabled' });
   await button(/Antigravity CLI/).click();
   await button('All options').click();
-  await button(/Try the demo/).click();
-  await page.getByText(/Demo mode · Replies/).waitFor();
-  const composer = page.getByRole('textbox', { name: 'Message Breeze' });
-  const starter = (name) => page.getByRole('button', { name, exact: true });
-  const tryExample = async (name, prompt) => {
-    await starter(name).click();
-    assert.equal(await composer.inputValue(), prompt);
-    await button('Send message').click();
+  assert.equal(await page.getByText(/demo/i).count(), 0);
+  await button('Set up later').click();
+  await fs.mkdir(home + '/git_repos/alpha', { recursive: true });
+  await fs.mkdir(home + '/git_repos/beta');
+  await fs.writeFile(home + '/git_repos/alpha/one.md', 'first');
+  await fs.writeFile(home + '/git_repos/readme.md', 'Already here');
+  const reveal = async (name, expected) => {
+    const response = page.waitForResponse((r) => r.url().endsWith('/api/desktop/reveal'));
+    await button(name).click();
+    assert.equal((await response).status(), 200);
+    assert.match(await fs.readFile(home + '/opened', 'utf8'), expected);
   };
-  await tryExample('Packing list', "Make a packing list for today's train trip.");
-  const list = page.getByRole('region', { name: 'Checklist: Train trip packing list' });
-  await list.getByRole('checkbox', { name: 'Complete Download train tickets' }).click();
-  await list.getByText('1 of 3 done').waitFor();
-  if (process.env.BREEZE_TEST_SCREENSHOTS)
-    await page.screenshot({ path: process.env.BREEZE_TEST_SCREENSHOTS + '/demo-list.png', animations: 'disabled' });
-  await composer.fill('What’s due today?');
-  await button('Send message').click();
-  const today = page.getByRole('region', { name: 'Today briefing' });
-  await today.getByText('Fill a water bottle', { exact: true }).first().waitFor();
-  assert.equal(await today.getByText('Download train tickets', { exact: true }).count(), 0);
-  assert.equal(await page.getByText(/"as_of"/).count(), 0);
-
+  await page.locator('header').getByRole('button', { name: 'Library' }).click();
+  await reveal('Open in file manager', /\.breeze\/notebook$/);
+  await page.getByRole('main').getByRole('button', { name: 'Add existing folder' }).click();
+  await button('Enter path').click();
+  await page.getByLabel('Directory path').fill('~/git_repos');
+  await button('Add to Library').click();
+  await button('readme.md').waitFor();
+  await reveal('Open in file manager', /\/git_repos$/);
+  await reveal('Show notes on disk', /\.breeze\/notebook\/folder-git-repos-/);
+  assert.deepEqual((await fs.readdir(home + '/git_repos')).sort(), ['alpha', 'beta', 'readme.md']);
+  await button('Work in alpha').click();
+  await button('one.md').waitFor();
+  await reveal('Open in file manager', /\/git_repos\/alpha$/);
+  const sidebar = page.locator('aside').first();
+  await sidebar.getByRole('button', { name: 'alpha', exact: true }).waitFor();
+  assert.equal(await sidebar.getByText('beta').count(), 0);
+  await button('Folder options').click();
+  await page.getByRole('menuitem', { name: 'Close project' }).click();
+  await button('Work in beta').waitFor();
+  await sidebar.getByRole('button', { name: 'alpha', exact: true }).waitFor({ state: 'hidden' });
+  await button('Work in alpha').click();
+  await button('one.md').waitFor();
+  await page.reload();
+  await button(/Claude Code/).click();
+  await button('Start chatting').click();
   await button('New chat').click();
-  await tryExample('Memory', 'Remember I prefer direct trains.');
-  const memory = page.getByRole('list', { name: 'Saved to About me' });
-  await memory.getByText(/Remembered: I prefer direct trains/).waitFor();
-  await memory.getByRole('button', { name: 'Undo' }).click();
-  await memory.getByRole('button', { name: 'Undo' }).waitFor({ state: 'hidden' });
-
-  await button('New chat').click();
-  await tryExample('Reminder', 'Remind me in 5 minutes to pack my phone charger.');
-  const follow = page.getByRole('region', { name: 'What Breeze keeps doing here' });
-  await follow.getByRole('button', { name: /Pack my phone charger/i }).click();
-  await follow.getByRole('button', { name: 'Check now' }).click();
-  await page.getByText(/Time to pack your phone charger/).waitFor();
-  await follow.waitFor({ state: 'hidden' });
-
-  await button('New chat').click();
-  await starter('Packing list').waitFor();
+  const composer = page.getByRole('textbox', { name: 'Message Breeze' });
+  await composer.fill('/');
+  await page.getByRole('listbox', { name: 'Slash commands' }).waitFor();
+  await composer.press('ArrowDown');
+  await composer.press('Escape');
+  await page.getByRole('listbox', { name: 'Slash commands' }).waitFor({ state: 'hidden' });
+  await composer.fill('/model');
+  await composer.press('Enter');
+  await button(/^Sonnet Claude Code/).click();
+  await button('Change model. Now using Claude Code · sonnet').waitFor();
+  assert.equal(await composer.inputValue(), '');
+  const permissions = page.getByRole('combobox', { name: 'Agent permissions' });
+  await permissions.waitFor();
+  assert.equal(await permissions.inputValue(), 'ask');
   await composer.fill('First trip');
   await button('Send message').click();
-  await page
-    .getByText(/The demo uses scripted replies/)
-    .first()
-    .waitFor();
+  await page.getByText('A train to Kyoto.', { exact: true }).first().waitFor();
   assert.equal((await once(open(), 'exit'))[0], 0);
   const next = await fs.readFile(home + '/opened', 'utf8');
   assert(next !== url && !next.includes(token));
   await page.goto(next);
-  await page
-    .getByText(/The demo uses scripted replies/)
-    .first()
-    .waitFor();
+  await page.getByText('A train to Kyoto.', { exact: true }).first().waitFor();
   await button('Settings').click();
-  for (const name of ['Claude Code', 'Antigravity CLI']) {
-    const allow = page.getByRole('checkbox', { name: 'Show ' + name + ' in chat' });
-    await allow.click();
-    await page.getByRole('checkbox', { name: 'Show ' + name + ' in chat', checked: true }).waitFor();
-  }
+  await button('Claude Code model').click();
+  await button(/^Opus Claude Code/).click();
+  await button('Claude Code model · opus').waitFor();
+  const allow = page.getByRole('checkbox', { name: /Show Antigravity CLI in chat/ });
+  await allow.click();
+  await button('Antigravity CLI model').click();
+  await button(/^Example .*Antigravity/).click();
+  await button('Antigravity CLI model · example-high').waitFor();
   await button(/First trip/).click();
-  for (const [from, to, reply] of [
-    ['Demo', 'Claude Code', 'A train to Kyoto.'],
-    ['Claude Code', 'Antigravity CLI', 'Visit Kyoto in May.'],
-  ]) {
-    await button('Change model. Now using ' + from).click();
-    await button(new RegExp('^' + to + ' CLI default')).click();
-    await button('Change model. Now using ' + to.split(' CLI')[0]).waitFor();
-    await page.getByRole('textbox', { name: 'Message Breeze' }).fill('What next?');
-    await button('Send message').click();
-    await button('Share and send').click();
-    await page.getByText(reply, { exact: true }).first().waitFor();
-  }
+  await button('Change model. Now using Claude Code · sonnet').click();
+  await button(/^Example .*Antigravity/).click();
+  await button('Change model. Now using Antigravity · example-high').waitFor();
+  assert.match(await fs.readFile(home + '/claude.input', 'utf8'), /git_repos/);
+  await permissions.selectOption('auto');
+  await composer.fill('What next?');
+  await button('Send message').click();
+  await button('Share and send').click();
+  await page.getByText(/Antigravity CLI · Read itinerary/).waitFor();
+  await button('Allow once').click();
+  await page.getByText('Visit Kyoto in May.', { exact: true }).first().waitFor();
+  const acp = await fs.readFile(home + '/agy.input', 'utf8');
+  assert.match(acp, /"modelId":"example-high"/);
+  assert.match(acp, /"modeId":"auto"/);
+  assert.match(await fs.readFile(home + '/claude.args', 'utf8'), /--model sonnet/);
   assert((await fs.readFile(home + '/agy.input', 'utf8')).includes('A train to Kyoto.'));
+  await button('Options for First trip').click();
+  page.once('dialog', (d) => d.dismiss());
+  await page.getByRole('menuitem', { name: 'Delete chat' }).click();
+  await button('Options for First trip').click();
+  await page.getByRole('menuitem', { name: 'Archive' }).click();
+  await button('Archived chats').click();
+  const archives = page.getByRole('dialog', { name: 'Archived chats' });
+  await archives.getByText('First trip', { exact: true }).first().click();
+  page.once('dialog', (d) => d.accept());
+  await archives.getByRole('button', { name: 'Delete chat' }).click();
+  await archives.getByText('Chats you archive appear here.').waitFor();
+  await button('Close archived chats').click();
+  await button('New chat').click();
+  await composer.fill('Remove this');
+  await button('Send message').click();
+  await page.getByText('A train to Kyoto.', { exact: true }).first().waitFor();
+  await button('Options for Remove this').click();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('menuitem', { name: 'Delete chat' }).click();
+  await button('Options for Remove this').waitFor({ state: 'hidden' });
+  await button('Show contents of git_repos').click();
+  await sidebar.getByRole('button', { name: 'alpha', exact: true }).click();
+  await page.getByRole('main').getByRole('button', { name: 'New chat' }).click();
+  await permissions.waitFor();
+  assert.equal(await permissions.inputValue(), 'ask');
+  await page.getByText('git_repos / alpha', {exact: true}).first().waitFor();
+  await permissions.selectOption('auto');
+  await composer.fill('project probe');
+  await button('Send message').click();
+  await page.getByText('Claude Code · Read', {exact:true}).waitFor();
+  await button('Don’t allow').click();
+  await page.getByText('A train to Kyoto.', {exact: true}).first().waitFor();
+  assert.equal((await fs.readFile(home + '/claude.cwd','utf8')).trim(), home + '/git_repos/alpha');
+  assert.match(await fs.readFile(home + '/claude.args','utf8'), /--permission-mode auto/);
+  assert.equal(JSON.parse(await fs.readFile(home + '/claude.decision','utf8')).response.response.behavior, 'deny');
   await button('Settings').click();
   const update = page.getByRole('link', { name: /How to update/ });
   assert.equal(await update.getAttribute('href'), 'https://github.com/lukemuz/breeze/blob/main/docs/install.md#update');
@@ -142,7 +233,8 @@ try {
   await button('Quit Breeze').click();
   await Promise.race([done, delay(5000, null, { ref: false })]);
   assert.equal(app.exitCode, 0);
-  console.log('First launch, single-use login, checklist, Today, memory undo, reminder, reopen, agent handoff and quit passed');
+  assert.deepEqual(errors, []);
+  console.log('First launch, single-use login, project hierarchy, file manager, slash commands, agent switching, deletion and quit passed');
 } finally {
   if (app.exitCode === null) app.kill();
   await browser?.close();

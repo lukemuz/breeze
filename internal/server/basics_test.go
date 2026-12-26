@@ -27,6 +27,7 @@ func TestChatAndMemoryEndpoints(t *testing.T) {
 		}
 		return r
 	}
+	e.eng.SetCustomProvider(&morningModel{steps: []string{"remember"}, input: json.RawMessage(`{"text":"I prefer trains"}`)})
 	want(200, "POST", "/api/chat", map[string]any{"message": "remember I prefer trains", "sync": true})
 	var changes []memory.Change
 	decode(want(200, "GET", "/api/memory/profile/changes", nil), &changes)

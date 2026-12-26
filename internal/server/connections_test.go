@@ -140,6 +140,7 @@ func (f *services) RoundTrip(r *http.Request) (*http.Response, error) {
 type morningModel struct {
 	failFollowup bool
 	steps        []string
+	input        json.RawMessage
 	create       json.RawMessage
 	calls        atomic.Int32
 }
@@ -160,6 +161,9 @@ func (m *morningModel) Call(_ context.Context, r luft.ProviderRequest) (luft.Pro
 	if i < len(m.steps) {
 		name = m.steps[i]
 		args = json.RawMessage(`{}`)
+		if m.input != nil {
+			args = m.input
+		}
 	}
 	if m.create != nil {
 		name, args = "follow_up", m.create

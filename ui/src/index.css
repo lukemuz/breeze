@@ -214,10 +214,6 @@
   margin: 0 auto 1rem;
   color: var(--color-faint);
 }
-.setup-illustration .paper-plane {
-  width: 100%;
-  margin: 0;
-}
 .composer {
   box-shadow:
     0 2px 5px light-dark(#37281407, #0002),

@@ -2,6 +2,8 @@
 
 Design direction and acceptance criteria · December 2026
 
+See [project access](project-access.md) for how installed agents use linked directories and request permission.
+
 **Goal.** Make Breeze the most useful way to work with AI and the one people want to open. It should feel compelling, easy, fun and beautiful to use, from a first question on a phone to an afternoon spent working in a folder.
 
 - Give a new visitor something interesting to try immediately. A starter puts editable words into the composer. The person decides when to send.
@@ -28,7 +30,7 @@ Keep the familiar word **folder**. Use it for a folder created in Breeze and for
 ## The interface
 
 - **Start immediately.** A first visit opens an empty composer. Ask a question, drop something in or open a folder. A quick answer ends there. When there's something worth keeping, Breeze can offer **Keep together in Lisbon**. One click files the conversation and its results. No questionnaire.
-- **One sidebar.** New chat, Today, Library and recent work. Library is the root. Its plus button offers **New folder** and **Open folder**. No Projects tab or second hierarchy. Pin what matters. Search the rest with Ctrl+K or Cmd+K.
+- **One sidebar.** New chat, Today, Library and recent work. Library is the root. Choose **Add existing folder** to link a desktop directory or **New folder** for a Breeze folder. No Projects tab or second hierarchy. Pin what matters. Search the rest with Ctrl+K or Cmd+K.
 - **Open the thing you care about.** Opening a trip returns to the itinerary if that was your last view. Opening a repo can return to a diff, terminal, conversation or file. Remember this per device. A folder name in the breadcrumb opens its contents. Show ordinary names first. Reveal paths, branches and raw directory listings when useful.
 - **One place to ask.** Keep the same composer under a conversation, plan, file or diff. A question gets an answer. A request to change the plan updates it in place with Undo. Open the conversation alongside it when useful. The output can fill the screen. On phones, move between work and conversation without losing a draft.
 - **Work directly too.** Check a box, edit a sentence, rearrange a day or run a test. A manual change is just as real as a model's change. Show the current version, who changed it and how to undo it. Never make someone ask AI to do something easier by hand.
@@ -112,7 +114,7 @@ Design the data model from scratch. There is no backward compatibility or migrat
 
 ## Scope of this build
 
-The first implementation uses the desktop service and installable web app. It combines the old project and Library navigation into folders, with a shared Markdown editor, chat, folder context and document history. The internal project key determines membership. Renaming a folder changes its display title. External files are read-only previews, with optional single-file Git comparison. They are identified by link and relative path. Reopen renamed files explicitly. A coding job is a separate, approved action.
+The first implementation uses the desktop service and installable web app. It combines the old project and Library navigation into folders, with a shared Markdown editor, chat, folder context and document history. The internal project key determines membership. Renaming a folder changes its display title. The file browser offers read-only previews with optional single-file Git comparison. Installed agents can work directly in a selected project using their own permissions. They are identified by link and relative path. Reopen renamed files explicitly. A coding job is a separate, approved action.
 
 The desktop view hint is transient. Each browser remembers its own chat and document IDs, drafts and pending sends. The static shell is cached independently from private API responses. The host records delivery with the original message in SQLite. If a receipt is missing after a connection loss, reconciliation closes the request ID before returning the text to the user.
 
@@ -124,6 +126,6 @@ Build one complete path before adding terminal layouts or more providers. Start 
 
 **Release check.** Pair from a fresh install. Send a photo. Lock the phone during an answer. Move between Wi-Fi and cellular. Open a notification with the app closed. Interrupt a send after the host accepts it. Restart the desktop service. Try an unreachable host and reload mid-draft. Verify one message, one action, a preserved draft and no need to pair again. Revoke the phone and verify it can no longer read or act. Run the test on the actual device before declaring phone access ready.
 
-**Automated coverage.** The Go tests exercise model handoff with scripted responses, authorization, revision conflicts, Git comparison, device persistence and send receipts. The browser suite uses an isolated demo host, a scripted local model endpoint and two Chromium profiles. It checks which conversation and document text reached the model. Run `make all` and `npm --prefix ui run test:devices`. Set `CHROMIUM` to your browser executable if it isn't at `/usr/bin/chromium`. Set `BREEZE_TEST_SCREENSHOTS` to an existing directory to capture both screens. Real iOS and Android installation, cellular routing and push delivery still require hardware testing.
+**Automated coverage.** The Go tests exercise model handoff with scripted responses, authorization, revision conflicts, Git comparison, device persistence and send receipts. The browser suite uses an isolated test host, a scripted local model endpoint and two Chromium profiles. It checks which conversation and document text reached the model. Run `make all` and `npm --prefix ui run test:devices`. Set `CHROMIUM` to your browser executable if it isn't at `/usr/bin/chromium`. Set `BREEZE_TEST_SCREENSHOTS` to an existing directory to capture both screens. Real iOS and Android installation, cellular routing and push delivery still require hardware testing.
 
 Measure whether people can resume without a recap, tell what will be shared, see exactly what changed and recover from a bad edit. If they need to understand how the model stores context to succeed, simplify the design.

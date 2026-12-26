@@ -12,6 +12,7 @@ export function ModelSheet({
   onClose,
   title,
   current,
+  agent,
   onPick,
   onReset,
 }: {
@@ -19,6 +20,7 @@ export function ModelSheet({
   onClose: () => void;
   title: string;
   current?: ModelChoice;
+  agent?: string;
   onPick: (m: ModelChoice) => void;
   onReset?: () => void;
 }) {
@@ -33,13 +35,14 @@ export function ModelSheet({
     if (!open) return;
     let active = true;
     setQuery('');
+    setOptions(undefined);
     setProblem('');
     setFavorites(saved);
     w.client
-      .models()
+      .models(agent)
       .then((r) => {
         if (!active) return;
-        setOptions(r.models);
+        setOptions(r.models ?? []);
         setProblem(r.problem ?? '');
       })
       .catch((err) => active && setProblem(errorMessage(err, 'Could not load models')));
@@ -48,7 +51,7 @@ export function ModelSheet({
     };
     // Favorites are edited here and saved as they change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, w.client]);
+  }, [open, w.client, agent]);
 
   const star = async (m: ModelOption) => {
     const key = modelKey(m);
@@ -125,7 +128,7 @@ export function ModelSheet({
             })}
           </section>
         ))}
-        {options && !w.state?.device && !query && !paid && !w.state?.settings.has_openrouter_api_key && (
+        {options && !agent && !w.state?.device && !query && !paid && !w.state?.settings.has_openrouter_api_key && (
           <button
             type="button"
             className="text-left link"

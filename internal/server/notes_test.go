@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/server"
@@ -16,9 +15,6 @@ import (
 func TestNotesAndTasks(t *testing.T) {
 	e, err := engine.New(t.TempDir(), t.TempDir())
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = e.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderMock }); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := server.New(e, server.Options{Token: testToken})

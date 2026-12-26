@@ -4,8 +4,8 @@ export const isAgent = (provider?: string) => provider === 'claude' || provider 
 export const installedAgents = (workers: WorkerInfo[]) => workers.filter((w) => w.installed && w.enabled && isAgent(w.id));
 export const agentSetup = (id: string) => ({ provider: id, toggle_worker: { id, chat: true } });
 export const agentHint =
-  'Runs the installed app for messages you send, including from your phone. It receives chat text, About me and shared documents and may keep its own history. Its account and usage limits apply.';
-export const agentLimits = 'For photos, Breeze tools, document edits and scheduled checks, switch to ChatGPT, OpenRouter or a local model.';
+  'Runs the installed app for messages you send, including from your phone. It receives chat text, About me, shared documents and linked paths. Project chats use its tools and permissions. It may keep its own history. Its account and usage limits apply.';
+export const agentLimits = 'For photos, Breeze tools, notebook edits and scheduled checks, switch to ChatGPT, OpenRouter or a local model.';
 
 export const modelKey = (m: ModelChoice) => m.provider + ':' + m.model;
 
@@ -14,10 +14,12 @@ const UPPER = new Set(['gpt', 'glm', 'ai', 'oss']);
 // Readable without the catalog, which may be offline or no longer list a model.
 export function modelName(m?: ModelChoice, options: ModelOption[] = []): string {
   if (!m) return '';
-  if (m.provider === 'mock') return 'Demo';
-  if (m.provider === 'claude') return 'Claude Code';
-  if (m.provider === 'agy') return 'Antigravity';
   const known = options.find((o) => modelKey(o) === modelKey(m))?.name;
+  if (isAgent(m.provider)) {
+    const name = m.provider === 'agy' ? 'Antigravity' : 'Claude Code';
+    if (!m.model || m.model === 'default') return name;
+    return name + ' · ' + (known || m.model);
+  }
   if (known) return known.replace(/^[^:]{1,30}: /, '');
   if (m.provider === 'local') return m.model || 'Local model';
   return (
@@ -36,7 +38,7 @@ export const providerName = (id: string) =>
   ] ?? id;
 
 export function priceLabel(m: ModelOption): string {
-  if (isAgent(m.provider)) return (m.model === 'default' ? 'CLI default' : m.model) + ' · Text and shared documents';
+  if (isAgent(m.provider)) return m.model === 'default' ? 'CLI default · Text and shared documents' : modelName(m);
   if (m.provider === 'chatgpt') return 'Included in your plan';
   if (m.provider === 'local') return 'Free';
   if (!m.input_price && !m.output_price) return m.model.endsWith(':free') ? 'Free' : '';
@@ -57,7 +59,7 @@ export function modelGroups(options: ModelOption[], favorites: string[], query: 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length) {
     const items = options.filter((o) => {
-      const text = [o.name, o.model, providerName(o.provider), o.provider === 'agy' ? 'Gemini' : ''].join(' ').toLowerCase();
+      const text = [o.name, o.model, providerName(o.provider), o.provider === 'agy' ? 'Antigravity Gemini' : o.provider === 'claude' ? 'Claude Code' : ''].join(' ').toLowerCase();
       return words.every((w) => text.includes(w));
     });
     return items.length ? [{ title: 'Results', items: items.slice(0, 60) }] : [];
@@ -73,7 +75,9 @@ export function modelGroups(options: ModelOption[], favorites: string[], query: 
   return [
     { title: 'Favorites', items: starred },
     { title: 'Your ChatGPT plan', items: rest.filter((o) => o.provider === 'chatgpt') },
-    { title: 'Installed agents', items: rest.filter((o) => isAgent(o.provider)) },
+    { title: 'Installed agents', items: rest.filter((o) => isAgent(o.provider) && o.model === 'default') },
+    { title: 'Claude Code', items: rest.filter((o) => o.provider === 'claude' && o.model !== 'default') },
+    { title: 'Antigravity', items: rest.filter((o) => o.provider === 'agy' && o.model !== 'default') },
     { title: 'On your computer', items: rest.filter((o) => o.provider === 'local') },
     { title: 'Newest on OpenRouter', items: recent },
   ].filter((g) => g.items.length);

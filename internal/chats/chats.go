@@ -347,6 +347,24 @@ func (s *Store) Update(ctx context.Context, id string, change func(*Chat) error)
 	})
 }
 
+// Delete removes every branch, including display content and thumbnails via
+// foreign keys. Content-free delivery IDs stay sealed against late retries.
+func (s *Store) Delete(ctx context.Context, id string, replace bool) error {
+	return s.tx(ctx, func(q queryer) error {
+		result, err := q.ExecContext(ctx, "DELETE FROM chats WHERE id = ?", id)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return ErrNotFound
+		}
+		if replace {
+			return create(ctx, q, Chat{ID: id})
+		}
+		return nil
+	})
+}
+
 // Rekey gives a chat a new ID.
 func (s *Store) Rekey(ctx context.Context, from, to string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE chats SET id = ? WHERE id = ?", to, from)

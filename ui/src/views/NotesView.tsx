@@ -369,7 +369,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                   <Select className="mt-1" value={draft.project ?? ''} onChange={(e) => change({ project: e.target.value })}>
                     <option value="">Library</option>
                     {w.folders.map((p) => (
-                      <option key={p.id} value={p.name}>{p.title}</option>
+                      <option key={p.id} value={p.name}>{w.folderTitle(p.name)}</option>
                     ))}
                   </Select>
                 </label>

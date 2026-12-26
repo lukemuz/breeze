@@ -21,6 +21,7 @@ var ErrSession = chats.ErrNotFound
 
 // Thread describes one chat in the list.
 type Thread struct {
+	Head      string `json:"head"`
 	Folder    string `json:"folder,omitempty"`
 	ID        string `json:"id"`
 	Title     string `json:"title"`
@@ -36,6 +37,7 @@ type Thread struct {
 }
 
 type Archive struct {
+	Head      string    `json:"head"`
 	ID        string    `json:"id"`
 	Title     string    `json:"title,omitempty"`
 	Preview   string    `json:"preview"`
@@ -101,7 +103,7 @@ func (e *Engine) changeChat(ctx context.Context, id string, change func(*chats.C
 
 func (e *Engine) thread(c chats.Chat) Thread {
 	t := Thread{
-		ID: c.ID, Folder: c.Folder, Title: c.Name(), Preview: oneLine(plainReport(c.Preview), 90), Busy: e.SessionBusy(c.ID),
+		ID: c.ID, Head: c.Head, Folder: c.Folder, Title: c.Name(), Preview: oneLine(plainReport(c.Preview), 90), Busy: e.SessionBusy(c.ID),
 		Empty:  c.Head == "" && len(c.Notes) == 0,
 		Unread: c.Unread, Follow: e.followView(c, false),
 	}
@@ -200,6 +202,34 @@ func (e *Engine) ArchiveThread(ctx context.Context, id string) error {
 	})
 }
 
+// DeleteThread requires the exact branch shown in the confirmation, since
+// another device may have replied or reused the default chat in the meantime.
+func (e *Engine) DeleteThread(ctx context.Context, id, head string) error {
+	if !e.interrupt(id) {
+		return ErrBusy
+	}
+	e.sessionMu.Lock()
+	defer e.sessionMu.Unlock()
+	if e.turn(id) != nil {
+		return ErrBusy
+	}
+	c, err := e.Chats.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if head == "" || head != c.Head {
+		return errors.New("this chat changed. Open it again before deleting")
+	}
+	if err := e.Artifacts.DetachChat(id, c.Folder); err != nil {
+		return err
+	}
+	if err := e.Chats.Delete(ctx, id, id == MainSession); err != nil {
+		return err
+	}
+	e.publish(WireEvent{Type: "state_changed", SessionID: id})
+	return nil
+}
+
 // RestoreThread puts an archived chat back in the list.
 func (e *Engine) RestoreThread(ctx context.Context, id string) (Thread, error) {
 	c, err := e.archived(ctx, id)
@@ -254,7 +284,7 @@ func (e *Engine) Archives(ctx context.Context, query string) ([]Archive, error) 
 		} else if query != "" && !strings.Contains(strings.ToLower(c.Name()), query) {
 			continue
 		}
-		out = append(out, Archive{ID: c.ID, Title: c.Name(), Preview: oneLine(plainReport(preview), 150), CreatedAt: c.Archived})
+		out = append(out, Archive{ID: c.ID, Head: c.Head, Title: c.Name(), Preview: oneLine(plainReport(preview), 150), CreatedAt: c.Archived})
 	}
 	return out, nil
 }

@@ -118,3 +118,17 @@ func (s *Server) handleDirectories(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"path": dir, "parent": filepath.Dir(dir), "entries": list, "selectable": s.engine.CanLink(dir)})
 }
+
+func (s *Server) handleWorkFolder(w http.ResponseWriter, r *http.Request) {
+	var input struct{ Folder, Path string }
+	if decodeJSON(r, &input) != nil {
+		writeError(w, 400, "Choose a subfolder.")
+		return
+	}
+	p, err := s.engine.WorkInFolder(input.Folder, input.Path)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]string{"name": p.Name})
+}

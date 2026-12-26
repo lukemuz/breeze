@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/lukemuz/breeze/internal/chats"
-	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 )
@@ -112,7 +111,7 @@ func TestJobReportDuringTurnIsNotLost(t *testing.T) {
 
 func TestFullHistoryIsPersistedDespiteContextTrimming(t *testing.T) {
 	e := newTestEngine(t)
-	_, _ = e.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderMock })
+	e.SetCustomProvider(&toolSequence{})
 	big := strings.Repeat("lorem ipsum dolor sit amet ", 1500) // ~10k tokens per message
 	for i := 0; i < 6; i++ {
 		if _, err := e.SendMessage(context.Background(), MainSession, big); err != nil {
@@ -126,7 +125,7 @@ func TestFullHistoryIsPersistedDespiteContextTrimming(t *testing.T) {
 
 func TestArchivingTheMainChatStartsAnother(t *testing.T) {
 	e := newTestEngine(t)
-	_, _ = e.Settings.Update(func(s *config.Settings) { s.Provider = config.ProviderMock })
+	e.SetCustomProvider(&toolSequence{})
 	if _, err := e.SendMessage(t.Context(), MainSession, "keep me"); err != nil {
 		t.Fatal(err)
 	}

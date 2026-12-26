@@ -1,6 +1,6 @@
 # Connections
 
-Connect services in **Settings → Connections** on the computer that runs Breeze. Nothing is connected at first, and [web search](guide.md#web-search) works without it. The tools need a real model, not Demo.
+Connect services in **Settings → Connections** on the computer that runs Breeze. Nothing is connected at first, and [web search](guide.md#web-search) works without it.
 
 | Service | What Breeze can do |
 | --- | --- |

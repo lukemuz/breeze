@@ -11,6 +11,8 @@ export interface AttachmentInput {
 }
 
 export interface Work {
+  agent_workspace?: boolean;
+  agent_auto?: boolean;
   diff?: boolean;
   references: Record<string, string>;
   folder: string;
@@ -27,6 +29,7 @@ export interface Preview {
   revision?: string;
 }
 export interface ChatThread {
+  head: string;
   folder?: string;
   id: string;
   title: string;
@@ -163,6 +166,7 @@ export interface ChatMessage {
 }
 
 export interface ChatArchive {
+  head: string;
   id: string;
   title?: string;
   preview: string;
@@ -194,6 +198,10 @@ export interface InboxItem {
 }
 
 export interface Project {
+  agent_workspace?: boolean;
+  parent?: string;
+  subdir?: string;
+  closed?: boolean;
   color?: string;
   root?: string;
   pinned?: boolean;
@@ -315,6 +323,7 @@ export interface ChatGPTState {
 }
 
 export interface WorkerInfo {
+  chat_model?: string;
   chat?: boolean;
   share_reads?: boolean;
   id: string;
@@ -376,7 +385,7 @@ export interface ArtifactFull extends ArtifactMeta {
 
 export interface PublicSettings {
   ai_briefing: boolean;
-  provider: 'chatgpt' | 'openrouter' | 'local' | 'mock' | string;
+  provider: 'chatgpt' | 'openrouter' | 'local' | string;
   preferred_worker?: string;
   openrouter_model: string;
   favorite_models?: string[];
@@ -403,6 +412,7 @@ export interface PublicSettings {
 
 export interface BreezeState {
   desktop_version?: string;
+  library_path?: string;
   device?: string;
   desktop?: { session: string; note?: string };
   chatgpt?: ChatGPTState;
@@ -498,6 +508,9 @@ export class BreezeClient {
     return `${wsBase}/api/events?token=${encodeURIComponent(this.token)}`;
   }
 
+  revealFolder(folder: string, linked: boolean) {
+    return this.post('/api/desktop/reveal', { folder, linked });
+  }
   quit() {
     return this.post('/api/desktop/quit');
   }
@@ -548,8 +561,8 @@ export class BreezeClient {
   setChatModel(session: string, model?: ModelChoice): Promise<{ ok: boolean }> {
     return this.post('/api/chat/model', { session_id: session, ...model });
   }
-  models(): Promise<{ models: ModelOption[]; problem?: string }> {
-    return this.request('/api/models');
+  models(agent?: string): Promise<{ models: ModelOption[]; problem?: string }> {
+    return this.request('/api/models' + (agent ? '?' + new URLSearchParams({ agent }) : ''));
   }
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });
@@ -593,6 +606,9 @@ export class BreezeClient {
   /** Ends a permission given for the rest of a chat. */
   askAgain(session: string, id: string): Promise<{ ok: boolean }> {
     return this.post('/api/chat/ask-again', { session_id: session, id });
+  }
+  deleteThread(id: string, head: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/chat/threads/${encodeURIComponent(id)}/permanent?${new URLSearchParams({ head })}`, { method: 'DELETE' });
   }
   archiveThread(id: string): Promise<{ ok: boolean }> {
     return this.request(`/api/chat/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -665,6 +681,9 @@ export class BreezeClient {
   }
   reviewItem(id: string, action: string) {
     return this.post('/api/briefing/' + encodeURIComponent(id), { action });
+  }
+  workInFolder(folder: string, path: string): Promise<{ name: string }> {
+    return this.post('/api/projects/work', { folder, path });
   }
   projects(): Promise<Project[]> {
     return this.request('/api/projects');

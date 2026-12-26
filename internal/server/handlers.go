@@ -27,6 +27,7 @@ type artifactView struct {
 
 // StateResponse is the snapshot clients load on connect and on state_changed.
 type StateResponse struct {
+	LibraryPath    string                  `json:"library_path,omitempty"`
 	DesktopVersion string                  `json:"desktop_version,omitempty"`
 	Desktop        *desktopView            `json:"desktop,omitempty"`
 	Device         string                  `json:"device,omitempty"`
@@ -73,7 +74,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	views := make([]artifactView, 0, len(arts))
 	for _, art := range arts {
 		folder, ok := folders[art.Chat]
-		if !ok && art.Chat != "" {
+		if art.Chat == "" {
+			folder = art.Folder
+		} else if !ok {
 			// Archived conversations still own their documents.
 			if owner, err := s.engine.Chats.Get(r.Context(), art.Chat); err == nil {
 				folder = owner.Folder
@@ -89,7 +92,12 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			decisions[i].CanAlways = false
 		}
 	}
+	var libraryPath string
+	if s.desktop != nil && device(r).ID == "" && s.desktop.Local(r) {
+		libraryPath, _ = s.engine.FolderPath("", false)
+	}
 	writeJSON(w, http.StatusOK, StateResponse{
+		LibraryPath:    libraryPath,
 		Desktop:        s.resume(r),
 		DesktopVersion: s.version,
 		Device:         device(r).Name, ChatGPT: s.engine.ChatGPT.State(),

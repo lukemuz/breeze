@@ -25,10 +25,13 @@ const (
 	ProviderChatGPT     ProviderKind = "chatgpt"
 	ProviderOpenRouter  ProviderKind = "openrouter"
 	ProviderLocal       ProviderKind = "local"
-	ProviderMock        ProviderKind = "mock"
 	ProviderClaudeCode  ProviderKind = "claude"
 	ProviderAntigravity ProviderKind = "agy"
 )
+
+func (p ProviderKind) Valid() bool {
+	return p == ProviderChatGPT || p == ProviderOpenRouter || p == ProviderLocal || p.IsCLI()
+}
 
 // CLI providers use the matching worker ID, but have separate chat permissions.
 func (p ProviderKind) IsCLI() bool {
@@ -46,6 +49,7 @@ const (
 
 // WorkerConfig holds per-CLI delegation settings.
 type WorkerConfig struct {
+	ChatModel       string     `json:"chat_model,omitempty"`
 	Chat            bool       `json:"chat,omitempty"`
 	Enabled         bool       `json:"enabled"`
 	Mode            WorkerMode `json:"mode"`
@@ -54,6 +58,16 @@ type WorkerConfig struct {
 	Model           string     `json:"model,omitempty"`
 	// TimeoutMinutes limits one delegated job; 0 means the default (30 minutes).
 	TimeoutMinutes int `json:"timeout_minutes,omitempty"`
+}
+
+func (w WorkerConfig) EffectiveChatModel() string {
+	if w.ChatModel != "" {
+		return w.ChatModel
+	}
+	if w.Model != "" {
+		return w.Model
+	}
+	return "default"
 }
 
 // Settings is the persistent runtime configuration for breezed.
@@ -152,8 +166,11 @@ type PublicSettings struct {
 // Default returns sensible defaults (OpenRouter primary, local Ollama/llama.cpp ready).
 func Default(workspaceRoot string) Settings {
 	provider := ProviderOpenRouter
-	if v := os.Getenv("BREEZE_PROVIDER"); v != "" {
-		provider = ProviderKind(v)
+	if v := ProviderKind(os.Getenv("BREEZE_PROVIDER")); v != "" {
+		provider = v
+		if !v.Valid() {
+			provider = ""
+		}
 	}
 	orModel := os.Getenv("BREEZE_OPENROUTER_MODEL")
 	if orModel == "" {
@@ -286,6 +303,10 @@ func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
 		return nil, err
 	}
 	s = disk.Settings
+	// A retired provider must never silently send old chats to another account.
+	if !s.Provider.Valid() {
+		s.Provider = ""
+	}
 	// Older versions persisted the local provider's built-in fallback.
 	legacy := s.secrets() != (secrets{})
 	if s.LocalAPIKey == "local" {
@@ -438,6 +459,11 @@ func (c ModelChoice) Apply(cfg Settings) Settings {
 		cfg.OpenRouterModel = c.Model
 	case ProviderChatGPT:
 		cfg.ChatGPTModel = c.Model
+	case ProviderAntigravity, ProviderClaudeCode:
+		cfg.Workers = maps.Clone(cfg.Workers)
+		w := cfg.Workers[string(c.Provider)]
+		w.ChatModel = c.Model
+		cfg.Workers[string(c.Provider)] = w
 	}
 	return cfg
 }

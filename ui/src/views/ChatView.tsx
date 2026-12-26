@@ -210,6 +210,7 @@ export function ChatView({
   workView,
   hasTarget,
   alongside,
+  agentAccess,
   contextBar,
   drafts,
   busy,
@@ -231,6 +232,8 @@ export function ChatView({
   onCancelJob,
   onResolveApproval,
   onOpenToday,
+  onNewChat,
+  onLibrary,
 }: {
   messages: ChatMessage[];
   folder: string;
@@ -238,6 +241,7 @@ export function ChatView({
   workView?: React.ReactNode;
   hasTarget: boolean;
   alongside: boolean;
+  agentAccess?: { label: string; auto: boolean; change: (auto: boolean) => void };
   contextBar: React.ReactNode;
   drafts: ReturnType<typeof useDraft>;
   busy: boolean;
@@ -261,6 +265,8 @@ export function ChatView({
   onCancelJob: (id: string) => void;
   onResolveApproval: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
   onOpenToday: () => void;
+  onNewChat: () => void;
+  onLibrary: () => void;
 }) {
   const w = useWorkspace();
   const [sent, setSent] = useState(0);
@@ -270,6 +276,7 @@ export function ChatView({
   const available = installedAgents(w.state?.workers ?? []).filter((w) => w.chat);
   const usingPlan = provider === 'chatgpt';
   const unconfigured =
+    !provider ||
     (agent && !available.some((w) => w.id === provider)) ||
     (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) ||
     (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
@@ -283,7 +290,7 @@ export function ChatView({
 
   const [chosen, setTools] = useState<string[]>();
   const tools = chosen ?? chatDefaults(w.state?.mcp);
-  const chatTools = (p = provider) => (p === 'mock' || isAgent(p) ? [] : tools);
+  const chatTools = (p = provider) => (isAgent(p) ? [] : tools);
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (!list.length) return;
@@ -306,8 +313,26 @@ export function ChatView({
       drafts.update({ files: next.map((a) => a.name) });
     }
   };
+  const commands: SlashCommand[] = [
+    { name: '/model', label: 'Switch model', run: () => setPickingModel(true) },
+    { name: '/new', label: 'New chat' + (folder ? ' in this project' : ''), run: onNewChat },
+    { name: '/library', label: 'Browse folders and documents', run: onLibrary },
+    { name: '/search', label: 'Find a chat or document', run: () => { window.location.hash = 'search'; } },
+    { name: '/today', label: 'Open Today', run: onOpenToday },
+    { name: '/settings', label: 'Open Settings', run: w.settings },
+    { name: '/notes', label: 'Attach notes', run: () => setPickingNotes(true) },
+    { name: '/attach', label: 'Choose a file', run: () => fileInputRef.current?.click() },
+  ];
+  const runCommand = (command: SlashCommand) => {
+    if (drafts.draft.pending || drafts.draft.recovered || busy || !ready) return;
+    setComposer('');
+    command.run();
+  };
   const send = async (overrideText?: string) => {
     const t = (overrideText ?? drafts.text.get()).trim();
+    const command = commands.find((c) => c.name === t.toLowerCase());
+    if (command) return runCommand(command);
+    if (t === '/') return composerRef.current?.focus();
     const pending = attachments;
     if (!ready || drafts.draft.pending || drafts.draft.recovered || (!t && !pending.length) || busy || unconfigured) return;
     const payload = pending.map(({ name, media_type, data }) => ({ name, media_type, data }));
@@ -386,8 +411,6 @@ export function ChatView({
                       </button>
                     ) : agent ? (
                       <p className="mt-2 text-xs text-dim">{modelName(model)} · Chat with text and shared documents</p>
-                    ) : provider === 'mock' ? (
-                      <p className="mt-2 text-xs text-dim">Demo mode · Replies are scripted. Changes are saved.</p>
                     ) : null}
                   </div>
                 )}
@@ -512,6 +535,22 @@ export function ChatView({
                 </button>
               </p>
             )}
+            {agent && agentAccess && (
+              <div className="flex min-w-0 items-center justify-between gap-2 px-2 py-1 text-xs text-dim">
+                <span className="truncate" title={agentAccess.label}>{agentAccess.label}</span>
+                <select
+                  aria-label="Agent permissions"
+                  title="The selected agent reviews actions in auto mode. It may still ask for permission."
+                  className={'shrink-0 cursor-pointer rounded-lg bg-page px-2 py-1 hover:text-ink ' + (agentAccess.auto ? 'text-accent' : '')}
+                  disabled={busy || !ready}
+                  value={agentAccess.auto ? 'auto' : 'ask'}
+                  onChange={(event) => agentAccess.change(event.target.value === 'auto')}
+                >
+                  <option value="ask">Ask me</option>
+                  <option value="auto">Approve for me</option>
+                </select>
+              </div>
+            )}
             {!welcome && contextBar}
             <AttachedNotes notes={notes} onChange={onNotes} />
             <NotePicker open={pickingNotes} onClose={() => setPickingNotes(false)} attached={notes.map((n) => n.id)} onChange={onNotes} />
@@ -559,6 +598,8 @@ export function ChatView({
               <ComposerInput
                 drafts={drafts}
                 composerRef={composerRef}
+                commands={busy || !ready ? [] : commands}
+                onCommand={runCommand}
                 welcome={welcome}
                 alongside={alongside}
                 workShown={!!workView}
@@ -583,7 +624,7 @@ export function ChatView({
                 >
                   <Plus className="h-5 w-5" />
                 </Menu>
-                {model && (provider !== 'mock' || available.length > 0) && (
+                {model && (
                   <button
                     type="button"
                     aria-label={'Change model. Now using ' + modelName(model)}
@@ -596,7 +637,7 @@ export function ChatView({
                     <ChevronDown size={13} className="shrink-0" />
                   </button>
                 )}
-                {provider !== 'mock' && !agent && <ToolPicker disabled={busy} value={tools} change={setTools} />}
+                {!unconfigured && !agent && <ToolPicker disabled={busy} value={tools} change={setTools} />}
                 <span className="flex-1" />
                 {welcome && contextBar}
                 {!busy && (
@@ -645,7 +686,6 @@ export function ChatView({
               <div className={drafts.draft.text ? 'invisible pointer-events-none' : ''}>
                 <Starters
                   folder={!!folder}
-                  demo={provider === 'mock'}
                   pick={(text) => {
                     setComposer(text);
                     composerRef.current?.focus();
@@ -686,10 +726,15 @@ export function ChatView({
   );
 }
 
+type SlashCommand = { name: string; label: string; run: () => void };
+
 function ComposerInput({
+  commands, onCommand,
   drafts, composerRef, welcome, alongside, workShown, artifact, addFiles, send,
 }: {
   drafts: ReturnType<typeof useDraft>;
+  commands: SlashCommand[];
+  onCommand: (command: SlashCommand) => void;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   welcome: boolean;
   alongside: boolean;
@@ -699,6 +744,16 @@ function ComposerInput({
   send: () => Promise<void>;
 }) {
   const composer = useSyncExternalStore(drafts.text.subscribe, drafts.text.get);
+  const [cursor, setCursor] = useState(0);
+  const [dismissed, dismiss] = useState(false);
+  const matches = !dismissed && /^\/[a-z]*$/i.test(composer)
+    ? commands.filter((c) => c.name.startsWith(composer.toLowerCase()))
+    : [];
+  const selected = matches[cursor] ?? matches[0];
+  const highlighted = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    highlighted.current?.scrollIntoView({ block: 'nearest' });
+  }, [cursor, composer]);
   useLayoutEffect(() => {
     const el = composerRef.current;
     if (!el) return;
@@ -706,35 +761,80 @@ function ComposerInput({
     el.style.height = el.scrollHeight + 'px';
   }, [composer, alongside, workShown]);
   return (
-    <textarea
-      ref={composerRef}
-      rows={welcome ? 2 : 1}
-      value={composer}
-      onChange={(e) => drafts.update({ text: e.target.value })}
-      onPaste={(e) => {
-        const files: File[] = [];
-        for (const item of Array.from(e.clipboardData?.items || [])) {
-          if (item.kind === 'file') {
-            const f = item.getAsFile();
-            if (f) files.push(f);
+    <>
+      {selected && (
+        <div role="listbox" aria-label="Slash commands" id="slash-commands" className="mb-1 max-h-[26dvh] overflow-auto border-b border-line pb-2">
+          {matches.map((c) => (
+            <button
+              type="button"
+              role="option"
+              id={'cmd-' + c.name.slice(1)}
+              key={c.name}
+              ref={selected === c ? highlighted : null}
+              aria-selected={selected === c}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onCommand(c)}
+              className={'flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-hover ' + (selected === c ? 'bg-active' : '')}
+            >
+              <span className="w-20 font-medium text-ink">{c.name}</span>
+              <span className="text-dim">{c.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={composerRef}
+        aria-controls={selected ? 'slash-commands' : undefined}
+        aria-activedescendant={selected ? 'cmd-' + selected.name.slice(1) : undefined}
+        rows={welcome ? 2 : 1}
+        value={composer}
+        onChange={(e) => {
+          dismiss(false);
+          setCursor(0);
+          drafts.update({ text: e.target.value });
+        }}
+        onPaste={(e) => {
+          const files: File[] = [];
+          for (const item of Array.from(e.clipboardData?.items || [])) {
+            if (item.kind === 'file') {
+              const f = item.getAsFile();
+              if (f) files.push(f);
+            }
           }
-        }
-        if (files.length) {
-          e.preventDefault();
-          void addFiles(files);
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
-        if (e.key === 'Enter' && !e.shiftKey && (!window.matchMedia('(pointer: coarse)').matches || e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          void send();
-        }
-      }}
-      placeholder={artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…'}
-      aria-label="Message Breeze"
-      className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base sm:text-[15px] text-ink placeholder:text-faint focus:outline-none"
-    />
+          if (files.length) {
+            e.preventDefault();
+            void addFiles(files);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (selected && !e.shiftKey) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setCursor((cursor + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length);
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              dismiss(true);
+              return;
+            }
+            if (e.key === 'Enter' || e.key === 'Tab') {
+              e.preventDefault();
+              onCommand(selected);
+              return;
+            }
+          }
+          if (e.key === 'Enter' && !e.shiftKey && (!window.matchMedia('(pointer: coarse)').matches || e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+        placeholder={artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…  / for commands'}
+        aria-label="Message Breeze"
+        className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base sm:text-[15px] text-ink placeholder:text-faint focus:outline-none"
+      />
+    </>
   );
 }
 

@@ -15,7 +15,6 @@ import (
 
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chats"
-	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/memory"
 	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
@@ -25,6 +24,7 @@ import (
 var ErrBusy = errors.New("Breeze is still working on the previous message")
 
 type chatTurn struct {
+	libraryAgent    *nativeLibrary
 	target          string
 	folder          string
 	revisionMu      sync.Mutex
@@ -203,7 +203,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		}
 	}
 	if req.Model.Provider != "" && req.wake == nil {
-		if err := e.checkChoice(req.Model); err != nil {
+		if err := e.checkChoice(ctx, req.Model); err != nil {
 			return ChatMessage{}, err
 		}
 	}
@@ -279,13 +279,14 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		return fail(err)
 	}
 	if req.Artifact != "" {
-		if art, err := e.Artifacts.Get(req.Artifact); err != nil || !e.artifactIn(sessionID, art.Chat) {
+		if art, err := e.Artifacts.Get(req.Artifact); err != nil || !e.artifactIn(sessionID, art.Meta) {
 			return fail(errLibrary)
 		}
 	}
 	recorder := &chatRecorder{engine: e, sessionID: sessionID, turn: turn}
 	var client *luft.Client
 	var native *workers.ChatAgent
+	var library nativeLibrary
 	var dir string
 	if cfg.Provider.IsCLI() {
 		if turn.wake || req.Artifact != "" || len(ids) > 0 {
@@ -302,10 +303,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		return fail(err)
 	}
 
-	if len(ids) > 0 && cfg.Provider == config.ProviderMock {
-		return fail(errors.New("choose a real model before enabling external tools"))
-	}
-	selected, err := e.Connections.ChatTools(ids, cfg.Provider != config.ProviderMock)
+	selected, err := e.Connections.ChatTools(ids, true)
 	if err != nil {
 		return fail(err)
 	}
@@ -313,15 +311,30 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if native == nil {
 		system = e.chatPromptFor(cfg) + libraryPrompt + focus
 	} else {
+		library, err = e.nativeLibrary(stored.Folder)
+		if err != nil {
+			return fail(err)
+		}
+		if len(library.links) > 0 {
+			e.mu.Lock()
+			turn.libraryAgent = &library
+			e.mu.Unlock()
+		}
+		if req.Work != nil && req.Work.AgentWorkspace != (library.workspace != "") {
+			return fail(errors.New("project access changed. Refresh the chat before sending"))
+		}
 		system = e.basePrompt(true) + focus
 	}
 	if stored.Folder != "" {
-		system += fmt.Sprintf("\nThis conversation belongs to folder %q. Lookups stay inside it. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", stored.Folder)
+		system += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))
 	}
 	if native == nil {
 		system += followPrompt + followContext(stored.Follow)
 	} else {
-		system += "\nYou are answering a text chat. Use only the supplied context. You cannot search other chats or files, change documents, run tools or schedule work. Provide suggested changes as text.\n"
+		system += library.prompt()
+		if library.workspace != "" {
+			dir = library.workspace
+		}
 	}
 	iterations := 10
 	buildTools := func() luft.Toolset {
@@ -483,7 +496,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	var stepErr error
 	var session *chats.NativeSession
 	if native != nil {
-		said, session, stepErr = e.nativeTurn(turnCtx, native, dir, e.resolved(cfg), base, req, history, system, onToken)
+		said, session, stepErr = e.nativeTurn(turnCtx, native, dir, e.resolved(cfg), base, req, history, system, &library, onToken)
 		if stepErr == nil {
 			newTurns = append(newTurns, luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: said}}})
 		}
@@ -615,7 +628,7 @@ func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, stored chats.Cha
 	if req.Work != nil && req.Model.Provider == "" && req.Work.Destination != e.resolved(c.Model.Apply(e.Settings.Get())) {
 		return base, errors.New("the model changed. Review it before sending")
 	}
-	if req.Work != nil && !req.Work.Shared && req.Work.Destination.Provider != config.ProviderMock {
+	if req.Work != nil && !req.Work.Shared {
 		review := len(base.path) > 0 || len(turn.sources) > 0
 		for _, m := range slices.Backward(base.path) {
 			if m.Model != nil {
@@ -932,7 +945,13 @@ func (e *Engine) RefreshArtifact(ctx context.Context, slug, customPrompt string)
 		return "", err
 	}
 	session := MainSession
-	if art.Chat != "" {
+	if art.Chat == "" && art.Folder != "" {
+		fresh, err := e.CreateInFolder(ctx, art.Folder, art.Title)
+		if err != nil {
+			return "", err
+		}
+		session = fresh.ID
+	} else if art.Chat != "" {
 		c, err := e.Chats.Get(ctx, art.Chat)
 		if err != nil {
 			return "", errLibrary

@@ -38,9 +38,21 @@ export type FolderNav = {
   folder: (name: string, resume?: boolean) => void;
   action: (kind: FolderAction) => void;
   start: (name: string) => void;
+  workIn: (folder: string, path: string) => Promise<void>;
 };
 const link = 'flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-3 text-sm text-soft hover:bg-hover lg:min-h-9';
 const label = 'px-3 text-xs font-medium text-faint';
+
+export function folderTrail(folders: Project[], name: string) {
+  const trail: Project[] = [];
+  let p = folders.find((f) => f.name === name);
+  while (p && !trail.includes(p)) {
+    trail.unshift(p);
+    const parent = p.parent;
+    p = parent ? folders.find((f) => f.name === parent) : undefined;
+  }
+  return trail;
+}
 
 function AddFolder({ nav }: { nav: FolderNav }) {
   const w = useWorkspace();
@@ -49,8 +61,8 @@ function AddFolder({ nav }: { nav: FolderNav }) {
       label="Add folder"
       className="p-2 rounded-lg hover:bg-hover text-dim"
       items={[
+        !w.state?.device && { label: 'Add existing folder', icon: FolderOpen, onSelect: () => nav.action('link') },
         { label: 'New folder', icon: FolderPlus, onSelect: () => nav.action('new') },
-        !w.state?.device && { label: 'Open folder', icon: FolderOpen, onSelect: () => nav.action('link') },
       ]}
     >
       <Plus size={16} />
@@ -60,8 +72,9 @@ function AddFolder({ nav }: { nav: FolderNav }) {
 
 function FolderRow({ nav, p }: { nav: FolderNav; p: Project }) {
   const w = useWorkspace();
-  const [expanded, set] = useState(nav.current === p.name);
-  useEffect(() => set(nav.current === p.name), [nav.current, p.name]);
+  const active = folderTrail(nav.folders, nav.current).includes(p);
+  const [expanded, set] = useState(active);
+  useEffect(() => set(active), [active, nav.current]);
   const threads = w.state?.threads?.filter((t) => t.folder === p.name) ?? [];
   const attention = threads.find((t) => t.asking) ?? threads.find((t) => t.unread || t.busy);
   const notes = w.notes.filter((n) => n.project === p.name);
@@ -95,6 +108,9 @@ function FolderRow({ nav, p }: { nav: FolderNav; p: Project }) {
       </div>
       {expanded && (
         <div className="ml-4 border-l border-line pl-1">
+          {nav.folders.filter((child) => child.parent === p.name && !child.closed).map((child) => (
+            <FolderRow key={child.id} nav={nav} p={child} />
+          ))}
           {notes.slice(0, 4).map((n) => (
             <button key={n.id} className={link + (nav.activeNote === n.id ? ' bg-active' : '')} onClick={() => w.openNote(n.id)}>
               <FileText size={14} className={icon} />
@@ -150,9 +166,15 @@ export function FolderTree({ nav, onNew }: { nav: FolderNav; onNew: () => void }
         </button>
         <AddFolder nav={nav} />
       </div>
-      {nav.folders.map((p) => (
+      {nav.folders.filter((p) => !p.parent).map((p) => (
         <FolderRow key={p.id} nav={nav} p={p} />
       ))}
+      {!state?.device && (
+        <button className={link + ' text-dim'} onClick={() => nav.action('link')}>
+          <FolderOpen size={16} />
+          Add existing folder
+        </button>
+      )}
       {!nav.folders.length && (
         <button className={link + ' text-dim'} onClick={() => nav.action('new')}>
           <FolderPlus size={16} />
@@ -165,8 +187,20 @@ export function FolderTree({ nav, onNew }: { nav: FolderNav; onNew: () => void }
 }
 
 export type FileView = { path: string; folder: string; data: Preview };
-export function Directory({ folder, open }: { folder: string; open: (file: FileView) => void }) {
+export function Directory({ nav, open }: { nav: FolderNav; open: (file: FileView) => void }) {
   const { client, notify } = useWorkspace();
+  const folder = nav.current;
+  const [working, setWorking] = useState(false);
+  const workIn = async (dir: string) => {
+    setWorking(true);
+    try {
+      await nav.workIn(folder, dir);
+    } catch (e) {
+      notify(errorMessage(e, 'Could not open project'));
+    } finally {
+      setWorking(false);
+    }
+  };
   const [path, set] = useState('');
   const [data, show] = useState<Preview>();
   const [error, fail] = useState('');
@@ -203,6 +237,9 @@ export function Directory({ folder, open }: { folder: string; open: (file: FileV
           </button>
         )}
         <h2 className="flex-1 truncate text-sm font-medium">{path || 'Files on desktop'}</h2>
+        {path && data && (
+          <button className={secondaryButton} disabled={working} onClick={() => void workIn(path)}>Work here</button>
+        )}
         <button className="text-xs text-dim hover:text-ink" onClick={() => reload(tick + 1)}>
           Refresh
         </button>
@@ -213,17 +250,35 @@ export function Directory({ folder, open }: { folder: string; open: (file: FileV
             ? 'Loading…'
             : !data.entries?.length
               ? 'No visible files here.'
-              : 'Preview a file to choose what to share. Hidden files are excluded.')}
+              : data.entries.some((f) => f.dir)
+                ? 'Work here opens a project with separate chats and notes. Claude Code and Antigravity will work in that directory with their own permissions.'
+                : 'Preview a file to choose what to share. Hidden files are excluded.')}
       </p>
-      {data?.entries?.map((f) => {
-        const full = path ? path + '/' + f.name : f.name;
-        return (
-          <button key={full} className={link} onClick={() => (f.dir ? set(full) : void choose(full))}>
-            {f.dir ? <Folder size={16} className="text-accent" /> : <FileText size={16} className="text-faint" />}
-            <span className="truncate">{f.name}</span>
-          </button>
-        );
-      })}
+      <div className="max-h-[45dvh] overflow-y-auto" key={path}>
+        {data?.entries?.map((f) => {
+          const full = path ? path + '/' + f.name : f.name;
+          const child = f.dir && !path && nav.folders.find((p) => p.parent === folder && p.subdir === f.name);
+          return (
+            <div className="flex items-center gap-2" key={full}>
+              <button className={link + ' flex-1'} onClick={() => (f.dir ? set(full) : void choose(full))}>
+                {f.dir ? <Folder size={16} className="shrink-0 text-accent" /> : <FileText size={16} className="shrink-0 text-faint" />}
+                <span className="truncate">{f.name}</span>
+                {f.dir && <ChevronRight size={14} className="shrink-0 text-faint" />}
+              </button>
+              {f.dir && (
+                <button
+                  className="shrink-0 rounded-lg px-2 py-2 text-xs font-medium text-accent hover:bg-hover"
+                  aria-label={'Work in ' + f.name}
+                  disabled={working}
+                  onClick={() => void workIn(full)}
+                >
+                  {child && !child.closed ? 'Open project' : 'Work here'}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -235,9 +290,27 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
   const chats = w.state?.threads?.filter((t) => (t.folder || '') === nav.current && !t.empty) ?? [];
   const apps = w.state?.artifacts.filter((a) => (a.folder || '') === nav.current);
   const section = 'mb-2 mt-7 text-sm font-medium text-dim';
+  const libraryPath = w.state?.library_path;
+  const path = p ? p.root : libraryPath;
+  const reveal = async (linked: boolean) => {
+    try {
+      await w.client.revealFolder(p?.name ?? '', linked);
+    } catch (e) {
+      w.notify(errorMessage(e, 'Could not open folder'));
+    }
+  };
   return (
     <main className="min-w-0 flex-1 overflow-auto pb-safe">
       <div className="mx-auto max-w-3xl px-5 py-7 sm:py-12">
+        {p?.parent && (
+          <nav className="mb-3 flex flex-wrap items-center gap-1 text-xs text-dim" aria-label="Parent folders">
+            {folderTrail(nav.folders, p.parent).map((ancestor) => (
+              <button key={ancestor.id} className="flex items-center gap-1 hover:text-ink" onClick={() => nav.folder(ancestor.name)}>
+                {ancestor.title} <ChevronRight size={14} />
+              </button>
+            ))}
+          </nav>
+        )}
         <div className="flex items-center gap-3">
           <FolderIcon color={p?.color} size={40} open />
           <h1 className="display-title min-w-0 flex-1 truncate">{p?.title || 'Library'}</h1>
@@ -248,12 +321,19 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
               items={[
                 { label: p.pinned ? 'Unpin' : 'Pin folder', icon: Pin, onSelect: () => save({ ...p, pinned: !p.pinned }) },
                 { label: 'Name and color', onSelect: () => nav.action('rename') },
-                p.linked &&
+                !!p.parent && {
+                  label: p.closed ? 'Show in sidebar' : 'Close project',
+                  onSelect: () => {
+                    save({ ...p, closed: !p.closed });
+                    if (!p.closed) nav.folder(p.parent!);
+                  },
+                },
+                !p.parent && p.linked &&
                   !w.state?.device && {
                     label: 'Unlink directory',
                     icon: Unlink,
                     onSelect: () => {
-                      if (window.confirm('Remove access to this directory? Original files will stay on the computer.'))
+                      if (window.confirm('Remove access to this directory and its subprojects? Original files will stay on the computer.'))
                         save({ ...p, root: '' });
                     },
                   },
@@ -261,14 +341,36 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
             >
               <MoreHorizontal size={17} />
             </Menu>
-          ) : (
-            <AddFolder nav={nav} />
-          )}
+          ) : null}
         </div>
-        {p?.root && (
-          <p className="mt-2 truncate text-xs text-dim" title={p.root}>
-            {p.root}
-          </p>
+        {(path || libraryPath) && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
+            {path && <span className="min-w-0 truncate select-all" title={path}>{path}</span>}
+            {libraryPath && (
+              <button className="link inline-flex items-center gap-1" onClick={() => void reveal(!!p?.linked)}>
+                <FolderOpen size={14} />
+                Open in file manager
+              </button>
+            )}
+          </div>
+        )}
+        {p?.linked && (
+          <label className="mt-4 flex items-start gap-2 text-sm text-soft">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={!!p.agent_workspace}
+              onChange={(e) => save({ ...p, agent_workspace: e.target.checked })}
+            />
+            <span>
+              Run installed agents here
+              <span className="block text-xs leading-5 text-dim">
+                {p.agent_workspace
+                  ? 'Claude Code and Antigravity can use their tools here. Their permissions apply to this directory and its subfolders.'
+                  : 'Browse linked paths or choose Work here on a project below.'}
+              </span>
+            </span>
+          </label>
         )}
         <div className="mt-5 flex flex-wrap gap-2">
           <button className={primaryButton} onClick={() => nav.start(nav.current)}>
@@ -278,6 +380,18 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
           <button className={secondaryButton} onClick={() => nav.action('note')}>
             New document
           </button>
+          {!p && !w.state?.device && (
+            <button className={secondaryButton} onClick={() => nav.action('link')}>
+              <FolderOpen size={15} />
+              Add existing folder
+            </button>
+          )}
+          {!p && (
+            <button className={secondaryButton} onClick={() => nav.action('new')}>
+              <FolderPlus size={15} />
+              New folder
+            </button>
+          )}
           {p && (
             <button className={secondaryButton} onClick={() => nav.action('decision')}>
               Add context
@@ -293,10 +407,23 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
                 </button>
               ))}
             </div>
-            {nav.folders.map((f) => (
+            {nav.folders.filter((f) => !f.parent).map((f) => (
               <button className={link} key={f.id} onClick={() => nav.folder(f.name)}>
                 <FolderIcon color={f.color} />
                 {f.title}
+              </button>
+            ))}
+          </>
+        )}
+        {p?.linked && <Directory key={p.id} nav={nav} open={open} />}
+        {p && nav.folders.some((f) => f.parent === p.name) && (
+          <>
+            <h2 className={section}>Projects</h2>
+            {nav.folders.filter((f) => f.parent === p.name).map((child) => (
+              <button className={link} key={child.id} onClick={() => nav.folder(child.name)}>
+                <FolderIcon color={child.color} />
+                {child.title}
+                {child.closed && <span className="ml-auto text-xs text-dim">Closed</span>}
               </button>
             ))}
           </>
@@ -323,7 +450,12 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
               ))}
           </>
         )}
-        <h2 className={section}>Documents</h2>
+        <div className={section + ' flex items-center justify-between'}>
+          <h2>{p?.linked ? 'Breeze documents' : 'Documents'}</h2>
+          {p?.linked && libraryPath && (
+            <button className="link text-xs" onClick={() => void reveal(false)}>Show notes on disk</button>
+          )}
+        </div>
         {notes
           .filter((n) => !p || n.access !== 'always')
           .map((n) => (
@@ -352,7 +484,6 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
             ))}
           </>
         )}
-        {p?.linked && <Directory key={p.id} folder={p.name} open={open} />}
       </div>
     </main>
   );
@@ -442,7 +573,7 @@ export function FolderForm({
   };
   const title = {
     new: 'New folder',
-    link: 'Open folder',
+    link: 'Add existing folder',
     file: 'Keep together',
     rename: 'Name and color',
     note: 'New document',
@@ -457,6 +588,11 @@ export function FolderForm({
           void submit();
         }}
       >
+        {kind === 'new' && !w.state?.device && (
+          <button type="button" className="link flex items-center gap-2" onClick={() => nav.action('link')}>
+            <FolderOpen size={16} /> Add existing folder
+          </button>
+        )}
         {kind === 'file' && (
           <>
             <p className="text-dim">Keep this chat and the documents it created in one folder. Its history and attachments stay with it.</p>
@@ -465,7 +601,7 @@ export function FolderForm({
                 <option value="">Create a folder</option>
                 {nav.folders.map((f) => (
                   <option key={f.id} value={f.name}>
-                    {f.title}
+                    {w.folderTitle(f.name)}
                   </option>
                 ))}
               </select>
@@ -494,7 +630,7 @@ export function FolderForm({
                 required
                 autoFocus
                 className={inputClass}
-                placeholder="/home/me/Projects/example"
+                placeholder={navigator.platform.startsWith('Win') ? 'C:\\Users\\me\\Projects' : '~/Projects'}
                 value={root}
                 onChange={(e) => setRoot(e.target.value)}
               />
@@ -533,19 +669,18 @@ export function FolderForm({
             )}
 
             <p className="text-xs leading-5 text-dim">
-              Files stay in place. Paired devices can browse them. Choose individual files to share with AI. A coding tool needs your
-              approval before working here.
+              Files stay in place. Paired devices can browse them. In general chats, Claude Code and Antigravity receive linked names and paths. Choose Work here to use their tools in a project.
             </p>
           </>
         )}
         {!choice && (
           <label className="block">
-            {doc ? 'Title' : 'Folder name'}
+            {doc ? 'Title' : kind === 'link' ? 'Name in Library (optional)' : 'Folder name'}
             <input
               required={kind !== 'link'}
               autoFocus={kind !== 'link' && !initial}
               className={inputClass + ' mt-1'}
-              placeholder={kind === 'link' ? folder : doc ? 'Itinerary' : 'Lisbon trip'}
+              placeholder={kind === 'link' ? folder || 'Use the directory name' : doc ? 'Itinerary' : 'Lisbon trip'}
               maxLength={120}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -581,7 +716,7 @@ export function FolderForm({
             disabled={busy || !folder || (kind === 'link' && !root.trim()) || (kind === 'decision' && !body.trim())}
             className={primaryButton}
           >
-            {kind === 'file' ? 'Keep together' : kind === 'link' ? 'Open folder' : doc || kind === 'rename' ? 'Save' : 'Create folder'}
+            {kind === 'file' ? 'Keep together' : kind === 'link' ? 'Add to Library' : doc || kind === 'rename' ? 'Save' : 'Create folder'}
           </button>
         </div>
       </form>

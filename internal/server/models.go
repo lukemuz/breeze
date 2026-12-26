@@ -5,12 +5,19 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/memory"
 )
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
-	models, err := s.engine.Models(r.Context())
+	var models []engine.ModelOption
+	var err error
+	if agent := r.URL.Query().Get("agent"); agent != "" {
+		models, err = s.engine.AgentModels(r.Context(), config.ProviderKind(agent))
+	} else {
+		models, err = s.engine.Models(r.Context())
+	}
 	out := map[string]any{"models": models}
 	if err != nil {
 		out["problem"] = err.Error()

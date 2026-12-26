@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/engine"
 )
 
 type settingsPatch struct {
@@ -28,6 +29,7 @@ type settingsPatch struct {
 	PreferredWorker       *string              `json:"preferred_worker"`
 	WorkspaceRoot         *string              `json:"workspace_root"`
 	ToggleWorker          *struct {
+		ChatModel       *string            `json:"chat_model"`
 		Chat            *bool              `json:"chat"`
 		ID              string             `json:"id"`
 		Enabled         *bool              `json:"enabled"`
@@ -95,13 +97,16 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		workspace = abs
 	}
-	if req.Provider != nil {
-		switch *req.Provider {
-		case config.ProviderChatGPT, config.ProviderOpenRouter, config.ProviderLocal, config.ProviderMock, config.ProviderClaudeCode, config.ProviderAntigravity:
-		default:
-			writeError(w, http.StatusBadRequest, "choose a provider from Settings")
+	if t := req.ToggleWorker; t != nil && t.ChatModel != nil {
+		models, _ := s.engine.AgentModels(r.Context(), config.ProviderKind(t.ID))
+		if !slices.ContainsFunc(models, func(m engine.ModelOption) bool { return m.Model == *t.ChatModel }) {
+			writeError(w, 400, "Choose an available agent model.")
 			return
 		}
+	}
+	if req.Provider != nil && !req.Provider.Valid() {
+		writeError(w, http.StatusBadRequest, "choose a provider from Settings")
+		return
 	}
 	// A host must explicitly opt in before any chat (including a paired
 	// phone) can start a native session. Delegation is a separate permission.
@@ -244,6 +249,9 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if t := req.ToggleWorker; t != nil && t.ID != "" {
 			cur := cfg.Workers[t.ID]
+			if t.ChatModel != nil {
+				cur.ChatModel = *t.ChatModel
+			}
 			if cur.Mode == "" {
 				cur.Mode = config.WorkerModeReadOnly
 			}

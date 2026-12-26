@@ -14,14 +14,18 @@ import (
 )
 
 type Project struct {
-	Color   string   `json:"color,omitempty"`
-	Root    string   `json:"root,omitempty"`
-	Pinned  bool     `json:"pinned,omitempty"`
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Title   string   `json:"title"`
-	Apps    []string `json:"apps"`
-	Version int      `json:"version"`
+	AgentWorkspace bool     `json:"agent_workspace,omitempty"`
+	Parent         string   `json:"parent,omitempty"`
+	Subdir         string   `json:"subdir,omitempty"`
+	Closed         bool     `json:"closed,omitempty"`
+	Color          string   `json:"color,omitempty"`
+	Root           string   `json:"root,omitempty"`
+	Pinned         bool     `json:"pinned,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Title          string   `json:"title"`
+	Apps           []string `json:"apps"`
+	Version        int      `json:"version"`
 }
 
 var (
@@ -62,12 +66,32 @@ func (s *Store) Save(p Project) (Project, error) {
 		return Project{}, err
 	}
 	p.ID = briefing.Key("project", p.Name)
-	if saved[p.ID].Version != p.Version {
+	prev := saved[p.ID]
+	if prev.Version != p.Version || p.Parent != prev.Parent || p.Subdir != prev.Subdir {
+		return Project{}, ErrConflict
+	}
+	if p.Parent != "" {
+		// Child access always derives from the parent, never from a saved absolute path.
+		p.Root = ""
+	} else if p.Root == "" {
+		p.AgentWorkspace = false
+		// A later link under the same name may point somewhere else.
+		if prev.Root != "" {
+			saved[p.ID] = p
+			for id, child := range saved {
+				if child.Parent != "" && child.AgentWorkspace && resolve(saved, child).Root == "" {
+					child.AgentWorkspace = false
+					child.Version++
+					saved[id] = child
+				}
+			}
+		}
+	} else if prev.Root != "" && prev.Root != p.Root {
 		return Project{}, ErrConflict
 	}
 	p.Version++
 	saved[p.ID] = p
-	return p, localfile.Save(s.path, saved)
+	return resolve(saved, p), localfile.Save(s.path, saved)
 }
 
 // List joins display preferences to names derived from visible members.
@@ -96,7 +120,7 @@ func (s *Store) List(names []string, includeEmpty bool) ([]Project, error) {
 	}
 	list := make([]Project, 0, len(visible))
 	for _, p := range visible {
-		list = append(list, p)
+		list = append(list, resolve(saved, p))
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list, nil
@@ -113,5 +137,98 @@ func (s *Store) Get(name string) (Project, error) {
 	if !ok || name == "" || p.Name != name {
 		return Project{}, os.ErrNotExist
 	}
-	return p, nil
+	return resolve(all, p), nil
+}
+
+// resolve computes a child's path on read so unlinking a parent immediately
+// revokes the entire subtree, without losing any chats or notes.
+func resolve(all map[string]Project, p Project) Project {
+	if p.Parent == "" {
+		return p
+	}
+	p.Root = ""
+	cur := p
+	var parts []string
+	for cur.Parent != "" {
+		if len(parts) >= len(all) || !filepath.IsLocal(cur.Subdir) || filepath.Base(cur.Subdir) != cur.Subdir || strings.HasPrefix(cur.Subdir, ".") {
+			return p
+		}
+		parts = append(parts, cur.Subdir)
+		cur = all[briefing.Key("project", cur.Parent)]
+	}
+	if cur.Root != "" {
+		p.Root = cur.Root
+		for i := len(parts) - 1; i >= 0; i-- {
+			p.Root = filepath.Join(p.Root, parts[i])
+		}
+	}
+	return p
+}
+
+// WorkIn materializes only the selected branch. Existing names and membership
+// survive display renames and closing a project in the sidebar.
+func (s *Store) WorkIn(parent, root, path string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return Project{}, err
+	}
+	p := all[briefing.Key("project", parent)]
+	if root == "" || resolve(all, p).Root != root {
+		return Project{}, ErrConflict
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if !filepath.IsLocal(part) || filepath.Base(part) != part || strings.HasPrefix(part, ".") ||
+			strings.ContainsAny(part, "\r\n") || len(part) > 120 || strings.TrimSpace(part) == "" {
+			return Project{}, ErrInvalid
+		}
+		name := "subfolder-" + briefing.Key(p.ID, part)
+		id := briefing.Key("project", name)
+		child, ok := all[id]
+		if !ok {
+			child = Project{ID: id, Name: name, Parent: p.Name, Subdir: part, Title: part, Color: p.Color}
+		} else if child.Parent != p.Name || child.Subdir != part {
+			return Project{}, ErrConflict
+		}
+		// Only the selected directory becomes an agent workspace. Intermediate
+		// folders in a deep path may contain unrelated projects.
+		if !ok || child.Closed {
+			if i == len(parts)-1 {
+				child.AgentWorkspace = true
+			}
+			child.Closed = false
+			child.Version++
+			all[id] = child
+		}
+		p = child
+	}
+	return resolve(all, p), localfile.Save(s.path, all)
+}
+
+// DisplayPath names only the current branch, without exposing absolute paths.
+func (s *Store) DisplayPath(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return name
+	}
+	title := ""
+	for i := 0; i < len(all) && name != ""; i++ {
+		p, ok := all[briefing.Key("project", name)]
+		if !ok {
+			break
+		}
+		if title != "" {
+			title = " / " + title
+		}
+		title = p.Title + title
+		name = p.Parent
+	}
+	if title == "" {
+		return name
+	}
+	return title
 }

@@ -52,9 +52,6 @@ func (e *Engine) providerFor(s config.Settings, background bool) (luft.Provider,
 		if model == "" {
 			model = "qwen3:30b"
 		}
-	case s.Provider == config.ProviderMock:
-		provider = builtInMockProvider{}
-		model = "breeze-demo"
 	case s.Provider == config.ProviderOpenRouter:
 		key := s.EffectiveOpenRouterKey()
 		if key == "" {

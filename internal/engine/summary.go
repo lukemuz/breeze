@@ -84,7 +84,7 @@ type summaryRequest struct {
 
 func (e *Engine) summaryRequest(rep briefing.Report) (summaryRequest, Summary) {
 	cfg := e.Settings.Get()
-	if cfg.Provider == "" || cfg.Provider != cfg.BriefingProvider || cfg.Provider == config.ProviderMock {
+	if cfg.Provider == "" || cfg.Provider != cfg.BriefingProvider {
 		return summaryRequest{}, Summary{Status: "off"}
 	}
 	var revision string

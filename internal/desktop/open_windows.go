@@ -8,14 +8,18 @@ import (
 )
 
 func Open(addr, ticket string) error {
+	return openTarget("http://" + addr + "/#launch=" + ticket)
+}
+
+func openTarget(target string) error {
 	verb, _ := windows.UTF16PtrFromString("open")
-	url, err := windows.UTF16PtrFromString("http://" + addr + "/#launch=" + ticket)
+	path, err := windows.UTF16PtrFromString(target)
 	if err != nil {
 		return err
 	}
-	ret, _, _ := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(url)), 0, 0, 1)
+	ret, _, _ := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(path)), 0, 0, 1)
 	if ret <= 32 {
-		return errors.New("could not open default browser")
+		return errors.New("could not open target")
 	}
 	return nil
 }

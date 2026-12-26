@@ -23,7 +23,7 @@ export function ConversationSearch({
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const results = [
-    ...folders.map((f) => ({ title: f.title, label: 'Folder', open: () => openFolder(f.name) })),
+    ...folders.map((f) => ({ title: folderTitle(f.name), label: 'Folder', open: () => openFolder(f.name) })),
     ...notes.map((n) => ({ title: n.title, label: folderTitle(n.project) || 'Document', open: () => openNote(n.id) })),
   ]
     .filter((r) => r.title.toLowerCase().includes(q))

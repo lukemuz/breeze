@@ -2,9 +2,9 @@
 
 A personal AI assistant that you host yourself. Use whichever model you like, from your computer or phone, and keep your chats, notes and everything it makes on your own machine.
 
-[Install Breeze](#install) · [Try the demo](docs/install.md#try-the-demo) · [User guide](docs/guide.md)
+[Install Breeze](#install) · [User guide](docs/guide.md)
 
-![Breeze demo with a train trip checklist and one item checked off](docs/images/demo-list.png)
+![A Breeze folder with a shared itinerary](docs/images/folder-desktop.png)
 
 - **One place to work.** Ask a quick question or start in a folder. Keep the chat with its documents, edit them by hand, and carry on from your phone. A desktop directory can stay where it is.
 - **Any model.** Use your ChatGPT plan, a model on OpenRouter, a local model or an installed agent. Switch in the middle of a chat, or ask another model the same question and compare.
@@ -42,7 +42,7 @@ Setup builds a standalone app in `bin`. Open it whenever you want to use Breeze.
 | macOS | `open bin/Breeze.app` |
 | Windows (PowerShell) | `.\bin\Breeze.exe` |
 
-Your browser opens and signs you in. Choose **Try the demo without an account** to [make a packing list](docs/install.md#try-the-demo) or [connect a model](#choose-a-model). Closing the tab leaves Breeze running. Choose **Settings → Quit Breeze** to stop it.
+Your browser opens and signs you in. [Connect a model](#choose-a-model) or choose **Set up later** to browse your Library. Closing the tab leaves Breeze running. Choose **Settings → Quit Breeze** to stop it.
 
 See [installation help](docs/install.md), [how to update](docs/install.md#update) or [run at login on Linux](docs/install.md#linux-service).
 
@@ -54,10 +54,10 @@ Open **Settings → Model** and pick the default for new chats. The model name i
 | --- | --- |
 | **ChatGPT** | An eligible ChatGPT plan. Choose **Continue with ChatGPT** on the computer that runs Breeze. No API key. |
 | **OpenRouter** | An API key. Gives you Claude, Gemini and many other models, billed by use. |
-| **Claude Code or Antigravity** | Open the installed CLI on the host to sign in and choose a model. Enable it under **Installed agents**. [How native chat works](docs/guide.md#claude-code-and-other-clis) |
+| **Claude Code or Antigravity** | Sign in to the installed CLI on the host. Enable it under **Installed agents** and use **/model** in chat. [How native chat works](docs/guide.md#claude-code-and-other-clis) |
 | **Local** | An OpenAI-compatible server such as Ollama, llama.cpp or LM Studio. Enter its address without `/v1`, for example `http://127.0.0.1:11434`. |
 
-For Breeze tools and background work, choose a tool-capable model on ChatGPT, OpenRouter or Local. To look around without one, choose **Try Demo**, which gives scripted replies. [More about models](docs/guide.md#choose-a-model), including handing long jobs to Claude Code or Codex.
+For Breeze tools and background work, choose a tool-capable model on ChatGPT, OpenRouter or Local. [More about models](docs/guide.md#choose-a-model), including handing long jobs to Claude Code or Codex.
 
 ## On your phone
 
@@ -86,6 +86,8 @@ Using your own HTTPS proxy instead? Enter its address under **Settings → Conne
 On a computer, Chrome and Edge can also **Install** Breeze as an app. In Safari, choose **File → Add to Dock**.
 
 ## Your data
+
+In Breeze Desktop, choose **Library → Add existing folder** to link a directory such as `~/Projects` or `~/git_repos`. Files stay in place. Choose **Work here** beside a subfolder for a project with its own chats and notes. **Open in file manager** opens your saved notes from Library or the original directory from a linked folder.
 
 The host keeps Breeze data in `~/.breeze`. To back it up, stop Breeze and copy that folder. Back up linked directories separately. Device drafts and navigation preferences live in that browser.
 
@@ -124,7 +126,7 @@ For development, install Make as well. Run `make dev` to serve the UI with the s
 make check                # gofmt, go vet, Go tests with -race, and the UI build
 npm --prefix ui test      # UI tests
 npm --prefix ui run test:install  # Linux and Chromium, after node setup.mjs
-make all && npm --prefix ui run test:devices  # Chromium on loopback with a temporary demo host
+make all && npm --prefix ui run test:devices  # Chromium on loopback with a temporary test host
 npm --prefix ui run dev   # UI on :5173 with live reload, using breezed on :8787
 ```
 

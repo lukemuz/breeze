@@ -12,6 +12,8 @@ export function useSharing(
   state: BreezeState | null,
   notes: Note[],
   folder: string,
+  workspace: boolean,
+  auto: boolean,
   note: Note | undefined,
   file: { path: string; data: { revision?: string; diff?: string } } | undefined,
 ) {
@@ -27,6 +29,8 @@ export function useSharing(
     if (!destination) return;
     const work: Work = {
       folder,
+      agent_workspace: isAgent(destination.provider) && workspace,
+      agent_auto: auto && destination.provider === state?.chat_model?.provider && isAgent(destination.provider),
       destination,
       diff: !!file?.data.diff,
       references: Object.fromEntries(live.map((n) => [n.id, n.revision])),
@@ -39,7 +43,7 @@ export function useSharing(
       .reverse()
       .find((m) => m.model)?.model;
     const changed = last ? modelKey(last) !== modelKey(destination) : !!(live.length || state?.messages.length);
-    if (file || (changed && destination.provider !== 'mock')) {
+    if (file || changed) {
       const ok = await new Promise<boolean>((answer) => setReview({ work, files, answer }));
       setReview(undefined);
       if (!ok) return;
@@ -71,13 +75,14 @@ export function Using({
   artifact?: string;
   fresh: () => void;
 }) {
-  const { state, notes, folderTitle } = useWorkspace();
+  const { state, notes, folderTitle, folders } = useWorkspace();
   const [open, setOpen] = useState(false);
   const model = review?.work.destination ?? state?.chat_model;
   const close = () => {
     setOpen(false);
     review?.answer(false);
   };
+  const links = folders.filter((p) => p.linked && (folder ? p.name === folder : !p.parent));
   const named = target?.title || file;
   const count = live.length + Number(!!file) + Number(!!artifact);
   const searchable = notes.filter((n) => n.project === folder && n.access === 'general' && !live.includes(n));
@@ -124,6 +129,14 @@ export function Using({
             <p className="text-soft">
               This conversation, including earlier attachments, tool results and any summary, plus About me. The chosen model may also
               summarize older messages.
+            </p>
+          )}
+          {isAgent(model?.provider) && links.length > 0 && (
+            <p className="text-soft">
+              {folder && links[0].agent_workspace
+                ? 'The agent works in ' + folderTitle(folder) + ' and can use its own tools.'
+                : 'The agent receives linked names and paths for browsing. ' + links.map((p) => p.title).join(', ') + '.'}
+              {' '}Its permission rules apply. {review?.work.agent_auto && 'The agent reviews actions for you.'}
             </p>
           )}
           {count > 0 && (

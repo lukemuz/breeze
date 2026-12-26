@@ -1,4 +1,4 @@
-// Run after make all. Use a temporary home, mock provider and loopback only.
+// Run after make all. Use a temporary home, local test provider and loopback only.
 import { chromium, devices } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -31,6 +31,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     res.end('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   });
   await new Promise((r) => model.listen(0, '127.0.0.1', r));
+  await fs.writeFile(tmp + '/claude', `#!/bin/sh
+cat >/dev/null
+echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"Here is a plan."}'
+`, { mode: 0o700 });
   const proc = spawn(
     process.env.BREEZE_TEST_HOST || path.join(root, 'bin/breezed'),
     [
@@ -41,12 +45,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       '-static',
       process.env.BREEZE_TEST_UI || path.join(root, 'ui/dist'),
       '-provider',
-      'mock',
+      'local',
     ],
     {
       cwd: tmp,
       env: {
-        PATH: '/usr/bin',
+        PATH: tmp + ':/usr/bin',
         HOME: tmp,
         BREEZE_TOKEN: token,
         BREEZE_LOCAL_URL: 'http://127.0.0.1:' + model.address().port,
@@ -64,7 +68,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const errors = [];
   try {
     for (let i = 0; i < 100; i++) {
-      if (proc.exitCode !== null) throw Error('mock daemon exited');
+      if (proc.exitCode !== null) throw Error('test daemon exited');
       if (
         await fetch(url + '/api/health').then(
           (r) => r.ok,
@@ -115,7 +119,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     assert.equal(again.status, 403);
     if (process.env.BREEZE_TEST_SCREENSHOTS) {
-      await phone.getByRole('button', { name: 'Packing list' }).waitFor();
+      await phone.getByRole('button', { name: 'Surprise me' }).waitFor();
       await phone.screenshot({
         path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'start-phone.png'),
         scale: 'css',
@@ -124,7 +128,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     await send(computer, 'What can I make with leftover rice?');
     await phone.getByText('What can I make with leftover rice?', { exact: true }).filter({ visible: true }).first().waitFor();
-    await phone.getByText('The demo uses scripted replies.', { exact: false }).filter({ visible: true }).first().waitFor();
+    await phone.getByText('I have the updated itinerary.', { exact: false }).filter({ visible: true }).first().waitFor();
     const photo = path.join(root, 'ui/public/icon-192.png');
     await phone.locator('input[type=file]').last().setInputFiles(photo);
     await phone.getByRole('button', { name: 'Remove icon-192.png' }).waitFor();
@@ -208,6 +212,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const button = (p, name) => p.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
     const click = (p, name) => button(p, name).click();
 
+    await call('/api/settings', { provider: 'claude', toggle_worker: { id: 'claude', chat: true } });
+    await computer.reload();
+    await button(computer, 'Change model. Now using Claude Code').waitFor();
+    requests.length = 0;
     await computer.emulateMedia({ colorScheme: 'dark' });
     await click(computer, 'New chat');
     await computer.getByRole('heading', { name: 'What’s on your mind?' }).waitFor();
@@ -323,10 +331,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await click(phone, 'Use the default from Settings');
     await button(computer, 'Change model. Now using Test model').waitFor({ state: 'hidden' });
     console.log('Passed cross-device model switch, consent and current document handoff');
-    await click(computer, 'Add folder');
-    await computer.getByRole('menuitem', { name: 'Open folder' }).click();
+    await call('/api/settings', { provider: 'local' });
+    await click(computer, 'Add existing folder');
     await click(computer, 'Sample');
-    await click(computer, 'Open folder');
+    await click(computer, 'Add to Library');
     await click(computer, 'brief.md');
     await computer.getByText('First version').waitFor();
     await box(computer).fill('Review this');
@@ -345,7 +353,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.equal(await box(computer).inputValue(), 'Review this');
     await click(computer, 'Send message');
     await click(computer, 'Share and send');
-    await computer.getByText('The demo uses scripted replies.', { exact: false }).filter({ visible: true }).first().waitFor();
+    await computer.getByText('I have the updated itinerary.', { exact: false }).filter({ visible: true }).first().waitFor();
     console.log('Passed directory browser, denied share, stale file rejection and refresh');
     await click(computer, 'Settings');
     computer.once('dialog', (d) => d.accept());

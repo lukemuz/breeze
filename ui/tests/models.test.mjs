@@ -10,7 +10,7 @@ test('names stay readable with or without the catalog', () => {
   assert.equal(modelName({ provider: 'chatgpt', model: 'gpt-6-mini' }), 'GPT 6 Mini');
   assert.equal(modelName(claude, [{ ...claude, name: 'Anthropic: Claude Example 1.5' }]), 'Claude Example 1.5');
   assert.equal(modelName({ provider: 'local', model: 'qwen3:30b' }), 'qwen3:30b');
-  assert.equal(modelName({ provider: 'mock', model: '' }), 'Demo');
+  assert.equal(modelName({ provider: '', model: '' }), 'Choose a model');
   assert.equal(modelName(undefined), '');
 });
 
