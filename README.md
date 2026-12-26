@@ -4,6 +4,7 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 
 > **Work in progress.** Breeze is built for one person, and features and setup may change.
 
+- **One place to work.** Ask a quick question or start in a folder. Keep the chat with its documents, edit them by hand, and carry on from your phone. A desktop directory can stay where it is.
 - **Any model.** Use your ChatGPT plan, any model on OpenRouter, or one running on your computer. Switch in the middle of a chat, or ask another model the same question and compare.
 - **Chats that keep going.** Say “tell me when fares to Lisbon drop” and the chat checks back on its own. It writes when something matters and stays quiet otherwise.
 - **Artifacts.** Ask for a trip planner, a calculator or a small game. It opens beside the chat, and you change it by talking. Each one, with every version, is a plain HTML file that you own.
@@ -17,9 +18,9 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 | --- | --- |
 | **Chat** | Where nearly everything happens. |
 | **Today** | A short briefing: what needs a decision, what is due and what changed. |
-| **Library** | Your notes, tasks, projects, artifacts and every chat that keeps going. |
+| **Library** | Your folders, documents, tasks, artifacts and chats that keep going. |
 
-The [guide](docs/guide.md) explains each part, and the [vision](docs/vision.md) says where Breeze is heading.
+Try [working in a folder](docs/guide.md#folders), or read the [design and release checks](docs/workspaces.md).
 
 ## Install
 
@@ -94,21 +95,27 @@ Breeze installs from the browser on an iPhone (iOS 16.4 or newer) or Android pho
 
    The last command may print a link for turning on HTTPS. Open it, then run the command again. The address keeps working after a restart.
 2. Install Tailscale on your phone and sign in with the same account.
-3. In Breeze on the computer, open **Settings → Phone → Set up a phone** and scan the code with your phone's camera.
+3. In Breeze on the computer, open **Settings → Connect a phone → Set up a phone** and scan the code with your phone's camera.
 4. On an iPhone, follow the steps to add Breeze to your Home Screen and open it from there. If it asks for a code, enter the one shown.
 5. Choose **Turn on** when Breeze offers notifications.
 
-Using your own HTTPS proxy instead? Enter its address under **Settings → Phone → Use a different address**. If the proxy rewrites the Host header, start `breezed` with `-allow-origin https://<address>`. Breeze ignores `X-Forwarded-Host` for origin checks.
+Turn off Wi-Fi and try a conversation before you leave. If the host becomes unreachable, Breeze keeps the text of an unsent draft on that device. Reattach files after a reload. Breeze checks delivery if a connection drops during Send. It never sends a late draft on its own.
+
+Each paired phone has a separate credential. You can sign it out under **Settings → Connect a phone** even if notifications are off. Pair only devices you trust with your chats, files and approvals. Use the desktop for server settings and linking directories.
+
+Using your own HTTPS proxy instead? Enter its address under **Settings → Connect a phone → Use a different address**. If the proxy rewrites the Host header, start `breezed` with `-allow-origin https://<address>`. Breeze ignores `X-Forwarded-Host` for origin checks.
 
 On a computer, Chrome and Edge can also **Install** Breeze as an app. In Safari, choose **File → Add to Dock**.
 
 ## Your data
 
-Everything is in `~/.breeze`. To back it up, stop Breeze and copy that folder.
+The host keeps Breeze data in `~/.breeze`. To back it up, stop Breeze and copy that folder. Back up linked directories separately. Device drafts and navigation preferences live in that browser.
 
 | Path | Contents |
 | --- | --- |
-| `chats.db` | Every chat, in a SQLite database |
+| `chats.db` | Conversations and send receipts |
+| `projects.json` | Folder names and directory links |
+| `devices.json` | Paired devices and credential digests |
 | `notebook/` | Notes and tasks, as Markdown files |
 | `memory/profile.md` | About me |
 | `artifacts/` | Artifacts as HTML files, with every version in `versions/` |
@@ -136,6 +143,7 @@ Worth knowing:
 ```bash
 make check                # gofmt, go vet, Go tests with -race, and the UI build
 npm --prefix ui test      # UI tests
+make all && npm --prefix ui run test:devices  # Chromium on loopback with a temporary demo host
 npm --prefix ui run dev   # UI on :5173 with live reload, using breezed on :8787
 ```
 
