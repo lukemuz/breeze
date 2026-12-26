@@ -6,6 +6,7 @@ require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/lukemuz/luft v0.2.1-0.20261217023114-9e97b83d1db7
 	github.com/zalando/go-keyring v0.2.9
+	golang.org/x/image v0.38.0
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 	rsc.io/qr v0.2.0

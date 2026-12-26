@@ -1,6 +1,7 @@
 import type { useDraft } from '../lib/useDraft';
 import { useWorkspace } from '../lib/workspace';
-import { useLayoutEffect, useRef, useState } from 'react';
+import type { createReply } from '../lib/reply';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -204,7 +205,6 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
 
 export function ChatView({
   messages,
-  composer,
   folder,
   ready,
   workView,
@@ -212,11 +212,10 @@ export function ChatView({
   alongside,
   contextBar,
   drafts,
-  setComposer,
   busy,
-  draft,
+  reply,
   activity,
-  elapsedSec,
+  busySince,
   approvals,
   approvalBusy,
   artifact,
@@ -234,7 +233,6 @@ export function ChatView({
   onOpenToday,
 }: {
   messages: ChatMessage[];
-  composer: string;
   folder: string;
   ready: boolean;
   workView?: React.ReactNode;
@@ -242,11 +240,10 @@ export function ChatView({
   alongside: boolean;
   contextBar: React.ReactNode;
   drafts: ReturnType<typeof useDraft>;
-  setComposer: (s: string) => void;
   busy: boolean;
-  draft: string;
+  reply: ReturnType<typeof createReply>;
   activity: string;
-  elapsedSec: number;
+  busySince: number | null;
   approvals: ApprovalItem[];
   approvalBusy: boolean;
   /** The artifact last opened in this chat, by title. Messages may be about it. */
@@ -277,12 +274,7 @@ export function ChatView({
     (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) ||
     (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  useLayoutEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
-  }, [composer, alongside, !!workView]);
+  const setComposer = (text: string) => drafts.update({ text });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pickingNotes, setPickingNotes] = useState(false);
   const [pickingModel, setPickingModel] = useState(false);
@@ -315,7 +307,7 @@ export function ChatView({
     }
   };
   const send = async (overrideText?: string) => {
-    const t = (overrideText ?? composer).trim();
+    const t = (overrideText ?? drafts.text.get()).trim();
     const pending = attachments;
     if (!ready || drafts.draft.pending || drafts.draft.recovered || (!t && !pending.length) || busy || unconfigured) return;
     const payload = pending.map(({ name, media_type, data }) => ({ name, media_type, data }));
@@ -352,7 +344,7 @@ export function ChatView({
   const last = rows.at(-1);
   // There is no question to answer again after a message Breeze started.
   const woke = messages.filter((m) => m.role === 'user' || m.role === 'wake').at(-1)?.role === 'wake';
-  const unanswered = !busy && !draft && !!last && !Array.isArray(last) && last.role === 'user';
+  const unanswered = !busy && !!last && !Array.isArray(last) && last.role === 'user';
   return (
     <div
       className={'relative flex min-h-0 flex-1 ' + (dragging ? 'ring-2 ring-inset ring-primary/60' : '')}
@@ -467,29 +459,14 @@ export function ChatView({
                   );
                 })}
 
-                {unanswered && (
-                  <div className="flex items-center justify-end gap-x-2 text-xs text-dim">
-                    <span>No reply yet. Check for completed actions before retrying.</span>
-                    <RetryMenu busy={busy || unconfigured || !ready} onRetry={retry} />
-                  </div>
-                )}
-
-                {(busy || draft || activity) && (
-                  <div className="min-w-0">
-                    {draft ? (
-                      <>
-                        <Markdown content={draft} />
-                        <span className="inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
-                      </>
-                    ) : (
-                      <div className="inline-flex items-center gap-2 text-sm text-dim">
-                        <Loader2 size={15} className="animate-spin text-faint" />
-                        <span>{activity || 'Thinking…'}</span>
-                        {elapsedSec > 0 && <span className="text-faint tabular-nums">{elapsedSec}s</span>}
-                      </div>
-                    )}
-                  </div>
-                )}
+                <LiveReply
+                  reply={reply}
+                  activity={activity}
+                  busy={busy}
+                  busySince={busySince}
+                  unanswered={unanswered}
+                  retry={<RetryMenu busy={busy || unconfigured || !ready} onRetry={retry} />}
+                />
               </ChatTranscript>
             </div>
           )}
@@ -517,7 +494,7 @@ export function ChatView({
                   className="link"
                   onClick={() =>
                     drafts.update({
-                      text: [drafts.draft.recovered?.text, composer].filter(Boolean).join('\n'),
+                      text: [drafts.draft.recovered?.text, drafts.text.get()].filter(Boolean).join('\n'),
                       files: drafts.draft.recovered?.files,
                       recovered: undefined,
                     })
@@ -579,34 +556,15 @@ export function ChatView({
               }}
             />
             <div className="composer rounded-[1.4rem] border border-edge bg-surface p-2 transition focus-within:border-primary/70">
-              <textarea
-                ref={composerRef}
-                rows={welcome ? 2 : 1}
-                value={composer}
-                onChange={(e) => setComposer(e.target.value)}
-                onPaste={(e) => {
-                  const files: File[] = [];
-                  for (const item of Array.from(e.clipboardData?.items || [])) {
-                    if (item.kind === 'file') {
-                      const f = item.getAsFile();
-                      if (f) files.push(f);
-                    }
-                  }
-                  if (files.length) {
-                    e.preventDefault();
-                    void addFiles(files);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (e.key === 'Enter' && !e.shiftKey && (!window.matchMedia('(pointer: coarse)').matches || e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    void send();
-                  }
-                }}
-                placeholder={artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…'}
-                aria-label="Message Breeze"
-                className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base sm:text-[15px] text-ink placeholder:text-faint focus:outline-none"
+              <ComposerInput
+                drafts={drafts}
+                composerRef={composerRef}
+                welcome={welcome}
+                alongside={alongside}
+                workShown={!!workView}
+                artifact={artifact}
+                addFiles={addFiles}
+                send={send}
               />
               <div className="flex items-center gap-0.5">
                 <Menu
@@ -645,6 +603,7 @@ export function ChatView({
                   <VoiceButton
                     disabled={busy || unconfigured || !ready}
                     onTranscript={(text, autoSend) => {
+                      const composer = drafts.text.get();
                       const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
                       if (autoSend && ready && !navigator.maxTouchPoints) void send(combined);
                       else {
@@ -670,7 +629,7 @@ export function ChatView({
                       !ready ||
                       !!drafts.draft.pending ||
                       !!drafts.draft.recovered ||
-                      (!composer.trim() && !attachments.length) ||
+                      (!drafts.draft.text?.trim() && !attachments.length) ||
                       unconfigured
                     }
                     onClick={() => void send()}
@@ -683,7 +642,7 @@ export function ChatView({
               </div>
             </div>
             {welcome && !unconfigured && ready && (
-              <div className={composer ? 'invisible pointer-events-none' : ''}>
+              <div className={drafts.draft.text ? 'invisible pointer-events-none' : ''}>
                 <Starters
                   folder={!!folder}
                   pick={(text) => {
@@ -723,5 +682,106 @@ export function ChatView({
         </div>
       </div>
     </div>
+  );
+}
+
+function ComposerInput({
+  drafts, composerRef, welcome, alongside, workShown, artifact, addFiles, send,
+}: {
+  drafts: ReturnType<typeof useDraft>;
+  composerRef: React.RefObject<HTMLTextAreaElement | null>;
+  welcome: boolean;
+  alongside: boolean;
+  workShown: boolean;
+  artifact?: string;
+  addFiles: (files: File[]) => Promise<void>;
+  send: () => Promise<void>;
+}) {
+  const composer = useSyncExternalStore(drafts.text.subscribe, drafts.text.get);
+  useLayoutEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
+  }, [composer, alongside, workShown]);
+  return (
+    <textarea
+      ref={composerRef}
+      rows={welcome ? 2 : 1}
+      value={composer}
+      onChange={(e) => drafts.update({ text: e.target.value })}
+      onPaste={(e) => {
+        const files: File[] = [];
+        for (const item of Array.from(e.clipboardData?.items || [])) {
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) files.push(f);
+          }
+        }
+        if (files.length) {
+          e.preventDefault();
+          void addFiles(files);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Enter' && !e.shiftKey && (!window.matchMedia('(pointer: coarse)').matches || e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          void send();
+        }
+      }}
+      placeholder={artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…'}
+      aria-label="Message Breeze"
+      className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base sm:text-[15px] text-ink placeholder:text-faint focus:outline-none"
+    />
+  );
+}
+
+function LiveReply({
+  reply, activity, busy, busySince, unanswered, retry,
+}: {
+  reply: ReturnType<typeof createReply>;
+  activity: string;
+  busy: boolean;
+  busySince: number | null;
+  unanswered: boolean;
+  retry: React.ReactNode;
+}) {
+  const draft = useSyncExternalStore(reply.subscribe, reply.get);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const thinking = !draft && busySince !== null;
+  useEffect(() => {
+    if (!thinking) return;
+    const update = () => setElapsedSec(Math.floor((Date.now() - busySince) / 1000));
+    update();
+    const id = setInterval(update, 500);
+    return () => clearInterval(id);
+  }, [thinking, busySince]);
+  return (
+    <>
+      {unanswered && !draft && (
+        <div className="flex items-center justify-end gap-x-2 text-xs text-dim">
+          <span>No reply yet. Check for completed actions before retrying.</span>
+          {retry}
+        </div>
+      )}
+
+      {(busy || draft || activity) && (
+        <div className="min-w-0">
+          {draft ? (
+            <>
+              <Markdown content={draft} />
+              <span className="inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
+            </>
+          ) : (
+            <div className="inline-flex items-center gap-2 text-sm text-dim">
+              <Loader2 size={15} className="animate-spin text-faint" />
+              <span>{activity || 'Thinking…'}</span>
+              {elapsedSec > 0 && <span className="text-faint tabular-nums">{elapsedSec}s</span>}
+            </div>
+          )}
+        </div>
+      )}
+    </>
   );
 }

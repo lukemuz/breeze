@@ -22,6 +22,19 @@ export function useDraft(client: BreezeClient, session: string, refresh: () => v
     [drafts],
   );
   const draft = get(key);
+  // Typing changes the textarea alone. The rest of the app needs to know
+  // when a draft appears or disappears, and when its delivery status changes.
+  const text = useMemo(() => {
+    const listeners = new Set<() => void>();
+    return {
+      get: () => get(key).text ?? '',
+      subscribe(notify: () => void) {
+        listeners.add(notify);
+        return () => listeners.delete(notify);
+      },
+      changed: () => listeners.forEach((notify) => notify()),
+    };
+  }, [key, get]);
   const change = useCallback(
     (d: Draft) => {
       const previous = get(key);
@@ -38,10 +51,19 @@ export function useDraft(client: BreezeClient, session: string, refresh: () => v
       // its receipt. Keep the unsent text available to copy or try again.
       const blocked = !saved && d.pending && !previous.pending;
       drafts.set(key, blocked ? previous : d);
-      render((n) => n + 1);
+      if (previous.text !== d.text) text.changed();
+      if (
+        !!previous.text !== !!d.text ||
+        !!previous.text?.trim() !== !!d.text?.trim() ||
+        previous.pending !== d.pending ||
+        previous.files !== d.files ||
+        previous.recovered !== d.recovered
+      ) {
+        render((n) => n + 1);
+      }
       return !blocked;
     },
-    [key, drafts, get],
+    [key, drafts, get, text],
   );
   const update = useCallback((patch: Partial<Draft>) => change({ ...get(key), ...patch }), [change, get, key]);
   const begin = (text: string, files: string[]) => {
@@ -87,6 +109,7 @@ export function useDraft(client: BreezeClient, session: string, refresh: () => v
   }, [checking, client, session, key, get, change, refresh, notify, pending]);
   return {
     draft,
+    text,
     failed,
     checking,
     begin,

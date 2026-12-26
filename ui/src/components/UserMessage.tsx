@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileText, Pencil } from 'lucide-react';
 import type { ChatMessage } from '../lib/api';
 import { useWorkspace } from '../lib/workspace';
@@ -64,13 +64,8 @@ export function UserMessage({
         {!!message.attachments?.length && (
           <div className="flex flex-wrap gap-2">
             {message.attachments.map((att, i) =>
-              att.data_url ? (
-                <img
-                  key={i}
-                  src={att.data_url}
-                  alt={att.name}
-                  className="max-h-56 max-w-full rounded-xl border border-line object-contain"
-                />
+              att.image_block !== undefined ? (
+                <ChatImage key={i} message={message.id} block={att.image_block} name={att.name} />
               ) : (
                 <span
                   key={i}
@@ -126,5 +121,70 @@ export function UserMessage({
       </div>
       {message.remembered && <Remembered changes={message.remembered} />}
     </div>
+  );
+}
+
+// Keep the blob URL across state refreshes, but release it on chat switch
+// or sign-out. Only request previews close to the visible transcript.
+function ChatImage({ message, block, name }: { message: string; block: number; name: string }) {
+  const { client } = useWorkspace();
+  const button = useRef<HTMLButtonElement>(null);
+  const [url, setURL] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [original, setOriginal] = useState(false);
+  const [attempt, retry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectURL = '';
+    const load = async () => {
+      try {
+        const blob = await client.chatImage(message, block, !original, controller.signal);
+        if (!controller.signal.aborted) {
+          objectURL = URL.createObjectURL(blob);
+          setURL(objectURL);
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        observer.disconnect();
+        void load();
+      }
+    });
+    observer.observe(button.current!);
+    return () => {
+      observer.disconnect();
+      controller.abort();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [client, message, block, original, attempt]);
+
+  return (
+    <button
+      ref={button}
+      disabled={!url && !failed}
+      type="button"
+      className="min-h-12 min-w-12 rounded-xl text-xs text-dim"
+      aria-label={failed ? 'Retry image' : original ? 'Show thumbnail' : 'Show original image'}
+      onClick={() => {
+        setURL('');
+        if (failed) {
+          setFailed(false);
+          retry((n) => n + 1);
+        } else setOriginal(!original);
+      }}
+    >
+      {failed ? 'Image unavailable · Retry' : url ? (
+        <img
+          src={url}
+          onError={() => setFailed(true)}
+          alt={name}
+          className={'max-w-full rounded-xl border border-line object-contain ' + (original ? '' : 'max-h-56')}
+        />
+      ) : 'Loading image…'}
+    </button>
   );
 }

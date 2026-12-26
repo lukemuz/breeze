@@ -36,9 +36,9 @@ type Attachment struct {
 
 // ChatAttachment is the UI-safe projection rendered inside a chat bubble.
 type ChatAttachment struct {
-	Name      string `json:"name"`
-	MediaType string `json:"media_type"`
-	DataURL   string `json:"data_url,omitempty"`
+	Name       string `json:"name"`
+	MediaType  string `json:"media_type"`
+	ImageBlock *int   `json:"image_block,omitempty"`
 }
 
 // ChatRequest groups inputs for a chat turn.
@@ -266,13 +266,13 @@ func buildUserMessage(ctx context.Context, text string, attachments []Attachment
 func splitUserMessage(msg luft.Message) (string, []ChatAttachment) {
 	var parts []string
 	var atts []ChatAttachment
-	for _, b := range msg.Content {
+	for i, b := range msg.Content {
 		switch b.Type {
 		case luft.TypeImage:
 			atts = append(atts, ChatAttachment{
-				Name:      "Image",
-				MediaType: b.MediaType,
-				DataURL:   b.Source,
+				Name:       "Image",
+				MediaType:  b.MediaType,
+				ImageBlock: &i,
 			})
 		case luft.TypeText:
 			if strings.HasPrefix(b.Text, attachmentMark) {

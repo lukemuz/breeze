@@ -174,6 +174,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/mcp/{server}", s.handleMCP)
 	m.HandleFunc("POST /api/chat/delivery", s.handleDelivery)
 	m.HandleFunc("POST /api/chat", s.handleChat)
+	m.HandleFunc("GET /api/chat/images/{message}/{block}", s.handleChatImage)
 	m.HandleFunc("POST /api/chat/retry", s.handleChatRetry)
 	m.HandleFunc("POST /api/chat/edit", s.handleChatEdit)
 	m.HandleFunc("POST /api/chat/notes", s.handleChatNotes)

@@ -58,10 +58,10 @@ func TestAttachmentsValidationAndFlattening(t *testing.T) {
 	if len(userRow.Attachments) != 2 {
 		t.Fatalf("expected 2 flattened attachments, got %+v", userRow.Attachments)
 	}
-	if !strings.HasPrefix(userRow.Attachments[0].DataURL, "data:image/png;base64,") {
-		t.Fatalf("missing image thumbnail data URL: %+v", userRow.Attachments[0])
+	if block := userRow.Attachments[0].ImageBlock; block == nil || *block != 1 {
+		t.Fatalf("missing image block: %+v", userRow.Attachments[0])
 	}
-	if userRow.Attachments[1].Name != "notes.csv" || userRow.Attachments[1].DataURL != "" {
+	if userRow.Attachments[1].Name != "notes.csv" || userRow.Attachments[1].ImageBlock != nil {
 		t.Fatalf("unexpected file attachment chip: %+v", userRow.Attachments[1])
 	}
 

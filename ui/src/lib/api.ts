@@ -1,7 +1,7 @@
 export interface ChatAttachment {
   name: string;
   media_type: string;
-  data_url?: string;
+  image_block?: number;
 }
 
 export interface AttachmentInput {
@@ -506,6 +506,18 @@ export class BreezeClient {
   }
   getState(session = MAIN_SESSION): Promise<BreezeState> {
     return this.request('/api/state?session=' + encodeURIComponent(session));
+  }
+
+  // Image requests use the same bearer header as state. Keep the token out
+  // of the DOM, browser history and server request URLs.
+  async chatImage(message: string, block: number, thumbnail: boolean, signal: AbortSignal) {
+    const path = '/api/chat/images/' + encodeURIComponent(message) + '/' + block;
+    const res = await fetch(this.baseUrl + path + (thumbnail ? '?thumbnail=1' : ''), {
+      headers: { Authorization: 'Bearer ' + this.token },
+      signal,
+    });
+    if (!res.ok) throw new Error('Image unavailable');
+    return res.blob();
   }
 
   // Chat

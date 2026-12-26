@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   ChevronDown,
@@ -11,6 +11,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { BackgroundWork } from './components/BackgroundWork';
+import { createReply } from './lib/reply';
 import { coalesceRefresh } from './lib/refresh';
 import { QuickNote } from './components/QuickNote';
 import { ConversationSearch } from './components/ConversationSearch';
@@ -80,11 +81,10 @@ export default function App({ connection, setConnection }: { connection: Connect
   const [here, setHereAt] = useState(() => Date.now());
   const setHere = useCallback((at: number) => setHereAt((old) => (at - old > 5000 ? at : old)), []);
 
-  const [draft, setDraft] = useState('');
+  const reply = useMemo(createReply, [client, session]);
   const [activity, setActivity] = useState('');
   const [busy, setBusy] = useState(false);
   const [busySince, setBusySince] = useState<number | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [approvalBusy, setApprovalBusy] = useState(false);
 
   // Counts the changes to each artifact, so that an open one shows them.
@@ -136,8 +136,14 @@ export default function App({ connection, setConnection }: { connection: Connect
   const schedule = useRef<() => void>(() => {});
   const refreshState = useCallback(() => schedule.current(), []);
   const drafts = useDraft(client, session, refreshState, showToast);
+  // Clearing the external store before React commits the saved reply can
+  // briefly shrink the transcript and pull the reader away from their spot.
+  useLayoutEffect(() => {
+    if (state?.session_id === session && !state.chat_busy) reply.set('');
+  }, [state, session, reply]);
   const loadState = useCallback(async () => {
     const seq = ++snapshot.current;
+    const before = reply.get();
     try {
       const s = await client.getState(session);
       if (seq !== snapshot.current) return;
@@ -146,11 +152,12 @@ export default function App({ connection, setConnection }: { connection: Connect
       setBusy(s.chat_busy);
       if (s.chat_busy) {
         setBusySince((prev) => prev ?? Date.now());
-        setDraft(s.live_draft || '');
+        // The socket may have delivered more of the same reply during the read.
+        const draft = s.live_draft || '';
+        if (reply.get() === before || !reply.get().startsWith(draft)) reply.set(draft);
         setActivity(s.live_activity || '');
       } else {
         setBusySince(null);
-        setDraft('');
         setActivity('');
       }
     } catch (err) {
@@ -162,7 +169,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       }
       setOffline(true);
     }
-  }, [client, session, setConnection, connection]);
+  }, [client, session, setConnection, connection, reply]);
 
   useEffect(() => {
     activeSession.current = session;
@@ -170,7 +177,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     schedule.current = queue.request;
     setBusy(false);
     setBusySince(null);
-    setDraft('');
+    reply.set('');
     setActivity('');
     let closed = false;
     let ws: WebSocket | null = null;
@@ -179,7 +186,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     const endTurn = (keepDraft = false) => {
       setBusy(false);
       setBusySince(null);
-      if (!keepDraft) setDraft('');
+      if (!keepDraft) reply.set('');
       setActivity('');
     };
 
@@ -196,6 +203,10 @@ export default function App({ connection, setConnection }: { connection: Connect
       const isChatEvent = ['token', 'tool_start', 'tool_end', 'turn_done', 'turn_error'].includes(msg.type);
       if (isChatEvent && msg.session_id !== session) return;
       switch (msg.type) {
+        case 'connected':
+          // The server has subscribed us. Read immediately and cancel the fallback timer.
+          void queue.flush();
+          break;
         case 'notes_changed':
           void book.reload();
           break;
@@ -203,14 +214,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           setBusy(true);
           setBusySince((p) => p ?? Date.now());
           setActivity('');
-          // A snapshot may already contain some of this stream.
-          setDraft((p) => {
-            const text = msg.text ?? '';
-            if (!msg.position) return p + text;
-            if (msg.position <= p.length) return p;
-            if (msg.position > p.length + text.length) return p;
-            return p + text.slice(text.length + p.length - msg.position);
-          });
+          reply.append(msg.text ?? '', msg.position);
           break;
         case 'tool_start':
           setBusy(true);
@@ -334,16 +338,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       document.removeEventListener('visibilitychange', onVisibility);
       ws?.close();
     };
-  }, [client, loadState, refreshState, showToast, session, book.reload, artifactChanged]);
-
-  useEffect(() => {
-    if (!busySince) {
-      setElapsedSec(0);
-      return;
-    }
-    const id = setInterval(() => setElapsedSec(Math.floor((Date.now() - busySince) / 1000)), 500);
-    return () => clearInterval(id);
-  }, [busySince]);
+  }, [client, loadState, refreshState, showToast, session, book.reload, artifactChanged, reply]);
 
   const attempt = useCallback(
     async (fn: () => Promise<unknown>, success?: string, after?: () => void): Promise<boolean> => {
@@ -402,7 +397,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       if (!id) return false;
       setBusy(true);
       setBusySince(Date.now());
-      setDraft('');
+      reply.set('');
       setActivity('Thinking…');
       try {
         await client.sendChat(text, target, tools, attachments, artifact, id, work);
@@ -424,14 +419,14 @@ export default function App({ connection, setConnection }: { connection: Connect
         return !rejected;
       }
     },
-    [client, refreshState, showToast, session, drafts],
+    [client, refreshState, showToast, session, drafts, reply],
   );
 
   // Retrying and editing both answer again from a message already in the chat.
   const redo = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setBusySince(Date.now());
-    setDraft('');
+    reply.set('');
     setActivity('Thinking…');
     const ok = await attempt(action);
     if (!ok && activeSession.current === session) {
@@ -851,8 +846,6 @@ export default function App({ connection, setConnection }: { connection: Connect
                 )}
                 <ChatView
                   key={session}
-                  composer={drafts.draft.text ?? ''}
-                  setComposer={(text) => drafts.update({ text })}
                   drafts={drafts}
                   ready={ready}
                   folder={folder}
@@ -887,9 +880,9 @@ export default function App({ connection, setConnection }: { connection: Connect
                   }
                   messages={state?.session_id === session ? state.messages : []}
                   busy={busy}
-                  draft={state?.session_id === session ? draft : ''}
+                  reply={reply}
                   activity={state?.session_id === session ? activity : ''}
-                  elapsedSec={elapsedSec}
+                  busySince={busySince}
                   approvals={chatApprovals}
                   approvalBusy={approvalBusy}
                   artifact={inPanel?.title}
