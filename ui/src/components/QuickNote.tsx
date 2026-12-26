@@ -76,11 +76,10 @@ export function QuickNote() {
             <textarea ref={editor} className="block max-h-[40dvh] w-full resize-y text-[15px] leading-6 outline-none placeholder:text-faint"
               aria-label="Quick note text" placeholder="Write something down…" rows={6} value={body} onChange={(e) => setBody(e.target.value)}
               onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void save(); } }} />
-            <input className={inputClass} placeholder="Project (optional)" list="quick-projects" aria-label="Note project"
-              value={project} onChange={(e) => setProject(e.target.value)} maxLength={120} />
-            <datalist id="quick-projects">
-              {[...new Set(w.notes.map((n) => n.project).filter(Boolean))].map((p) => <option key={p} value={p} />)}
-            </datalist>
+            <select className={inputClass} aria-label="Note folder" value={project} onChange={(e) => setProject(e.target.value)}>
+              <option value="">Library</option>
+              {w.folders.map((p) => <option key={p.id} value={p.name}>{p.title}</option>)}
+            </select>
             {problem && <p role="alert" className="text-danger">{problem}</p>}
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
               <div className="mr-auto w-full sm:w-auto"><SharingSelect value={access} onChange={setAccess} hint={false} /></div>

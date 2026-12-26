@@ -32,7 +32,7 @@ func (e *Engine) suggestionBinding(session string) luft.ToolBinding {
 				return "", errors.New("suggest a concise statement")
 			}
 			if in.NoteID != "" {
-				n, err := e.chatNote(in.NoteID)
+				n, err := e.scopedNote(session, in.NoteID)
 				if err != nil {
 					return "", err
 				}
@@ -41,7 +41,7 @@ func (e *Engine) suggestionBinding(session string) luft.ToolBinding {
 				}
 				s.NoteID, s.Revision, s.Title, s.Project = n.ID, n.Revision, n.Title, n.Project
 			} else {
-				s.Title, s.Project = strings.TrimSpace(in.Title), strings.TrimSpace(in.Project)
+				s.Title, s.Project = strings.TrimSpace(in.Title), e.scope(session)
 				if s.Title == "" || len(s.Title) > 240 || len(s.Project) > 120 || strings.ContainsAny(s.Title+s.Project, "\r\n") {
 					return "", errors.New("use a short note title and optional project")
 				}
@@ -103,6 +103,9 @@ func (e *Engine) ResolveSuggestion(ctx context.Context, session, id, text string
 		return err
 	}
 	if save {
+		if s.NoteID == "" {
+			s.Project = c.Folder
+		}
 		if err := e.acceptSuggestion(s, text, m.ID); err != nil {
 			m.Suggestion = &s
 			return errors.Join(err, e.Chats.SetDetails(context.WithoutCancel(ctx), m.ID, m.Details))

@@ -1,0 +1,361 @@
+// Run after make all. Use a temporary home, mock provider and loopback only.
+import { chromium, devices } from 'playwright-core';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import net from 'node:net';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'breeze-test-'));
+  const reserve = net.createServer();
+  await new Promise((r) => reserve.listen(0, '127.0.0.1', r));
+  const port = reserve.address().port;
+  await new Promise((r) => reserve.close(r));
+  const host = '127.0.0.1:' + port,
+    url = 'http://' + host,
+    token = crypto.randomUUID() + crypto.randomUUID();
+  const requests = [];
+  const model = http.createServer(async (req, res) => {
+    let data = '';
+    for await (const part of req) data += part;
+    requests.push(JSON.parse(data));
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"I have the updated itinerary."}}]}\n\n');
+    res.end('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  });
+  await new Promise((r) => model.listen(0, '127.0.0.1', r));
+  const proc = spawn(
+    process.env.BREEZE_TEST_HOST || path.join(root, 'bin/breezed'),
+    [
+      '-workspace',
+      tmp + '/folder',
+      '-addr',
+      host,
+      '-static',
+      process.env.BREEZE_TEST_UI || path.join(root, 'ui/dist'),
+      '-provider',
+      'mock',
+    ],
+    {
+      cwd: tmp,
+      env: {
+        PATH: '/usr/bin',
+        HOME: tmp,
+        BREEZE_TOKEN: token,
+        BREEZE_LOCAL_URL: 'http://127.0.0.1:' + model.address().port,
+        BREEZE_LOCAL_MODEL: 'Test model',
+      },
+      stdio: 'ignore',
+    },
+  );
+  const exited = once(proc, 'exit');
+  const folder = path.join(tmp, 'Sample');
+  await fs.mkdir(folder);
+  const sample = path.join(folder, 'brief.md');
+  await fs.writeFile(sample, 'First version');
+  let browser;
+  const errors = [];
+  try {
+    for (let i = 0; i < 100; i++) {
+      if (proc.exitCode !== null) throw Error('mock daemon exited');
+      if (
+        await fetch(url + '/api/health').then(
+          (r) => r.ok,
+          () => false,
+        )
+      )
+        break;
+      await wait(50);
+    }
+    const call = async (api, body) => {
+      const res = await fetch(url + api, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw Error(api + ' ' + res.status);
+      return res.json();
+    };
+    await call('/api/settings', { notify: { app_url: 'https://phone.example' } });
+    const { code } = await call('/api/phone/code', {});
+    browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
+      chromiumSandbox: true,
+      args: ['--disable-background-networking', '--no-first-run'],
+    });
+    const d = await browser.newContext(),
+      m = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: 'chromium' });
+    const computer = await d.newPage(),
+      phone = await m.newPage();
+    for (const page of [computer, phone]) {
+      page.setDefaultTimeout(10000);
+      page.on('pageerror', (e) => errors.push(e.message));
+    }
+    const box = (p) => p.getByRole('textbox', { name: 'Message Breeze' }),
+      send = async (p, text) => {
+        await box(p).fill(text);
+        await p.getByRole('button', { name: 'Send message' }).click();
+      };
+    await computer.goto(url + '/#token=' + token);
+    await phone.goto(url + '/#phone=' + code);
+    await phone.getByRole('heading', { name: 'Add Breeze to your Home Screen' }).waitFor();
+    await phone.getByRole('button', { name: /Use it in the browser/ }).click();
+    await box(phone).waitFor();
+    const again = await fetch(url + '/api/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    assert.equal(again.status, 403);
+    if (process.env.BREEZE_TEST_SCREENSHOTS) {
+      await phone.getByRole('button', { name: 'Surprise me' }).waitFor();
+      await phone.screenshot({
+        path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'start-phone.png'),
+        scale: 'css',
+        animations: 'disabled',
+      });
+    }
+    await send(computer, 'What can I make with leftover rice?');
+    await phone.getByText('What can I make with leftover rice?', { exact: true }).filter({ visible: true }).first().waitFor();
+    await phone.getByText('Demo mode reply to:', { exact: false }).filter({ visible: true }).first().waitFor();
+    const photo = path.join(root, 'ui/public/icon-192.png');
+    await phone.locator('input[type=file]').last().setInputFiles(photo);
+    await phone.getByRole('button', { name: 'Remove icon-192.png' }).waitFor();
+    await send(phone, 'Reply while away');
+    const received = computer.getByRole('img', { name: 'Image', exact: true });
+    await received.waitFor();
+    assert.equal(
+      await received.evaluate(async (img) => {
+        await img.decode();
+        return img.naturalWidth;
+      }),
+      192,
+    );
+    assert.ok((await received.getAttribute('src')) === 'data:image/png;base64,' + (await fs.readFile(photo, 'base64')));
+    await computer.getByText('Reply while away', { exact: true }).filter({ visible: true }).first().waitFor();
+    await phone.getByText('Reply while away', { exact: true }).filter({ visible: true }).first().waitFor();
+    await wait(500);
+    await box(phone).fill('draft while interrupted');
+    await phone.reload();
+    await box(phone).waitFor();
+    await phone.getByText('What can I make with leftover rice?', { exact: true }).filter({ visible: true }).first().waitFor();
+    assert.equal(await box(phone).inputValue(), 'draft while interrupted');
+    await phone.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await m.setOffline(true);
+    await box(phone).fill('Saved for later');
+    await phone.reload();
+    await box(phone).waitFor();
+    await phone
+      .getByText(/Desktop unavailable/)
+      .first()
+      .waitFor();
+    assert.equal(await box(phone).inputValue(), 'Saved for later');
+    await wait(750);
+    await m.setOffline(false);
+    await box(phone).waitFor();
+    await phone.getByText('Reply while away', { exact: true }).filter({ visible: true }).first().waitFor();
+    assert.equal(await box(phone).inputValue(), 'Saved for later');
+    await phone.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.includes('.draft.') && JSON.parse(value).pending) {
+          Storage.prototype.setItem = set;
+          throw new DOMException('Storage full', 'QuotaExceededError');
+        }
+        set.call(this, key, value);
+      };
+    });
+    await send(phone, 'Hold this until delivery can be tracked');
+    await phone.getByText(/Free some browser storage/).waitFor();
+    assert.equal(await box(phone).inputValue(), 'Hold this until delivery can be tracked');
+    await send(phone, 'Back online');
+    await computer.getByText('Back online', { exact: true }).filter({ visible: true }).first().waitFor();
+    await phone.route(
+      '**/api/chat',
+      async (route) => {
+        await route.fetch();
+        await route.abort('connectionreset');
+      },
+      { times: 1 },
+    );
+    await phone.getByText('Back online', { exact: true }).filter({ visible: true }).first().waitFor();
+    await wait(400);
+    await send(phone, 'Message with a lost acknowledgement');
+    await computer.getByText('Message with a lost acknowledgement', { exact: true }).filter({ visible: true }).first().waitFor();
+
+    await phone.waitForFunction(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.includes('.draft.'))
+        .every((k) => !JSON.parse(localStorage[k]).pending),
+    );
+    assert.equal(await box(phone).inputValue(), '');
+    assert.equal(await computer.getByText('Message with a lost acknowledgement', { exact: true }).count(), 1);
+    console.log('Passed pairing, two-way chat, photo delivery, offline reload and lost acknowledgment');
+    const button = (p, name) => p.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
+    const click = (p, name) => button(p, name).click();
+
+    await computer.emulateMedia({ colorScheme: 'dark' });
+    await click(computer, 'New chat');
+    await computer.getByRole('heading', { name: 'What’s on your mind?' }).waitFor();
+    const newChat = await computer.evaluate(() => localStorage[Object.keys(localStorage).find((k) => k.endsWith('.chat'))]);
+    await call('/api/chat/model', { session_id: newChat, provider: 'local' });
+    await button(computer, 'Change model. Now using Test model').waitFor();
+    if (process.env.BREEZE_TEST_SCREENSHOTS) {
+      await computer.getByRole('button', { name: 'Surprise me' }).waitFor();
+      await computer.evaluate(() =>
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((a) => a.effect.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => {})),
+        ),
+      );
+      await computer.screenshot({
+        path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'start.png'),
+        scale: 'css',
+        animations: 'disabled',
+      });
+    }
+    await click(computer, 'Surprise me');
+    assert((await box(computer).inputValue()).length > 20);
+    assert(await box(computer).evaluate((el) => el === document.activeElement));
+    await click(computer, 'Change model. Now using Test model');
+    await click(computer, 'Use the default from Settings');
+    await button(computer, 'Change model. Now using Test model').waitFor({ state: 'hidden' });
+    assert((await box(computer).inputValue()).length > 20);
+    await send(computer, 'Plan a trip to Lisbon');
+    await click(computer, 'Keep together');
+    await computer.getByLabel('Folder name').fill('Lisbon trip');
+    await click(computer, 'Mint');
+    await computer.getByRole('dialog', { name: 'Keep together' }).getByRole('button', { name: 'Keep together' }).click();
+    await button(computer, 'Lisbon trip').last().waitFor();
+    await wait(400);
+    await computer.locator('header').getByRole('button', { name: 'Lisbon trip' }).click();
+    await click(computer, 'New document');
+    await computer.getByLabel('Title', { exact: true }).fill('Itinerary');
+    await computer
+      .getByLabel('Document text')
+      .fill(
+        '## Friday · Arrive in Alfama\nDinner by the waterfront at 7 pm.\n\n## Saturday · National Tile Museum\nVisit at 2 pm, then walk along the river.\n\n## Sunday · A day to wander\nLeave the day open.\n\n- [ ] Reserve dinner',
+      );
+    await click(computer, 'Save');
+    await button(computer, 'Edit').waitFor();
+    await click(computer, 'Edit');
+    await computer
+      .getByLabel('Document text')
+      .fill(
+        '## Friday · Arrive in Alfama\nDinner by the waterfront at 6 pm.\n\n## Saturday · National Tile Museum\nVisit at 2 pm, then walk along the river.\n\n## Sunday · A day to wander\nLeave the day open.\n\n- [ ] Reserve dinner',
+      );
+    await click(computer, 'Save changes');
+    await computer.getByText('Dinner by the waterfront at 6 pm.').first().waitFor();
+    await computer.getByRole('dialog', { name: 'Edit document' }).waitFor({ state: 'hidden' });
+    await wait(150);
+    await box(computer).fill('Move the museum to Sunday and leave Saturday open.');
+    await click(computer, 'History');
+    await computer
+      .getByText(/^Before /)
+      .first()
+      .waitFor();
+    await click(computer, 'Close');
+    await computer.reload();
+    await button(computer, 'Edit').waitFor();
+    assert((await box(computer).inputValue()).startsWith('Move'));
+    await phone.getByRole('button', { name: /Continue .*Itinerary/ }).click();
+    await button(phone, 'Edit').waitFor();
+    await phone.locator('header svg[data-color="Mint"]:visible').waitFor();
+    await box(phone).fill('Hello');
+    await box(phone).press('Enter');
+    assert.equal(await box(phone).inputValue(), 'Hello\n');
+    await click(phone, 'Back to chat');
+    assert.equal(await box(phone).inputValue(), 'Hello\n');
+    await click(phone, 'Open document');
+    await phone.getByRole('checkbox', { name: 'Reserve dinner' }).click();
+    await computer.getByRole('checkbox', { name: 'Reserve dinner', checked: true }).waitFor();
+    await computer.getByText('All done', { exact: true }).first().waitFor();
+    // A switch from the other device must keep the document and draft.
+    const session = await computer.evaluate(() => localStorage[Object.keys(localStorage).find((k) => k.endsWith('.chat'))]);
+    await call('/api/chat/model', { session_id: session, provider: 'local' });
+    await button(computer, 'Change model. Now using Test model').waitFor();
+    assert((await box(computer).inputValue()).startsWith('Move'));
+    if (process.env.BREEZE_TEST_SCREENSHOTS) {
+      await button(phone, 'Change model. Now using Test model').waitFor();
+      await phone.getByText(/Free some browser storage/).waitFor({ state: 'hidden' });
+      await box(phone).fill('Can we walk to dinner from the hotel?');
+      for (const [name, page] of [
+        ['desktop', computer],
+        ['phone', phone],
+      ]) {
+        await page.screenshot({
+          path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, name + '.png'),
+          scale: 'css',
+          animations: 'disabled',
+        });
+      }
+    }
+    await click(computer, 'Send message');
+    await computer.getByRole('dialog', { name: 'Review before sending' }).getByText('Itinerary', { exact: false }).first().waitFor();
+    await click(computer, 'Cancel');
+    assert.equal(requests.length, 0);
+    await click(computer, 'Send message');
+    await click(computer, 'Share and send');
+    await click(phone, 'Back to chat');
+    await phone.getByText('I have the updated itinerary.', { exact: true }).first().waitFor();
+    assert.equal(requests.length, 1);
+    const history = JSON.stringify(requests[0].messages);
+    for (const expected of ['Plan a trip to Lisbon', '6 pm', 'Reserve dinner', 'Move the museum'])
+      assert.ok(history.includes(expected), expected);
+    assert.ok(!history.includes('Reply while away'));
+    await click(phone, 'Change model. Now using Test model');
+    await click(phone, 'Use the default from Settings');
+    await button(computer, 'Change model. Now using Test model').waitFor({ state: 'hidden' });
+    console.log('Passed cross-device model switch, consent and current document handoff');
+    await click(computer, 'Add folder');
+    await computer.getByRole('menuitem', { name: 'Open folder' }).click();
+    await click(computer, 'Sample');
+    await click(computer, 'Open folder');
+    await click(computer, 'brief.md');
+    await computer.getByText('First version').waitFor();
+    await box(computer).fill('Review this');
+    await click(computer, 'Send message');
+    await click(computer, 'Cancel');
+    assert.equal(await box(computer).inputValue(), 'Review this');
+    await fs.writeFile(sample, 'Second version');
+    await click(computer, 'Send message');
+    await click(computer, 'Share and send');
+    await computer
+      .getByText(/this file changed/i)
+      .first()
+      .waitFor();
+    await click(computer, 'Refresh');
+    await computer.getByText('Second version').waitFor();
+    assert.equal(await box(computer).inputValue(), 'Review this');
+    await click(computer, 'Send message');
+    await click(computer, 'Share and send');
+    await computer.getByText('Demo mode reply to:', { exact: false }).filter({ visible: true }).first().waitFor();
+    console.log('Passed directory browser, denied share, stale file rejection and refresh');
+    await click(computer, 'Settings');
+    computer.once('dialog', (d) => d.accept());
+    await click(computer, 'Sign out');
+    await phone.getByRole('heading', { name: 'Sign in to Breeze' }).waitFor();
+    assert.equal(await phone.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('breeze.work.'))), false);
+
+    assert.deepEqual(errors, []);
+    console.log('Passed filing, editing, version history, draft restoration, phone handoff, task sync and revocation');
+  } finally {
+    await browser?.close();
+    model.close();
+    proc.kill('SIGTERM');
+    await exited;
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+})().catch((e) => {
+  console.error(String(e).split('http:')[0].slice(0, 550));
+  process.exitCode = 1;
+});

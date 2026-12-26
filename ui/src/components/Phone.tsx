@@ -79,8 +79,34 @@ export function PhoneSettings({ state, save }: { state: BreezeState; save: Save 
     <section className={`${cardClass} space-y-4 p-5`}>
       <div className="flex items-center gap-2">
         <Smartphone className="h-4 w-4 text-dim" />
-        <h2 className="text-base font-semibold text-ink">Phone</h2>
+        <h2 className="text-base font-semibold text-ink">Connect a phone</h2>
       </div>
+      <p className="text-sm text-dim">
+        Keep this computer awake and online. Once paired, turn off Wi-Fi on your phone and open a chat to check the connection away from
+        home.
+      </p>
+      {phone?.sessions?.map((d) => (
+        <div key={d.id} className="flex items-center gap-3 text-sm">
+          <span className="min-w-0 flex-1 truncate">
+            {d.name} · {new Date(d.added).toLocaleDateString()}
+          </span>
+          <button
+            className={secondaryButton}
+            onClick={async () => {
+              if (!window.confirm('Sign out ' + d.name + ' and stop its notifications?')) return;
+              try {
+                await client.revoke(d.id);
+                setCode(undefined);
+                await load();
+              } catch (err) {
+                notify(errorMessage(err, 'Could not sign out'));
+              }
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      ))}
       {phone && phone.setup !== 'ready' && (
         <p className="text-sm leading-relaxed text-dim">
           Your phone reaches this computer through Tailscale, a private network between your own devices. It’s free for personal use.
@@ -105,10 +131,10 @@ export function PhoneSettings({ state, save }: { state: BreezeState; save: Save 
           the command again.
         </Step>
       )}
-      {phone?.setup === 'ready' && !code && (
+      {phone?.setup === 'ready' && (!code || done) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="min-w-0 text-sm break-words text-dim">
-            Your phone can open <span className="text-ink">{phone.address.replace('https://', '')}</span>
+            Pair at <span className="text-ink">{phone.address.replace('https://', '')}</span>
           </p>
           <button type="button" className={primaryButton} onClick={() => void show()}>
             Set up a phone

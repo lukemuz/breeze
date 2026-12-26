@@ -52,7 +52,7 @@ func TestNotesAreSavedWithUndo(t *testing.T) {
 	saved := ask(t, e,
 		call(saveTool, "a", args{"title": "Groceries", "project": "Home", "text": "- [ ] Lemons\n- [ ] Rice"}))
 	n := onlyNote(t, e)
-	if asked || len(saved) != 1 || saved[0].Action != "Created" || saved[0].Target != n.ID || n.Access != "general" || n.Project != "Home" || len(n.Tasks) != 2 || n.SourceChat == "" {
+	if asked || len(saved) != 1 || saved[0].Action != "Created" || saved[0].Target != n.ID || n.Access != "general" || n.Project != "" || len(n.Tasks) != 2 || n.SourceChat == "" {
 		t.Fatal(asked, saved, n)
 	}
 	created := saved[0]
@@ -221,7 +221,7 @@ func TestRefreshHappensWhereTheArtifactWasMade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for chat, want := range map[string]string{thread.ID: thread.ID, "gone": MainSession, "": MainSession} {
+	for chat, want := range map[string]string{thread.ID: thread.ID, "": MainSession} {
 		if _, err := e.Artifacts.Put(artifacts.Meta{Slug: "s" + chat, Title: "Trip", Chat: chat}, "x"); err != nil {
 			t.Fatal(err)
 		}

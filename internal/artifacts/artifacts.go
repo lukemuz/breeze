@@ -272,27 +272,54 @@ func (s *Store) put(meta Meta, html string) (Artifact, error) {
 	return Artifact{Meta: meta, HTML: html}, nil
 }
 
+// RekeyChat keeps artifacts with their original conversation when the
+// default chat is archived and its name becomes available for reuse.
+func (s *Store) RekeyChat(from, to string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		slug, ok := strings.CutSuffix(entry.Name(), ".html")
+		if !ok {
+			continue
+		}
+		m, err := s.readMetaLocked(slug)
+		if err != nil || m.Chat != from {
+			continue
+		}
+		m.Chat = to
+		if err := s.writeMeta(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) writeMeta(m Meta) error {
+	_, path, _, err := s.paths(m.Slug)
+	if err != nil {
+		return err
+	}
+	mb, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicWrite(path, append(mb, '\n'))
+}
+
 // SetPinned toggles sidebar pinning on an artifact.
 func (s *Store) SetPinned(slug string, pinned bool) (Meta, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, metaPath, _, err := s.paths(slug)
-	if err != nil {
-		return Meta{}, err
-	}
 	m, err := s.readMetaLocked(slug)
 	if err != nil {
 		return Meta{}, err
 	}
 	m.Pinned = pinned
-	mb, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return Meta{}, err
-	}
-	if err := atomicWrite(metaPath, append(mb, '\n')); err != nil {
-		return Meta{}, err
-	}
-	return m, nil
+	return m, s.writeMeta(m)
 }
 
 // Delete removes an artifact with its data and every version.

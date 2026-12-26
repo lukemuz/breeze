@@ -50,6 +50,7 @@ type Subscription = webpush.Subscription
 
 // Device is one browser that receives notifications.
 type Device struct {
+	Owner string    `json:"owner,omitempty"`
 	ID    string    `json:"id"`
 	Name  string    `json:"name"`
 	Added time.Time `json:"added"`
@@ -124,6 +125,16 @@ func (s *Service) Devices() []Device {
 
 // Add turns on notifications for a browser. Adding it again updates it.
 func (s *Service) Add(sub Subscription, name string) (Device, error) {
+	return s.AddFor(sub, name, "")
+}
+
+func (s *Service) RemoveOwner(owner string) error {
+	return s.change(func(list []device) ([]device, error) {
+		return slices.DeleteFunc(list, func(d device) bool { return d.Owner == owner }), nil
+	})
+}
+
+func (s *Service) AddFor(sub Subscription, name, owner string) (Device, error) {
 	u, err := url.Parse(sub.Endpoint)
 	if err != nil || u.Scheme != "https" || !netguard.ValidWebURL(sub.Endpoint) || len(sub.Keys.P256dh) > 200 || len(sub.Keys.Auth) > 100 || sub.Keys.P256dh == "" || sub.Keys.Auth == "" {
 		return Device{}, errDevice
@@ -133,9 +144,12 @@ func (s *Service) Add(sub Subscription, name string) (Device, error) {
 		name = "Browser"
 	}
 	sum := sha256.Sum256([]byte(sub.Endpoint))
-	d := device{Device{hex.EncodeToString(sum[:8]), name, s.now().UTC()}, sub}
+	d := device{Device{owner, hex.EncodeToString(sum[:8]), name, s.now().UTC()}, sub}
 	return d.Device, s.change(func(list []device) ([]device, error) {
 		if i := slices.IndexFunc(list, func(v device) bool { return v.ID == d.ID }); i >= 0 {
+			if owner != "" && list[i].Owner != owner {
+				return nil, errDevice
+			}
 			d.Added = list[i].Added
 			list[i] = d
 			return list, nil
@@ -177,6 +191,7 @@ func (s *Service) Send(ctx context.Context, m Message) (bool, error) {
 		return false, nil
 	}
 	if !cfg.IncludeDetails {
+		m.Title = "Breeze"
 		m.Body = ""
 	}
 	return s.deliver(ctx, m)

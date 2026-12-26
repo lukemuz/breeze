@@ -14,6 +14,9 @@ import (
 )
 
 type Project struct {
+	Color   string   `json:"color,omitempty"`
+	Root    string   `json:"root,omitempty"`
+	Pinned  bool     `json:"pinned,omitempty"`
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Title   string   `json:"title"`
@@ -22,8 +25,8 @@ type Project struct {
 }
 
 var (
-	ErrConflict = errors.New("Project changed. Reopen Projects before editing.")
-	ErrInvalid  = errors.New("Choose a project key and title up to 120 bytes")
+	ErrConflict = errors.New("This folder changed. Open it again before editing.")
+	ErrInvalid  = errors.New("Choose a short folder name")
 )
 
 type Store struct {
@@ -42,6 +45,11 @@ func (s *Store) load() (map[string]Project, error) {
 }
 
 func (s *Store) Save(p Project) (Project, error) {
+	switch p.Color {
+	case "", "Honey", "Peach", "Rose", "Lilac", "Sky", "Mint":
+	default:
+		return Project{}, errors.New("choose a folder color")
+	}
 	p.Name = strings.TrimSpace(p.Name)
 	p.Title = strings.TrimSpace(p.Title)
 	if p.Name == "" || p.Title == "" || len(p.Name) > 120 || len(p.Title) > 120 || strings.ContainsAny(p.Name+p.Title, "\r\n") || len(p.Apps) > 100 {
@@ -92,4 +100,18 @@ func (s *Store) List(names []string, includeEmpty bool) ([]Project, error) {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list, nil
+}
+
+func (s *Store) Get(name string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.load()
+	if err != nil {
+		return Project{}, err
+	}
+	p, ok := all[briefing.Key("project", name)]
+	if !ok || name == "" || p.Name != name {
+		return Project{}, os.ErrNotExist
+	}
+	return p, nil
 }

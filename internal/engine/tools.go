@@ -19,7 +19,7 @@ import (
 	"github.com/lukemuz/luft"
 	"github.com/lukemuz/luft/tools/clock"
 	"github.com/lukemuz/luft/tools/web"
-	"github.com/lukemuz/luft/tools/workspace"
+	"slices"
 )
 
 // webToolset returns web_fetch restricted to public addresses.
@@ -29,13 +29,24 @@ func (e *Engine) webToolset() luft.Toolset {
 
 // buildChatToolset assembles the tools available in chat.
 func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected ...connectors.Tool) luft.Toolset {
-	bindings := []luft.ToolBinding{e.rememberBinding(sessionID)}
+	folder := e.scope(sessionID)
+	var bindings []luft.ToolBinding
+	if folder == "" {
+		bindings = append(bindings, e.rememberBinding(sessionID))
+	} else {
+		s.WorkspaceRoot = ""
+		if p, err := e.Projects.Get(folder); err == nil && p.Root != "" {
+			if root, err := e.linkedRoot(p.Root); err == nil && p.Root == root {
+				s.WorkspaceRoot = root
+			}
+		}
+	}
 	hosted, search := e.webSearch(s)
 	if search != nil {
 		bindings = append(bindings, *search)
 	}
-	bindings = append(bindings, e.libraryBindings()...)
-	bindings = append(bindings, e.briefingBinding())
+	bindings = append(bindings, e.libraryBindings(sessionID)...)
+	bindings = append(bindings, e.briefingBinding(sessionID))
 	bindings = append(bindings, e.noteSaveBinding(sessionID), e.conversationBinding(sessionID), e.suggestionBinding(sessionID))
 	bindings = append(bindings, e.chatMCP(sessionID, s, selected)...)
 	bindings = append(bindings, e.skillBinding())
@@ -49,7 +60,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 		WorkDir string   `json:"work_dir,omitempty"`
 	}
 	for _, info := range e.Workers.Detect(s) {
-		if !info.Enabled || !info.Installed {
+		if s.WorkspaceRoot == "" || !info.Enabled || !info.Installed {
 			continue
 		}
 		workerInfo := info
@@ -70,7 +81,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 		}
 		t, fn := luft.NewTypedTool(
 			"delegate_"+workerInfo.ID,
-			fmt.Sprintf("%s Runs in %s mode inside the workspace (%s).", workerInfo.Description, workerInfo.Mode, s.WorkspaceRoot),
+			fmt.Sprintf("%s Runs in %s mode in the approved working directory.", workerInfo.Description, workerInfo.Mode),
 			luft.Object(fields...),
 			func(ctx context.Context, in workerIn) (string, error) {
 				var shared string
@@ -81,7 +92,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 						return "", err
 					}
 				}
-				if workerInfo.RequireApproval || shared != "" {
+				if folder != "" || workerInfo.RequireApproval || shared != "" {
 					title := fmt.Sprintf("%s · %s · %s", workerInfo.ID, workerInfo.Mode, s.WorkspaceRoot) + shared
 					if s.Provider == config.ProviderMock {
 						title = "Demo simulation · " + title
@@ -110,6 +121,13 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 					return "", err
 				}
 				current := e.Settings.Get()
+				if folder != "" {
+					p, err := e.Projects.Get(folder)
+					if err != nil || p.Root != s.WorkspaceRoot || !e.separateWorkspace(p.Root) {
+						return "", errRoot
+					}
+					current.WorkspaceRoot = p.Root
+				}
 				if current.WorkspaceRoot != s.WorkspaceRoot || current.Workers[workerInfo.ID] != s.Workers[workerInfo.ID] || e.providerChanged(s) {
 					return "", errors.New("worker settings changed. Request a new approval")
 				}
@@ -136,11 +154,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 		e.webToolset(),
 		luft.Tools(bindings...),
 	}
-	if e.separateWorkspace(s.WorkspaceRoot) {
-		if ws, err := workspace.NewReadOnly(workspace.Config{Root: s.WorkspaceRoot}); err == nil {
-			toolsets = append(toolsets, ws.Toolset())
-		}
-	}
+
 	ts := luft.MustJoin(toolsets...).WithProviderTools(hosted...)
 
 	return ts.Wrap(
@@ -172,6 +186,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 			if err != nil {
 				return "", err
 			}
+			items = slices.DeleteFunc(items, func(a artifacts.Meta) bool { return !e.artifactIn(session, a.Chat) })
 			b, _ := json.MarshalIndent(items, "", "  ")
 			return string(b), nil
 		},
@@ -186,6 +201,9 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		luft.Object(luft.String("slug", "Artifact slug", luft.Required())),
 		func(_ context.Context, in artReadIn) (string, error) {
 			art, err := e.Artifacts.Get(in.Slug)
+			if err == nil && !e.artifactIn(session, art.Chat) {
+				return "", errLibrary
+			}
 			if err != nil {
 				return "", err
 			}
@@ -216,6 +234,9 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		),
 		func(ctx context.Context, in artWriteIn) (string, error) {
 			slug := artifacts.SanitizeSlug(cmp.Or(in.Slug, in.Title))
+			if old, err := e.Artifacts.Get(slug); err == nil && !e.artifactIn(session, old.Chat) {
+				return "", errLibrary
+			}
 			art, err := e.changeArtifact(ctx, session, slug, "html", func() (artifacts.Meta, error) {
 				a, err := e.Artifacts.Put(artifacts.Meta{Slug: slug, Title: in.Title, Description: in.Description, RefreshPrompt: in.RefreshPrompt, Chat: session}, in.HTML)
 				return a.Meta, err
@@ -248,6 +269,9 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 		),
 		func(ctx context.Context, in artEditIn) (string, error) {
 			art, err := e.Artifacts.Get(in.Slug)
+			if err == nil && !e.artifactIn(session, art.Chat) {
+				return "", errLibrary
+			}
 			if err != nil {
 				return "", errNoArtifact
 			}
@@ -283,6 +307,9 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 				raw = json.RawMessage(asStr)
 			}
 			art, err := e.Artifacts.Get(in.Slug)
+			if err == nil && !e.artifactIn(session, art.Chat) {
+				return "", errLibrary
+			}
 			if err != nil {
 				return "", errNoArtifact
 			}

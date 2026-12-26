@@ -47,7 +47,7 @@ func (e *Engine) noteSaveBinding(sessionID string) luft.ToolBinding {
 		luft.Object(
 			luft.String("id", "Existing shared note ID. Omit for a new note."),
 			luft.String("title", "Title for a new shared note."),
-			luft.String("project", "Original project key for a new note. A new key creates a project."),
+
 			luft.String("before", "Exact unique text to replace in an existing note, including a task line to check off. Omit to append."),
 			luft.String("text", "Markdown to save. Leave empty to remove the text in before.", luft.Required()),
 		), func(ctx context.Context, in noteEdit) (string, error) {
@@ -66,11 +66,11 @@ func (e *Engine) chatNote(id string) (notebook.Note, error) {
 
 func (e *Engine) saveNote(ctx context.Context, sessionID string, in noteEdit) (string, error) {
 	in.Title = strings.TrimSpace(in.Title)
-	in.Project = strings.TrimSpace(in.Project)
+	in.Project = e.scope(sessionID)
 	action := "Created"
 	n := notebook.Note{Metadata: notebook.Metadata{Title: in.Title, Project: in.Project, Access: "general", Origin: "assistant"}}
 	if in.ID != "" {
-		current, err := e.chatNote(in.ID)
+		current, err := e.scopedNote(sessionID, in.ID)
 		if err != nil {
 			return "", err
 		}
@@ -122,9 +122,15 @@ func (e *Engine) saveNote(ctx context.Context, sessionID string, in noteEdit) (s
 	}
 	// Save compares the revision of the entire file, including access and
 	// archived metadata. Any change in the meantime stops this one.
+	n.Editor = "Breeze"
 	saved, err := e.Notebook.Save(n)
 	if err != nil {
 		return "", err
+	}
+	if t := e.turn(sessionID); t != nil {
+		t.revisionMu.Lock()
+		t.revisions[saved.ID] = saved.Revision
+		t.revisionMu.Unlock()
 	}
 	if saved.Revision != before {
 		e.saved(sessionID, chats.Saved{Kind: "note", Action: action, Target: saved.ID, Title: saved.Title, Before: before, After: saved.Revision, Old: in.Before, New: in.Text})
@@ -301,6 +307,7 @@ func (e *Engine) undoNote(s chats.Saved) error {
 			return err
 		}
 		n.Body = old.Body
+		n.Editor = old.Editor
 	case s.New != "" && strings.Count(n.Body, s.New) == 1:
 		n.Body = strings.Replace(n.Body, s.New, s.Old, 1)
 	default:

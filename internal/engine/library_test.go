@@ -25,8 +25,11 @@ func TestLibraryGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	hidden := save("hidden", "hidden project", "local", false)
+	if err := e.FileChat(t.Context(), MainSession, "Trip"); err != nil {
+		t.Fatal(err)
+	}
 	ts := e.buildChatToolset(MainSession, e.Settings.Get()).Dispatch()
-	for _, b := range e.libraryBindings() {
+	for _, b := range e.libraryBindings(MainSession) {
 		if !b.Meta.ReadOnly || ts[b.Tool.Name] == nil {
 			t.Fatal(b.Tool.Name)
 		}

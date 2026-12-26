@@ -49,7 +49,7 @@ func TestBriefingReadPrivacyAndFiltering(t *testing.T) {
 	today := time.Now().Format("2006-01-02")
 
 	shared, err := e.Notebook.Save(notebook.Note{
-		Metadata: notebook.Metadata{Title: "Move Plan", Access: "general", Project: "Move"},
+		Metadata: notebook.Metadata{Title: "Move Plan", Access: "general"},
 		Body:     "- [ ] Call movers @" + today + "\n",
 	})
 	if err != nil {

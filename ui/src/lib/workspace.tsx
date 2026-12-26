@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { BreezeClient, BreezeState, Note, Task } from './api';
+import type { BreezeClient, BreezeState, Note, Project, Task } from './api';
 import { dayKey, errorMessage } from './format';
 
 export { dayKey };
@@ -54,9 +54,11 @@ export function useNotebook(client: BreezeClient, notify: (text: string) => void
 
 export interface Workspace extends ReturnType<typeof useNotebook> {
   state: BreezeState | null;
+  folders: Project[];
+  folderTitle: (name: string) => string;
   openArtifact: (slug: string) => void;
-  decision: (text: string) => void;
-  openNote: (id: string) => void;
+  decision: (text: string, source?: string) => void;
+  openNote: (id: string, folder?: string) => void;
   openChat: (id: string) => void;
   settings: () => void;
   discuss: (note: Note) => void;

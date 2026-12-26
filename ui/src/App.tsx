@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Library, Sunrise, MessageSquare, Settings } from 'lucide-react';
+import {
+  ChevronRight,
+  ChevronDown,
+  FolderPlus,
+  Menu as Bars,
+  MessageSquare,
+  SquarePen,
+  ArrowLeft,
+  PanelRight,
+  FileText,
+} from 'lucide-react';
 import { BackgroundWork } from './components/BackgroundWork';
 import { coalesceRefresh } from './lib/refresh';
 import { QuickNote } from './components/QuickNote';
@@ -8,15 +18,7 @@ import { ChatHeader } from './components/ChatHeader';
 import { ChatDrawer, ChatList } from './components/ChatList';
 import { Agenda } from './components/Agenda';
 import { NotifyPrompt } from './components/Notifications';
-import {
-  BreezeClient,
-  MAIN_SESSION,
-  type ArtifactMeta,
-  type AttachmentInput,
-  type BreezeState,
-  type ModelChoice,
-  type WireEvent,
-} from './lib/api';
+import { BreezeClient, MAIN_SESSION, type ArtifactMeta, type AttachmentInput, type BreezeState, type WireEvent } from './lib/api';
 import type { Connection } from './lib/connection';
 import { errorMessage } from './lib/format';
 import { openedPath, renewPush } from './lib/push';
@@ -32,10 +34,16 @@ import { SettingsView } from './views/SettingsView';
 import { NotesView } from './views/NotesView';
 import { WorkspaceContext, useNotebook } from './lib/workspace';
 
-import { ProjectsView } from './views/ProjectsView';
-type Tab = 'tasks' | 'projects' | 'notes' | 'chat' | 'today' | 'ongoing' | 'artifacts' | 'settings';
+import { FolderIcon } from './components/FolderIcon';
+import { FolderForm, FolderPage, type FolderNav, type FileView, type FolderAction } from './components/Folders';
+import { Document, FilePreview } from './components/Document';
+import { Using, useSharing } from './components/Using';
+import { useDraft } from './lib/useDraft';
+import { prefix } from './lib/drafts';
+import { inChat } from './lib/notes';
+import type { Project, Work } from './lib/api';
+type Tab = 'tasks' | 'folder' | 'notes' | 'chat' | 'today' | 'ongoing' | 'artifacts' | 'settings';
 
-const LAST_CHAT = 'breeze.chat';
 const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove', 'focus'] as const;
 
 export default function App({ connection, setConnection }: { connection: Connection; setConnection: (c: Connection) => void }) {
@@ -43,23 +51,29 @@ export default function App({ connection, setConnection }: { connection: Connect
 
   const wide = useWide();
   const [tab, setTab] = useState<Tab>('chat');
-  const [shelf, setShelf] = useState<Tab>('notes');
-  const inLibrary = tab !== 'chat' && tab !== 'today' && tab !== 'settings';
-  useEffect(() => {
-    if (inLibrary) setShelf(tab);
-  }, [tab, inLibrary]);
-  const [decision, setDecision] = useState<{ text: string; project?: string } | null>(null);
+  const storage = prefix(connection.url);
+  const LAST_CHAT = storage + 'chat';
+  const [folders, setFolders] = useState<Project[]>([]);
+  const [browsing, browse] = useState('');
+  const [form, setForm] = useState<{ kind: FolderAction; initial?: string; source?: string }>();
+  const [target, setTarget] = useState(
+    () => localStorage.getItem(storage + 'target.' + (localStorage.getItem(LAST_CHAT) || MAIN_SESSION)) || '',
+  );
+  const [file, setFile] = useState<FileView>();
+  const [shown, show] = useState(() => isWide() && !!target);
+  const [alongside, split] = useState(false);
   const [selection, setSelection] = useState({ id: '' });
-  const [connectionRevision, setConnectionRevision] = useState(0);
-  const [composers, setComposers] = useState<Record<string, string>>({});
+
   const [session, setSession] = useState(() => localStorage.getItem(LAST_CHAT) || MAIN_SESSION);
   const [drawer, setDrawer] = useState(false);
   const activeSession = useRef(session);
   const dirty = useRef(false);
   const snapshot = useRef(0);
   const [state, setState] = useState<BreezeState | null>(null);
-  const [wsConnected, setWsConnected] = useState(false);
-  const [connError, setConnError] = useState<{ message: string; unauthorized: boolean } | null>(null);
+
+  const [offline, setOffline] = useState(!navigator.onLine);
+  const unavailable = useRef(offline);
+  unavailable.current = offline;
   const [toast, setToast] = useState('');
   // When someone last did something here, to the nearest few seconds.
   const [here, setHereAt] = useState(() => Date.now());
@@ -86,29 +100,48 @@ export default function App({ connection, setConnection }: { connection: Connect
   }, []);
 
   const book = useNotebook(client, showToast);
-  const openNote = (id: string) => {
-    if (dirty.current && !window.confirm('Discard unsaved changes in the current note?')) return;
-    setSelection({ id });
-    setTab('notes');
-  };
-  const openChat = useCallback((id: string) => {
-    setSession(id);
-    setTab('chat');
-  }, []);
+  const [switching, setSwitching] = useState(false);
+  const folderTitle = (name: string) => folders.find((f) => f.name === name)?.title || name;
+  const [folderRevision, refreshFolders] = useState(0);
+  useEffect(() => {
+    let current = true;
+    client.projects().then(
+      (list) => {
+        if (current) setFolders(list.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.title.localeCompare(b.title)));
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, folderRevision, book.notes.map((n) => n.project).join('\n')]);
+  const openChat = useCallback(
+    (id: string) => {
+      setDrawer(false);
+      setPanel(null);
+      setFile(undefined);
+      setTarget(localStorage.getItem(storage + 'target.' + id) || '');
+      show(false);
+      setSession(id);
+      setTab('chat');
+    },
+    [storage],
+  );
   useEffect(() => localStorage.setItem(LAST_CHAT, session), [session]);
   // The remembered chat may be gone, or archived from another device.
   useEffect(() => {
-    if (state?.session_id === session && state.threads && !state.threads.some((t) => t.id === session)) setSession(MAIN_SESSION);
+    if (state?.session_id === session && state.threads && !state.threads.some((t) => t.id === session)) openChat(MAIN_SESSION);
   }, [state, session]);
   const schedule = useRef<() => void>(() => {});
   const refreshState = useCallback(() => schedule.current(), []);
+  const drafts = useDraft(client, session, refreshState, showToast);
   const loadState = useCallback(async () => {
     const seq = ++snapshot.current;
     try {
       const s = await client.getState(session);
       if (seq !== snapshot.current) return;
       setState(s);
-      setConnError(null);
+      setOffline(false);
       setBusy(s.chat_busy);
       if (s.chat_busy) {
         setBusySince((prev) => prev ?? Date.now());
@@ -122,9 +155,13 @@ export default function App({ connection, setConnection }: { connection: Connect
     } catch (err) {
       if (seq !== snapshot.current) return;
       const status = (err as { status?: number }).status;
-      setConnError({ message: errorMessage(err, 'Unable to reach breezed'), unauthorized: status === 401 });
+      if (status === 401) {
+        setConnection({ ...connection, token: '' });
+        return;
+      }
+      setOffline(true);
     }
-  }, [client, session]);
+  }, [client, session, setConnection, connection]);
 
   useEffect(() => {
     activeSession.current = session;
@@ -165,7 +202,14 @@ export default function App({ connection, setConnection }: { connection: Connect
           setBusy(true);
           setBusySince((p) => p ?? Date.now());
           setActivity('');
-          setDraft((p) => p + (msg.text ?? ''));
+          // A snapshot may already contain some of this stream.
+          setDraft((p) => {
+            const text = msg.text ?? '';
+            if (!msg.position) return p + text;
+            if (msg.position <= p.length) return p;
+            if (msg.position > p.length + text.length) return p;
+            return p + text.slice(text.length + p.length - msg.position);
+          });
           break;
         case 'tool_start':
           setBusy(true);
@@ -199,6 +243,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           break;
         case 'state_changed':
           refreshState();
+          refreshFolders((v) => v + 1);
           break;
         case 'approval':
         case 'job':
@@ -221,7 +266,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       ws.onopen = () => {
         if (closed) return;
         lastSeq = 0;
-        setWsConnected(true);
+        refreshFolders((v) => v + 1);
         refreshState();
         void book.reload();
       };
@@ -234,7 +279,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       };
       ws.onclose = () => {
         if (closed || ws !== socket) return;
-        setWsConnected(false);
+
         retry = setTimeout(connect, 2500);
       };
       ws.onerror = () => socket.close();
@@ -256,12 +301,22 @@ export default function App({ connection, setConnection }: { connection: Connect
       old?.close();
       connect();
     };
+    const offline = () => {
+      setOffline(true);
+      ws?.close();
+    };
+    const online = () => {
+      refreshState();
+      onVisibility();
+    };
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
     document.addEventListener('visibilitychange', onVisibility);
 
     refreshState();
     connect();
     const poll = setInterval(() => {
-      if (!document.hidden && ws?.readyState !== WebSocket.OPEN) {
+      if (!document.hidden && (ws?.readyState !== WebSocket.OPEN || unavailable.current)) {
         refreshState();
         void book.reload();
       }
@@ -273,6 +328,8 @@ export default function App({ connection, setConnection }: { connection: Connect
       clearInterval(poll);
       if (retry) clearTimeout(retry);
       for (const type of ACTIVITY) window.removeEventListener(type, onActivity);
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', online);
       document.removeEventListener('visibilitychange', onVisibility);
       ws?.close();
     };
@@ -336,27 +393,37 @@ export default function App({ connection, setConnection }: { connection: Connect
   }, [client]);
 
   const sendChat = useCallback(
-    async (text: string, target = session, tools: string[] = [], attachments: AttachmentInput[] = [], artifact?: string) => {
+    async (text: string, target = session, tools: string[] = [], attachments: AttachmentInput[] = [], artifact?: string, work?: Work) => {
+      const id = drafts.begin(
+        text,
+        attachments.map((a) => a.name),
+      );
+      if (!id) return false;
       setBusy(true);
       setBusySince(Date.now());
       setDraft('');
       setActivity('Thinking…');
       try {
-        await client.sendChat(text, target, tools, attachments, artifact);
+        await client.sendChat(text, target, tools, attachments, artifact, id, work);
+        drafts.finish(id, 'received');
         refreshState();
         return true;
       } catch (err) {
-        showToast(errorMessage(err, 'Send failed'));
+        const status = (err as { status?: number }).status;
+        const rejected = !!status && status >= 400 && status < 500;
+        drafts.finish(id, rejected ? 'unsent' : 'unknown');
+        if (rejected) showToast(errorMessage(err, 'Send failed'));
         if (activeSession.current === target) {
           setBusy(false);
           setBusySince(null);
           setActivity('');
         }
+        if (!rejected) setOffline(!navigator.onLine);
         refreshState();
-        return false;
+        return !rejected;
       }
     },
-    [client, refreshState, showToast, session],
+    [client, refreshState, showToast, session, drafts],
   );
 
   // Retrying and editing both answer again from a message already in the chat.
@@ -375,6 +442,15 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
 
   const threads = state?.threads ?? [];
+  const thread = threads.find((t) => t.id === session);
+  const folder = thread?.folder || '';
+  const current = tab === 'folder' ? browsing : tab === 'chat' ? folder : '';
+  const project = folders.find((p) => p.name === current);
+  const note = book.notes.find((n) => n.id === target && n.project === folder);
+  const focus = note && inChat(note) ? note : undefined;
+  const liveFile = file?.folder === folder ? file : undefined;
+  const workShown = shown && !!(note || liveFile);
+  const sharing = useSharing(state, book.notes, folder, focus, liveFile);
   const unread = threads.filter((t) => t.unread).length;
   // A chat counts as read once it is on screen and someone is there.
   const reading = tab === 'chat' && state?.session_id === session && !!threads.find((t) => t.id === session)?.unread;
@@ -385,14 +461,16 @@ export default function App({ connection, setConnection }: { connection: Connect
   useEffect(() => {
     if (state) void navigator.setAppBadge?.(unread).catch(() => {});
   }, [unread, !state]);
-  const newChat = async () => {
-    const unused = threads.find((t) => t.empty && !composers[t.id]);
+  const newChat = async (where = '') => {
+    const unused = threads.find(
+      (t) => t.empty && (t.folder || '') === where && !drafts.has(t.id) && !localStorage.getItem(storage + 'target.' + t.id),
+    );
     if (unused) {
       openChat(unused.id);
       return unused.id;
     }
     try {
-      const { thread } = await client.createThread();
+      const { thread } = await client.createThread('', [], where);
       openChat(thread.id);
       return thread.id;
     } catch (err) {
@@ -401,14 +479,21 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
 
   const archiveChat = async (id: string) => {
+    if (drafts.has(id) && !window.confirm('Archive this chat and discard its unsent draft?')) return;
     if (!(await attempt(() => client.archiveThread(id), 'Chat archived'))) return;
-    setComposers(({ [id]: _, ...rest }) => rest);
+    drafts.clear(id);
+    localStorage.removeItem(storage + 'target.' + id);
+    if (id === session) {
+      setTarget('');
+      setFile(undefined);
+      show(false);
+    }
     if (id === session && id !== MAIN_SESSION) await newChat();
   };
 
   const discuss = async (n: { id: string; title: string }) => {
     try {
-      const { thread } = await client.createThread(n.title, [n.id]);
+      const { thread } = await client.createThread(n.title, [n.id], book.notes.find((x) => x.id === n.id)?.project);
       openChat(thread.id);
     } catch (err) {
       showToast(errorMessage(err, 'Could not start a chat about this note'));
@@ -417,20 +502,26 @@ export default function App({ connection, setConnection }: { connection: Connect
 
   const resolveApproval = async (id: string, approved: boolean, edit?: string, always?: boolean) => {
     setApprovalBusy(true);
-    await attempt(() => client.resolveApproval(id, approved, edit, always), always ? 'Allowed in this chat' : approved ? 'Approved' : 'Declined');
+    await attempt(
+      () => client.resolveApproval(id, approved, edit, always),
+      always ? 'Allowed in this chat' : approved ? 'Approved' : 'Declined',
+    );
     setApprovalBusy(false);
   };
 
   const openArtifact = (slug: string) => {
-    if (tab === 'chat') return setPanel({ chat: session, slug, shown: true });
+    if (tab === 'chat') {
+      clearTarget();
+      return setPanel({ chat: session, slug, shown: true });
+    }
     setLibraryArtifact(slug);
     setTab('artifacts');
   };
   // Back to the chat that made it, or a new one.
-  const discussArtifact = async ({ slug, chat }: ArtifactMeta) => {
+  const discussArtifact = async ({ slug, chat, folder }: ArtifactMeta) => {
     const known = threads.some((t) => t.id === chat) ? chat : undefined;
     if (known) openChat(known);
-    const id = known ?? (await newChat());
+    const id = known ?? (await newChat(folder));
     if (id) setPanel({ chat: id, slug, shown: isWide() });
   };
   const artifactEdited = (slug: string) => {
@@ -453,21 +544,8 @@ export default function App({ connection, setConnection }: { connection: Connect
   const applyConnection = (url: string, token: string) => {
     const clean = url.trim().replace(/\/+$/, '') || 'http://127.0.0.1:8787';
     if (dirty.current && !window.confirm('Discard your unsaved note to switch connections?')) return;
-    dirty.current = false;
-    snapshot.current++;
-    setState(null);
-    setComposers({});
-    setSession(MAIN_SESSION);
-    setSelection({ id: '' });
-    setDecision(null);
-    setShelf('notes');
-    setConnectionRevision((n) => n + 1);
-    setDraft('');
-    setActivity('');
-    setLibraryArtifact('');
-    setPanel(null);
+    if (!token.trim() && state?.device) void client.revoke('self').catch(() => {});
     setConnection({ url: clean, token: token.trim() });
-    showToast(`Connecting to ${clean}`);
   };
 
   const pendingApprovals = (state?.approvals ?? []).filter((a) => a.status === 'pending');
@@ -477,39 +555,152 @@ export default function App({ connection, setConnection }: { connection: Connect
   const panelShown = !!inPanel && !!panel?.shown;
   const attention = pendingApprovals.length;
 
-  const libraryTabs: { id: Tab; label: string }[] = [
-    { id: 'notes', label: 'Notes' },
-    { id: 'tasks', label: 'Tasks' },
-    { id: 'ongoing', label: 'Ongoing' },
-    { id: 'projects', label: 'Projects' },
-  ];
-  if (artifacts.length || tab === 'artifacts') libraryTabs.push({ id: 'artifacts', label: 'Artifacts' });
+  const clearTarget = () => {
+    setTarget('');
+    setFile(undefined);
+    show(false);
+    localStorage.removeItem(storage + 'target.' + session);
+  };
+  const place = (id: string, noteID = '', nextFile?: FileView) => {
+    openChat(id);
+    setTarget(noteID);
+    setFile(nextFile);
+    show(true);
+    if (noteID) localStorage.setItem(storage + 'target.' + id, noteID);
+    else localStorage.removeItem(storage + 'target.' + id);
+  };
+  const workingChat = async (where: string) => {
+    if (folder === where && thread) return session;
+    const last = localStorage.getItem(storage + 'folder.' + where);
+    return (
+      threads.find((t) => t.id === last && (t.folder || '') === where)?.id ??
+      threads.find((t) => (t.folder || '') === where)?.id ??
+      (await newChat(where))
+    );
+  };
+  const openNote = async (id: string, where?: string) => {
+    setDrawer(false);
+    const n = book.notes.find((n) => n.id === id);
+    if (!n && where === undefined) {
+      setSelection({ id });
+      setTab('notes');
+      return;
+    }
+    const chat = await workingChat(n?.project ?? where ?? '');
+    if (chat) place(chat, id);
+  };
+  const openFile = async (f: FileView) => {
+    const chat = await workingChat(f.folder);
+    if (chat) place(chat, '', f);
+  };
+  useEffect(() => {
+    if (tab === 'chat' && thread?.folder) localStorage.setItem(storage + 'folder.' + thread.folder, session);
+  }, [tab, session, thread?.folder, storage]);
+  const nav: FolderNav = {
+    folders,
+    current,
+    activeNote: workShown ? note?.id : undefined,
+    section: (v) => {
+      setDrawer(false);
+      setTab(v);
+      if (v === 'artifacts') setLibraryArtifact('');
+    },
+    folder: (name, resume = false) => {
+      setDrawer(false);
+      const last = localStorage.getItem(storage + 'folder.' + name);
+      if (resume && last && threads.some((t) => t.id === last && t.folder === name)) {
+        openChat(last);
+        show(!!localStorage.getItem(storage + 'target.' + last) && isWide());
+        return;
+      }
+      browse(name);
+      setTab('folder');
+    },
+    start: (name) => {
+      setDrawer(false);
+      void newChat(name);
+    },
+    action: (kind) => {
+      setDrawer(false);
+      setForm({ kind });
+    },
+  };
+  const saveFolder = async (p: Project) => {
+    await attempt(() => client.saveProject(p));
+    refreshFolders((v) => v + 1);
+  };
+  const folderDone = async (p: Project, kind: FolderAction) => {
+    setFolders((old) => [...old.filter((x) => x.id !== p.id), p]);
+    if (kind === 'file') {
+      await client.fileChat(session, p.name);
+      await book.reload();
+      refreshState();
+    } else nav.folder(p.name);
+  };
+  const desktop = state?.desktop;
+  const recent = threads.find((t) => t.id === desktop?.session);
+  const recentNote = book.notes.find((n) => n.id === desktop?.note && n.project === (recent?.folder || ''));
+  const suggest = recent && (recent.id !== session || (recentNote && recentNote.id !== target));
+  useEffect(() => {
+    if (tab !== 'chat' || !thread || state?.device || !state || (thread.empty && !note) || state.session_id !== session) return;
+    const timer = setTimeout(() => void client.desktopView(session, note?.id).catch(() => {}), 300);
+    return () => clearTimeout(timer);
+  }, [tab, thread?.id, thread?.empty, state?.device, state?.session_id, session, note?.id, client]);
+  const busyElsewhere = threads.some((t) => t.id !== session && (t.unread || t.asking));
+
+  const ready = !switching && !offline && (!target || !!note) && state?.session_id === session && !!thread;
+  const toggleWork = () => {
+    setPanel(null);
+    show(!workShown);
+  };
+  const activeTitle =
+    tab === 'chat'
+      ? workShown
+        ? note?.title || liveFile?.path
+        : chatTitle(thread)
+      : tab === 'folder'
+        ? project?.title || 'Library'
+        : tab[0].toUpperCase() + tab.slice(1);
+  const formFolder = tab === 'folder' ? browsing : folder;
+  const targetView = workShown ? (
+    <div className="h-full min-w-0 flex-1 overflow-auto">
+      {note ? (
+        <Document
+          key={note.id}
+          note={note}
+          manage={() => {
+            setSelection({ id: note.id });
+            setTab('notes');
+          }}
+        />
+      ) : (
+        liveFile && <FilePreview file={liveFile} update={setFile} />
+      )}
+    </div>
+  ) : undefined;
   const chats = {
     threads,
-    active: session,
+    hasDraft: drafts.has,
+    active: tab === 'chat' && !workShown ? session : '',
     onOpen: openChat,
     onNew: () => void newChat(),
     onRename: (id: string, title: string) => attempt(() => client.renameThread(id, title)),
     onArchive: (id: string) => void archiveChat(id),
-    onOngoing: () => setTab('ongoing'),
+    nav,
   };
-
-  const navItems = [
-    { id: 'chat', label: 'Chat', icon: MessageSquare },
-    { id: 'today', label: 'Today', icon: Sunrise },
-    { id: 'library', label: 'Library', icon: Library },
-  ] as const;
 
   return (
     <WorkspaceContext.Provider
       value={{
         ...book,
         state,
+        folders,
+        folderTitle,
         openNote,
         openArtifact,
-        decision: (text) => {
-          setDecision({ text });
-          setTab('projects');
+        decision: (text, source) => {
+          if (folder) setForm({ kind: 'decision', initial: text, source });
+          else setForm({ kind: 'note', initial: text, source });
         },
         openChat,
         refresh: refreshState,
@@ -520,98 +711,114 @@ export default function App({ connection, setConnection }: { connection: Connect
     >
       <div className="flex h-full w-full bg-page text-ink">
         <div className="status-strip" />
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-bar pt-safe lg:flex xl:w-64">
+          <ChatList {...chats} />
+        </aside>
+        <ChatDrawer open={drawer} onClose={() => setDrawer(false)} {...chats} />
         <div className="flex min-w-0 flex-1 flex-col pt-safe">
-          <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 border-b border-line bg-bar px-3 py-1 sm:px-6 sm:py-2.5">
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <BackgroundWork state={state} cancelJob={todayActions.cancelJob} />
-              <span className="hidden truncate font-semibold sm:inline">{state?.companion_name || 'Breeze'}</span>
-            </div>
-            <nav className="flex gap-1" aria-label="Main">
-              {navItems.map(({ id, label, icon: Icon }) => {
-                const active = id === 'library' ? inLibrary : tab === id;
-                return (
-                  <button
-                    key={id}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setTab(id === 'library' ? shelf : id)}
-                    className={
-                      'inline-flex items-center gap-2 rounded-xl px-2 py-2 text-sm font-medium transition sm:px-4 ' +
-                      (active ? 'bg-active text-strong' : 'text-dim hover:bg-hover hover:text-ink')
-                    }
-                  >
-                    <Icon className={'hidden size-4 sm:block ' + (active ? 'text-strong' : '')} />
-                    {label}
-                    {id === 'chat' && !active && unread > 0 && (
-                      <span className="size-1.5 rounded-full bg-news" title={`${unread} unread`}>
-                        <span className="sr-only">{unread} unread</span>
-                      </span>
-                    )}
-                    {id === 'today' && attention > 0 && (
-                      <span className="size-1.5 rounded-full bg-primary" title={`${attention} pending decisions`}>
-                        <span className="sr-only">{attention} pending decisions</span>
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="flex min-w-0 items-center justify-end sm:gap-2">
-              <span className="hidden truncate text-xs text-faint md:inline">
-                {!wsConnected ? 'Reconnecting…' : state?.settings.provider === 'mock' ? 'Demo mode' : ''}
-              </span>
-              <QuickNote key={connectionRevision} />
-              <button
-                aria-label="Settings"
-                title="Settings"
-                onClick={() => setTab('settings')}
-                className={'relative rounded-lg p-2 hover:bg-hover ' + (tab === 'settings' ? 'text-ink' : 'text-dim')}
-              >
-                <Settings size={17} />
-                {!wsConnected && <span className="absolute right-1 top-1 size-2 rounded-full bg-primary" />}
-              </button>
-            </div>
-          </header>
-          <ConversationSearch key={connectionRevision} openThread={openChat} />
-          {inLibrary && (
-            <nav
-              aria-label="Library"
-              className="flex shrink-0 justify-start overflow-x-auto sm:gap-1 border-b border-line px-2 py-2 sm:justify-center"
-            >
-              {libraryTabs.map(({ id, label }) => (
-                <button
-                  key={id}
-                  onClick={() => {
-                    if (id === 'artifacts') setLibraryArtifact('');
-                    setTab(id);
-                  }}
-                  aria-current={tab === id ? 'page' : undefined}
-                  className={
-                    'rounded-lg px-2.5 py-1.5 text-sm sm:px-3 font-medium transition ' +
-                    (tab === id ? 'bg-active text-strong' : 'text-dim hover:bg-hover')
-                  }
-                >
-                  {label}
+          <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-line px-2 text-sm lg:gap-3 lg:px-5">
+            <button aria-label="Show chats" className="relative p-3 text-dim lg:hidden" onClick={() => setDrawer(true)}>
+              <Bars size={18} />
+              {(attention > 0 || busyElsewhere) && <span className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
+            </button>
+            <button className="hidden text-dim hover:text-ink lg:block" onClick={() => nav.folder('')}>
+              Library
+            </button>
+            {project && tab === 'chat' && (
+              <>
+                <ChevronRight className="hidden shrink-0 text-faint lg:block" size={14} />
+                <button className="hidden max-w-52 items-center gap-2 text-dim hover:text-ink lg:flex" onClick={() => nav.folder(folder)}>
+                  <FolderIcon size={18} color={project.color} />
+                  <span className="truncate">{project.title}</span>
                 </button>
-              ))}
-            </nav>
-          )}
-          {connError && (
-            <div className="flex items-center justify-between gap-3 border-b border-danger/30 bg-danger/10 px-4 py-2 text-xs text-danger">
-              <span>
-                {connError.unauthorized
-                  ? 'This device is signed out.'
-                  : `Can't reach ${connection.url}: ${connError.message}`}
+              </>
+            )}
+            {activeTitle !== 'Library' && <ChevronRight size={14} className="hidden shrink-0 text-faint lg:block" />}
+            <span className="hidden min-w-0 flex-1 truncate font-medium lg:block">{activeTitle === 'Library' ? '' : activeTitle}</span>
+            <button className="min-w-0 flex-1 text-center lg:hidden" onClick={() => setDrawer(true)}>
+              <span className="flex items-center justify-center gap-1 font-medium">
+                <span className="truncate">{activeTitle}</span>
+                <ChevronDown size={14} />
               </span>
+              {project && tab === 'chat' && (
+                <span className="flex items-center justify-center gap-1 text-xs text-faint">
+                  <FolderIcon color={project.color} size={14} />
+                  <span className="truncate">{project.title}</span>
+                </span>
+              )}
+            </button>
+            {tab === 'chat' && !folder && !thread?.empty && thread && (
               <button
-                type="button"
-                onClick={() => (connError.unauthorized ? setConnection({ ...connection, token: '' }) : setTab('settings'))}
-                className="shrink-0 rounded-lg border border-danger/30 px-2.5 py-1 text-xs font-medium hover:bg-danger/20"
+                aria-label="Keep together"
+                className="flex shrink-0 items-center gap-1.5 p-2 text-xs text-dim hover:text-ink"
+                disabled={busy}
+                onClick={() => nav.action('file')}
               >
-                {connError.unauthorized ? 'Sign in' : 'Connection'}
+                <FolderPlus size={16} />
+                <span className="hidden sm:inline">Keep together</span>
               </button>
+            )}
+            {tab === 'chat' && (note || liveFile) && (
+              <>
+                {workShown && wide && (
+                  <button
+                    className="rounded-lg p-2 text-dim hover:bg-hover"
+                    aria-label="Show conversation alongside"
+                    aria-pressed={alongside}
+                    onClick={() => split(!alongside)}
+                  >
+                    <PanelRight size={17} />
+                  </button>
+                )}
+                <button
+                  aria-label={workShown ? 'Back to chat' : 'Open document'}
+                  onClick={toggleWork}
+                  className="flex items-center gap-1.5 rounded-lg p-2 text-xs text-soft hover:bg-hover"
+                >
+                  {workShown ? <MessageSquare size={17} /> : <FileText size={17} />}
+                  <span className="hidden sm:inline">{workShown ? 'Chat' : 'Document'}</span>
+                </button>
+              </>
+            )}
+            {tab !== 'chat' && (
+              <button
+                onClick={() => setTab('chat')}
+                className="flex items-center gap-1 rounded-lg p-2 text-xs text-dim hover:bg-hover"
+                aria-label="Back to chat"
+              >
+                <ArrowLeft size={16} />
+                Chat
+              </button>
+            )}
+            <div className="hidden items-center gap-2 lg:flex">
+              <QuickNote />
+              <BackgroundWork state={state} cancelJob={todayActions.cancelJob} />
+            </div>
+            <button aria-label="New chat" title="New chat" className="p-3 text-dim lg:hidden" onClick={() => void newChat()}>
+              <SquarePen size={18} />
+            </button>
+          </header>
+          <ConversationSearch openThread={openChat} folders={folders} openFolder={nav.folder} />
+          {form && (
+            <FolderForm
+              {...form}
+              nav={nav}
+              current={folders.find((p) => p.name === formFolder)}
+              close={() => setForm(undefined)}
+              done={folderDone}
+            />
+          )}
+          {offline && (
+            <div role="status" className="flex items-center justify-center gap-3 border-b border-line bg-bar px-3 py-2 text-xs text-dim">
+              {drafts.checking
+                ? 'Desktop unavailable · Checking delivery…'
+                : drafts.failed
+                  ? 'Desktop unavailable · Draft could not be saved'
+                  : drafts.draft.text
+                    ? 'Desktop unavailable · Draft saved on this device'
+                    : 'Desktop unavailable · Reconnecting…'}
             </div>
           )}
-
           <NotifyPrompt client={client} />
 
           {toast && (
@@ -621,29 +828,61 @@ export default function App({ connection, setConnection }: { connection: Connect
           )}
 
           <div className={tab === 'notes' ? 'flex min-h-0 flex-1' : 'hidden'}>
-            <NotesView key={connectionRevision} selection={selection} dirty={dirty} />
+            <NotesView selection={selection} dirty={dirty} />
           </div>
           {tab === 'chat' && (
             <div className="flex min-h-0 flex-1">
-              <aside className={'hidden w-64 shrink-0 flex-col border-r border-line bg-bar ' + (panelShown ? 'xl:flex' : 'lg:flex')}>
-                <ChatList key={connectionRevision} {...chats} />
-              </aside>
               <div className="flex min-w-0 flex-1 flex-col" inert={panelShown && !wide}>
                 <ChatHeader
                   chat={session}
-                  title={chatTitle(threads.find((t) => t.id === session))}
-                  news={threads.some((t) => t.id !== session && (t.unread || t.asking))}
                   follow={state?.session_id === session ? state.chat_follow : undefined}
                   asking={chatApprovals.length > 0}
-                  narrow={panelShown}
-                  onChats={() => setDrawer(true)}
-                  onNew={() => void newChat()}
                 />
-                <ChatDrawer key={connectionRevision} open={drawer} onClose={() => setDrawer(false)} {...chats} />
+                {!wide && suggest && recent && (
+                  <button
+                    className="truncate border-b border-line px-4 py-2 text-left text-xs text-dim"
+                    onClick={() => (recentNote ? place(recent.id, recentNote.id) : openChat(recent.id))}
+                  >
+                    Continue · {recent.folder && folderTitle(recent.folder) + ' / '}
+                    {recentNote?.title || chatTitle(recent)}
+                  </button>
+                )}
                 <ChatView
-                  key={[connectionRevision, session, state?.settings.provider].join('/')}
-                  composer={composers[session] ?? ''}
-                  setComposer={(text) => setComposers((all) => ({ ...all, [session]: text }))}
+                  key={session}
+                  composer={drafts.draft.text ?? ''}
+                  setComposer={(text) => drafts.update({ text })}
+                  drafts={drafts}
+                  ready={ready}
+                  folder={folder}
+                  workView={targetView}
+                  hasTarget={!!target || !!liveFile}
+                  alongside={wide && alongside}
+                  contextBar={
+                    <>
+                      {target && !focus && (
+                        <div className="flex justify-between text-xs text-dim">
+                          <span>{note ? 'Private preview · Chat excludes this document' : 'The selected document is unavailable.'}</span>
+                          <button className="link" onClick={clearTarget}>
+                            Close
+                          </button>
+                        </div>
+                      )}
+                      <Using
+                        fresh={async () => {
+                          const id = await newChat(folder);
+                          if (id && (focus || liveFile)) place(id, focus?.id, liveFile);
+                        }}
+                        folder={folder}
+                        live={sharing.live}
+                        target={focus}
+                        file={liveFile?.path}
+                        review={sharing.review}
+                        show={() => show(true)}
+                        clear={clearTarget}
+                        artifact={inPanel?.title}
+                      />
+                    </>
+                  }
                   messages={state?.session_id === session ? state.messages : []}
                   busy={busy}
                   draft={state?.session_id === session ? draft : ''}
@@ -655,10 +894,39 @@ export default function App({ connection, setConnection }: { connection: Connect
                   openArtifact={panelShown ? inPanel.slug : undefined}
                   notes={state?.session_id === session ? (state.chat_notes ?? []) : []}
                   onNotes={(ids) => void attempt(() => client.setChatNotes(session, ids))}
-                  onSend={(text, tools, attachments) => sendChat(text, session, tools, attachments, inPanel?.slug)}
-                  onRetry={(tools, model) => void redo(() => client.retryChat(session, tools, model, inPanel?.slug))}
-                  onEdit={(id, text, tools) => redo(() => client.editChat(session, id, text, tools, inPanel?.slug))}
-                  onModel={(model) => void attempt(() => client.setChatModel(session, model))}
+                  onSend={async (text, tools, attachments) => {
+                    const work = await sharing.workFor(
+                      undefined,
+                      attachments.map((a) => a.name),
+                    );
+                    if (!work) return false;
+                    const ok = await sendChat(text, session, tools, attachments, inPanel?.slug, work);
+                    if (ok && activeSession.current === session) {
+                      if (!wide) show(false);
+                      else if (workShown) split(true);
+                    }
+                    return ok;
+                  }}
+                  onRetry={async (tools, model) => {
+                    const work = await sharing.workFor(model);
+                    if (work) void redo(() => client.retryChat(session, tools, model, inPanel?.slug, work));
+                  }}
+                  onEdit={async (id, text, tools) => {
+                    const work = await sharing.workFor();
+                    return work ? redo(() => client.editChat(session, id, text, tools, inPanel?.slug, work)) : false;
+                  }}
+                  switching={switching}
+                  onModel={async (model) => {
+                    setSwitching(true);
+                    try {
+                      await client.setChatModel(session, model);
+                      if (activeSession.current === session) await loadState();
+                    } catch (err) {
+                      showToast(errorMessage(err, 'Could not change models'));
+                    } finally {
+                      setSwitching(false);
+                    }
+                  }}
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
                   onCancelJob={todayActions.cancelJob}
                   onResolveApproval={resolveApproval}
@@ -677,10 +945,8 @@ export default function App({ connection, setConnection }: { connection: Connect
             </div>
           )}
 
-          <div className={tab === 'projects' ? 'flex min-h-0 flex-1' : 'hidden'}>
-            <ProjectsView key={connectionRevision} active={tab === 'projects'} decision={decision} clear={() => setDecision(null)} />
-          </div>
-          {tab === 'today' && <TodayView offline={!!connError} state={state} actions={todayActions} approvalBusy={approvalBusy} />}
+          {tab === 'folder' && <FolderPage nav={nav} open={openFile} save={saveFolder} />}
+          {tab === 'today' && <TodayView offline={offline} state={state} actions={todayActions} approvalBusy={approvalBusy} />}
 
           {tab === 'ongoing' && (
             <OngoingView

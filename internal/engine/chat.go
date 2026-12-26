@@ -9,7 +9,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chats"
@@ -22,6 +24,11 @@ import (
 var ErrBusy = errors.New("Breeze is still working on the previous message")
 
 type chatTurn struct {
+	target          string
+	folder          string
+	revisionMu      sync.Mutex
+	revisions       map[string]string
+	sources         map[string]string
 	suggestion      *Suggestion
 	cancel          context.CancelCauseFunc
 	done            chan struct{}
@@ -194,7 +201,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			return ChatMessage{}, err
 		}
 	}
-	if req.Model.Provider != "" {
+	if req.Model.Provider != "" && req.wake == nil {
 		if err := e.checkChoice(req.Model); err != nil {
 			return ChatMessage{}, err
 		}
@@ -206,7 +213,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	started := time.Now()
 	turnCtx, cancel := context.WithCancelCause(ctx)
-	turn := &chatTurn{cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0, tools: ids, wake: req.wake != nil, touched: started}
+	turn := &chatTurn{folder: stored.Folder, sources: map[string]string{}, revisions: map[string]string{}, cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0, tools: ids, wake: req.wake != nil, touched: started}
 	for {
 		e.mu.Lock()
 		if e.turns[sessionID] == nil {
@@ -251,6 +258,30 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		choice = stored.Model
 	}
 	cfg := choice.Apply(e.Settings.Get())
+	if req.wake != nil && req.wake.follow.Model.Provider != "" {
+		f := req.wake.follow
+		if f.Target != "" {
+			n, err := e.attachable(f.Target)
+			if err != nil || n.Project != f.Folder || !n.InChat() {
+				_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Paused = true })
+				return fail(errors.New("the selected document is unavailable. Review this check before resuming"))
+			}
+			req.Work = &Work{Note: n.ID, Revision: n.Revision, Folder: f.Folder, Destination: f.Model, Shared: true}
+		}
+		if f.Folder != stored.Folder || !slices.Equal(f.Notes, stored.Notes) || !slices.Equal(f.Allowed, stored.Allowed) || e.resolved(cfg) != f.Model {
+			_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Paused = true })
+			return fail(errors.New("the original model or permissions changed. Review this check before resuming"))
+		}
+	}
+	focus, err := e.prepareWork(turnCtx, turn, stored, req, e.resolved(cfg))
+	if err != nil {
+		return fail(err)
+	}
+	if req.Artifact != "" {
+		if art, err := e.Artifacts.Get(req.Artifact); err != nil || !e.artifactIn(sessionID, art.Chat) {
+			return fail(errLibrary)
+		}
+	}
 	recorder := &chatRecorder{engine: e, sessionID: sessionID, turn: turn}
 	client, _, err := e.clientFor(cfg, recorder, chatReply, turn.wake)
 	if err != nil {
@@ -264,11 +295,17 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if err != nil {
 		return fail(err)
 	}
-	system := e.chatPromptFor(cfg) + libraryPrompt
+	system := e.chatPromptFor(cfg) + libraryPrompt + focus
+	if stored.Folder != "" {
+		system += fmt.Sprintf("\nThis conversation belongs to folder %q. Lookups stay inside it. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", stored.Folder)
+	}
 	system += followPrompt + followContext(stored.Follow)
 	iterations := 10
 	buildTools := func() luft.Toolset {
 		ts := e.buildChatToolset(sessionID, cfg, selected...)
+		if req.Retry && req.Model.Provider != "" {
+			ts.Bindings = slices.DeleteFunc(ts.Bindings, func(b luft.ToolBinding) bool { return !b.Meta.ReadOnly })
+		}
 		if turn.wake {
 			ts = e.wakeTools(ts, turn)
 		}
@@ -280,11 +317,43 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	tools := buildTools()
 
+	limit, images := e.chatLimit(turnCtx, cfg)
+	if !images && req.Work != nil && slices.ContainsFunc(req.Attachments, func(a Attachment) bool { return strings.HasPrefix(a.MediaType, "image/") }) {
+		return fail(errors.New("this model cannot read images. Pick a vision model or remove the photo"))
+	}
+	if len(focus) > limit*2 {
+		return fail(errors.New("choose a smaller file or a model with more context"))
+	}
+	limit -= len(focus) / 4
+	attached := stored.Notes
+	if req.Work != nil && req.Work.Note != "" {
+		turn.target = req.Work.Note
+		attached = append([]string{req.Work.Note}, attached...)
+	}
+	background, err := e.liveNotes(turn, attached, limit*4/3)
+	if err != nil {
+		return fail(err)
+	}
+	if req.Work != nil && req.Work.References != nil {
+		for key, v := range turn.sources {
+			if strings.HasPrefix(key, "note:") && req.Work.References[strings.TrimPrefix(key, "note:")] != v {
+				return fail(errors.New("shared documents changed. Review the current context before sending"))
+			}
+		}
+		for id, v := range req.Work.References {
+			if turn.sources["note:"+id] != v {
+				return fail(errLibrary)
+			}
+		}
+	}
 	e.sessionMu.Lock()
-	base, err := e.beginTurn(turnCtx, turn, sessionID, req, userMsg, tools)
+	base, err := e.beginTurn(turnCtx, turn, stored, req, userMsg, tools)
 	e.sessionMu.Unlock()
 	if err != nil {
 		return fail(err)
+	}
+	if req.RequestID != "" {
+		defer func() { _ = e.Chats.FinishDelivery(context.WithoutCancel(ctx), req.RequestID, turnErr != nil) }()
 	}
 	if accepted != nil {
 		accepted <- nil
@@ -298,9 +367,6 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	prior := condensedIn(base.path, base.Condensed)
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
-	limit, images := e.chatLimit(turnCtx, cfg)
-	// Notes may use up to a third of the room for conversation.
-	background := e.noteContext(base.Notes, limit*4/3)
 	system += background
 	limit -= len(background) / 4
 	if !images {
@@ -331,6 +397,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		MaxIter: iterations,
 	}
 
+	position := 0
 	onToken := func(b luft.ContentBlock) {
 		if b.Type == luft.TypeToolUse && b.Name != "" {
 			// Writing a whole artifact takes a while before it is saved.
@@ -350,7 +417,10 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		turn.draft += b.Text
 		turn.activity = ""
 		e.mu.Unlock()
-		e.publish(WireEvent{Type: "token", SessionID: sessionID, Text: b.Text})
+		for _, r := range b.Text {
+			position += utf16.RuneLen(r)
+		}
+		e.publish(WireEvent{Type: "token", SessionID: sessionID, Text: b.Text, Position: position})
 	}
 
 	// Keep complete request/result pairs even if a later model call fails or
@@ -486,8 +556,8 @@ type turnBase struct {
 }
 
 // beginTurn saves the user's message, or finds the one to answer again.
-func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, session string, req ChatRequest, msg luft.Message, tools luft.Toolset) (turnBase, error) {
-	c, err := e.chat(ctx, session)
+func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, stored chats.Chat, req ChatRequest, msg luft.Message, tools luft.Toolset) (turnBase, error) {
+	c, err := e.chat(ctx, stored.ID)
 	if err != nil {
 		return turnBase{}, err
 	}
@@ -497,6 +567,26 @@ func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, session string, 
 	}
 	parent := c.Head
 	var details chats.Details
+	details.RequestID = req.RequestID
+	details.Sources = turn.sources
+	if c.Folder != turn.folder || !slices.Equal(c.Notes, stored.Notes) || !slices.Equal(c.Allowed, stored.Allowed) {
+		return base, errors.New("the chat context changed. Review it before sending")
+	}
+	if req.Work != nil && req.Model.Provider == "" && req.Work.Destination != e.resolved(c.Model.Apply(e.Settings.Get())) {
+		return base, errors.New("the model changed. Review it before sending")
+	}
+	if req.Work != nil && !req.Work.Shared && req.Work.Destination.Provider != config.ProviderMock {
+		review := len(base.path) > 0 || len(turn.sources) > 0
+		for _, m := range slices.Backward(base.path) {
+			if m.Model != nil {
+				review = *m.Model != req.Work.Destination
+				break
+			}
+		}
+		if review {
+			return base, errors.New("confirm sharing this conversation and its context with the selected model")
+		}
+	}
 	switch {
 	case req.wake != nil:
 		// Nothing is saved unless there is something to say.
@@ -656,7 +746,7 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 		if msg.Role == luft.RoleUser {
 			body, atts := splitUserMessage(msg.Message)
 			if body != "" || len(atts) > 0 {
-				row := ChatMessage{ID: msg.ID, Role: msg.Role, CreatedAt: at, Body: body, Attachments: atts}
+				row := ChatMessage{ID: msg.ID, Role: msg.Role, CreatedAt: at, Body: body, Attachments: atts, Sources: msg.Sources}
 				if isUserTurn(msg.Message) {
 					receipt = -1
 					for _, c := range msg.Remembered {
@@ -803,8 +893,17 @@ func (e *Engine) RefreshArtifact(ctx context.Context, slug, customPrompt string)
 	}
 	session := MainSession
 	if art.Chat != "" {
-		if c, err := e.chat(ctx, art.Chat); err == nil {
-			session = c.ID
+		c, err := e.Chats.Get(ctx, art.Chat)
+		if err != nil {
+			return "", errLibrary
+		}
+		session = c.ID
+		if !c.Archived.IsZero() {
+			fresh, err := e.CreateInFolder(ctx, c.Folder, art.Title)
+			if err != nil {
+				return "", err
+			}
+			session = fresh.ID
 		}
 	}
 	if e.SessionBusy(session) {

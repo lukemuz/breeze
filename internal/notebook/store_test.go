@@ -24,7 +24,7 @@ func TestMarkdownRoundTrip(t *testing.T) {
 	if n.Access != "private" || len(n.Tasks) != 2 || n.Tasks[0] != (Task{Line: 1, Text: "Call Mira", Due: "2028-02-29"}) || n.Tasks[1].Due != "" || !n.Tasks[1].Done {
 		t.Fatalf("note %+v", n)
 	}
-	path := filepath.Join(dir, "notebook", n.ID+".md")
+	path := filepath.Join(s.Folder("Home"), n.ID+".md")
 	b, err := os.ReadFile(path)
 	if err != nil || !strings.HasSuffix(string(b), body) {
 		t.Fatalf("not portable %q %v", b, err)

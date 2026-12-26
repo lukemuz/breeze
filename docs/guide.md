@@ -46,9 +46,27 @@ To let Claude Code or Codex read from your connected services during a job, also
 
 Jobs are under **Library → Ongoing → Coding CLI jobs**, and in the activity indicator at the top left while they run.
 
+## Folders
+
+Start with **New chat** for a quick question. Try **Plan**, **Decide** or **Surprise me** for an editable prompt. Inside a folder, try **Catch me up** or **Find a decision**. **Keep together** files that conversation and the documents it created in a new or existing folder. You can also use **+** beside **Library**.
+
+| Desktop | Phone |
+| --- | --- |
+| ![A Lisbon itinerary and a draft asking to reschedule the museum](images/folder-desktop.png) | ![The same itinerary with a separate phone draft](images/folder-phone.png) |
+
+These screenshots show the same trip on two screens with different drafts. Both use a test model.
+
+- **New folder** keeps Markdown documents in Breeze. Choose a color now or change it later in **Folder options → Name and color**. Choose **New document** or have the model create one. Open it, edit directly or use the same message box to request a change. **History** shows earlier text. **Undo** returns to the previous edit.
+- **Open folder** on the desktop lets you browse or enter a directory path. This lets paired devices browse its visible files too. Preview an individual UTF-8 file up to 64 KiB. For a tracked file in a Git repository, **Git diff** compares it to HEAD in one block. Sending from a preview asks before sharing the file and any selected comparison. If it changed, refresh it first. **Unlink directory** leaves the originals alone. Breeze keeps its notes and history separately.
+- **Add context** keeps a decision or preference with that folder. Give it a descriptive title. You can edit it like any other document. Use **Context** or **Using** above the composer to see the live material and start a fresh chat here. Uploaded files are snapshots.
+- **Switch models** from the composer. Review the destination before sharing a conversation with a different model. A previous answer or summary can still quote text that you later removed. Scheduled checks keep their original model. You can stop a check and start one with different settings.
+- **Continue** on a paired phone takes you to the last desktop chat or document. Your phone keeps its own draft. Return inserts a line break on a touch keyboard. Tap the arrow to send.
+
+Breeze asks for approval before delegating a job in a linked directory. The coding CLI has its own permissions and may access more than the current folder. Review its brief and working directory before approving.
+
 ## Chat
 
-- **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
+- **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and document titles and searches every chat, archived ones included. Model searches stay in the current folder. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
 - **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: images up to 4 MB, PDFs up to 6 MB (these need `pdftotext`) and text files.
 - **Attach a note:** also under **+**. Breeze reads its current text with every message until you remove it.
 - **Speak:** choose the microphone or press **Alt+V**. This uses your browser's speech recognition, or a server of your own set in **Settings → Voice input**.
@@ -78,30 +96,30 @@ Ask in any chat, in your own words. Breeze decides when to look again from what 
 
 It writes only when it has something for you. If checks keep failing, it tells you after the third and tries less often.
 
-Each check uses your model's allowance. A chat checks at most every five minutes and 48 times a day, with the notes and tools it had when you last wrote. Times are in the time zone of the computer that runs Breeze.
+Each check uses your model's allowance. A chat checks at most every five minutes and 48 times a day, with the notes and tools selected for the check. Times are in the time zone of the computer that runs Breeze.
 
 ### Notifications
 
 Turn them on for each device in **Settings → Notifications**. On an iPhone, [add Breeze to the Home Screen](../README.md#on-your-phone) first.
 
-You hear about approvals, news in a chat and answers that took a while, but not while you're using Breeze somewhere. **Quiet hours** hold back what isn't urgent. Messages pass through your browser maker's push service, encrypted. Turn off **Show what Breeze found** to send titles only.
+You hear about approvals, news in a chat and answers that took a while, but not while you're using Breeze somewhere. **Quiet hours** hold back what isn't urgent. Messages pass through your browser maker's push service, encrypted. Chat titles and message details are hidden by default.
 
 ## What Breeze remembers
 
-**About me** is a short list of facts and preferences that every model receives. Breeze adds to it as you talk and shows **Remembered** with an **Undo**. Read or edit it in **Library → Notes**.
+**About me** is a short list of facts and preferences that every model receives. Breeze adds to it as you talk and shows **Remembered** with an **Undo**. Read or edit it in **Library → All notes**.
 
 **Notes** hold the rest: decisions, lists, plans and tasks. Ask Breeze to save something, or press **Ctrl+Shift+Y** (**⌘+Shift+Y**) anywhere to write a quick note. Each note says when Breeze can use it:
 
 | Setting | What it means |
 | --- | --- |
 | Only when I attach it | The default for notes you write. |
-| When it's relevant | Any chat can look it up and change it. Notes Breeze saves start here. |
-| In every chat | Sent with every message, so keep it short. |
+| When it's relevant | Chats in the same folder can look it up and change it. New folder documents and notes Breeze saves start here. |
+| Folder context | Included with every message in this folder. Keep it short. |
 | Never | Kept from every chat. |
 
 **Tasks** are checkboxes in notes, such as `- [ ] Call the movers @2027-04-02`. They show up in Today, **Library → Tasks** and the chat, and ticking one anywhere changes the note.
 
-**Projects** group notes and artifacts under a name. A saved decision keeps your reasons, the strongest counterargument and what would change your mind, so you can ask months later why you chose it.
+Chats outside a named folder share the Library root. Your personal About me profile is shared across folders. The global Today view can also summarize shared tasks from across the Library if you enable that feature.
 
 Notes are Markdown files in `~/.breeze/notebook/`. Earlier versions are in `~/.breeze/history/notes/` and can be opened from the note. Keep the file names, because links use them.
 
@@ -116,7 +134,7 @@ Breeze does what you can undo right away, and asks before the rest.
 | Act in a connected service, such as adding an event | Asks. Choose **Allow once** or **Always in this chat**. |
 | Start a CLI job | Asks, unless you turned that off for the CLI. Sharing connected reads with it always asks. |
 | Keep going on something you didn't ask for | Asks. |
-| Change **About me**, or a note set to **In every chat**, after reading the web, a file or a connected service | Asks, because that text could carry someone else's instructions into every chat. |
+| Change **About me**, or a note set to **Folder context**, after reading the web, a file or a connected service | Asks, because that text could carry someone else's instructions into later chats. |
 
 The same rules apply while you're away. Breeze notifies you and waits.
 

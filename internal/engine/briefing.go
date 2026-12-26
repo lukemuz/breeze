@@ -75,7 +75,7 @@ type chatBriefingResult struct {
 // Private notes and local calendar/mail accounts are never
 // disclosed to the model; only opaque counts are returned so the assistant
 // can point the user to Today when private items need attention.
-func (e *Engine) briefingBinding() luft.ToolBinding {
+func (e *Engine) briefingBinding(session string) luft.ToolBinding {
 	type in struct {
 		IncludeReviewed bool `json:"include_reviewed"`
 	}
@@ -85,8 +85,26 @@ func (e *Engine) briefingBinding() luft.ToolBinding {
 		luft.Object(
 			luft.Boolean("include_reviewed", "Include snoozed and reviewed items (default false)."),
 		),
-		func(_ context.Context, req in) (string, error) {
+		func(ctx context.Context, req in) (string, error) {
 			rep := e.BriefingReport(time.Now())
+			folder := e.scope(session)
+			items := rep.Items[:0]
+			for _, it := range rep.Items {
+				if it.Note != "" {
+					n, err := e.Notebook.Get(it.Note)
+					if err != nil || n.Project != folder {
+						continue
+					}
+				}
+				if it.Chat != "" {
+					c, err := e.Chats.Get(ctx, it.Chat)
+					if err != nil || c.Folder != folder {
+						continue
+					}
+				}
+				items = append(items, it)
+			}
+			rep.Items = items
 			out := e.sharedBriefing(rep, req.IncludeReviewed)
 			b, err := json.Marshal(out)
 			return string(b), err

@@ -6,10 +6,11 @@ import { isInstalled, isIOS } from './lib/device';
 
 /** Decides between signing in, installing on a phone and the app itself. */
 export default function Root() {
-  const [code] = useState(phoneCode);
+  const [code, clearCode] = useState(phoneCode);
   const [connection, setConnection] = useState<Connection>(resolveConnection);
   const [install, setInstall] = useState(() => !!code && isIOS() && !isInstalled());
   const connect = useCallback((next: Connection) => {
+    clearCode('');
     saveConnection(next.url, next.token);
     if (phoneCode()) history.replaceState(null, '', window.location.pathname + window.location.search);
     setConnection(next);
@@ -22,5 +23,5 @@ export default function Root() {
   }, []);
   if (install) return <AddToHomeScreen code={code} onSkip={() => setInstall(false)} />;
   if (!connection.token) return <SignIn connection={connection} code={code} onToken={(token) => connect({ ...connection, token })} />;
-  return <App connection={connection} setConnection={connect} />;
+  return <App key={connection.url + connection.token} connection={connection} setConnection={connect} />;
 }

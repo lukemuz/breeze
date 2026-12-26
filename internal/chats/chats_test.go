@@ -136,3 +136,35 @@ func TestRekeyKeepsMessages(t *testing.T) {
 		t.Fatal(msgs, err)
 	}
 }
+
+func TestInterruptedDeliveryStaysRecorded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.db")
+	describe := func(m luft.Message) (string, string) { return luft.TextContent(m), "" }
+	ctx := t.Context()
+	s, err := Open(path, describe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Create(ctx, Chat{ID: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	m := said("user", "one action")
+	m.RequestID = "stable-message-id"
+	if _, err = s.Append(ctx, "main", "", "", m); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path, describe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if status, err := s.Delivery(ctx, m.RequestID, "main", true); err != nil || status != "interrupted" {
+		t.Fatal(status, err)
+	}
+	if _, err = s.Append(ctx, "main", "", "", m); !errors.Is(err, ErrDelivery) {
+		t.Fatal("replayed interrupted request", err)
+	}
+}

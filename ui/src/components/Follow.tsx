@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pause, Play, Repeat, Square } from 'lucide-react';
 import type { ChatFollow, FollowAction } from '../lib/api';
+import { modelName } from '../lib/models';
 import { lookTime } from '../lib/follow';
 import { errorMessage } from '../lib/format';
 import { useWorkspace } from '../lib/workspace';
@@ -59,6 +60,7 @@ export function FollowDetails({ chat, follow }: { chat: string; follow: ChatFoll
   return (
     <div className="max-h-[50dvh] space-y-3 overflow-y-auto pt-2 pb-4 lg:pt-0">
       <p className="break-words whitespace-pre-line text-ink">{follow.what}</p>
+      {follow.model?.provider&&<p className="text-xs text-dim">Scheduled with {modelName(follow.model)}. Switching the chat model leaves this check in place.</p>}
       <FollowControls chat={chat} follow={follow} />
       <p className="text-xs text-dim">To change what it does or how often, just say so in the chat.</p>
       {!!follow.log?.length && (

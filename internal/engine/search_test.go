@@ -157,7 +157,7 @@ func TestOptionalSuggestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes, _ := e.Notebook.List()
-	if len(notes) != 1 || notes[0].Access != "general" || notes[0].Project != "Travel" {
+	if len(notes) != 1 || notes[0].Access != "general" || notes[0].Project != "" {
 		t.Fatal(notes)
 	}
 	n := notes[0]

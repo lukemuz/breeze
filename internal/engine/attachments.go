@@ -43,6 +43,8 @@ type ChatAttachment struct {
 
 // ChatRequest groups inputs for a chat turn.
 type ChatRequest struct {
+	Work        *Work
+	RequestID   string
 	SessionID   string
 	Text        string
 	Tools       []string

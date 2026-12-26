@@ -54,7 +54,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
   const query = q.trim().toLowerCase();
   const projects = [...new Set(list.map((n) => n.project).filter(Boolean))].sort();
   const shown = list.filter(
-    (n) => (!project || n.project === project) && [n.title, n.project, n.body].join(' ').toLowerCase().includes(query),
+    (n) => (!project || n.project === project) && [n.title, w.folderTitle(n.project), n.body].join(' ').toLowerCase().includes(query),
   );
   const related = note
     ? w.notes.filter(
@@ -229,14 +229,14 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
         </div>
         {projects.length > 1 && (
           <Select
-            aria-label="Filter by project"
+            aria-label="Filter by folder"
             className="mt-2"
             value={project}
             onChange={(e) => setProject(e.target.value)}
           >
-            <option value="">All projects</option>
+            <option value="">All folders</option>
             {projects.map((p) => (
-              <option key={p}>{p}</option>
+              <option key={p} value={p}>{w.folderTitle(p)}</option>
             ))}
           </Select>
         )}
@@ -304,7 +304,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                   <span className="mt-1 block truncate text-xs text-dim">
                     {[
                       relativeTime(n.updated),
-                      n.project,
+                      w.folderTitle(n.project),
                       sharing(n.access) !== 'private' && sharingOptions.find((o) => o.id === n.access)?.label,
                     ]
                       .filter(Boolean)
@@ -365,19 +365,14 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
               <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
                 <SharingSelect value={sharing(draft.access)} onChange={(v) => change({ access: v })} />
                 <label className="text-xs text-dim">
-                  Project (optional)
-                  <input
-                    className={inputClass + ' mt-1'}
-                    list="note-projects"
-                    value={draft.project}
-                    onChange={(e) => change({ project: e.target.value })}
-                  />
+                  Folder (optional)
+                  <Select className="mt-1" value={draft.project ?? ''} onChange={(e) => change({ project: e.target.value })}>
+                    <option value="">Library</option>
+                    {w.folders.map((p) => (
+                      <option key={p.id} value={p.name}>{p.title}</option>
+                    ))}
+                  </Select>
                 </label>
-                <datalist id="note-projects">
-                  {projects.map((p) => (
-                    <option value={p} key={p} />
-                  ))}
-                </datalist>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <button type="button" className={secondaryButton} onClick={() => go(id)}>
@@ -428,7 +423,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                 </div>
                 <p className="text-xs text-faint">
                   Updated {relativeTime(note.updated)}
-                  {note.project && ' · ' + note.project}
+                  {note.project && ' · ' + w.folderTitle(note.project)}
                   {note.origin === 'assistant' && ' · Written by Breeze'}
                   {note.source_chat && (
                     <a className="ml-2 link" href={'#conversation=' + note.source_chat}>

@@ -223,7 +223,10 @@ func (e *Engine) followBinding(session string, cfg config.Settings) luft.ToolBin
 			now := time.Now()
 			var result string
 			err := e.changeChat(ctx, session, func(c *chats.Chat) error {
-				f := chats.Follow{Since: now.UTC()}
+				f := chats.Follow{Since: now.UTC(), Model: e.resolved(cfg), Folder: c.Folder, Notes: c.Notes, Allowed: c.Allowed}
+				if turn != nil {
+					f.Target = turn.target
+				}
 				if c.Follow != nil {
 					f = *c.Follow
 				} else if strings.EqualFold(strings.TrimSpace(in.Next), "stop") {
@@ -517,7 +520,7 @@ func (e *Engine) wake(ctx context.Context, session string) {
 	if due.IsZero() || due.After(now) {
 		due = now
 	}
-	reply, err := e.sendMessage(ctx, ChatRequest{SessionID: session, Tools: f.Tools, wake: &wakeRequest{follow: f, due: due, now: now}}, nil)
+	reply, err := e.sendMessage(ctx, ChatRequest{SessionID: session, Model: f.Model, Tools: f.Tools, wake: &wakeRequest{follow: f, due: due, now: now}}, nil)
 	switch {
 	case err == nil:
 		if reply.Body != "" {
@@ -654,9 +657,10 @@ func (e *Engine) MarkRead(ctx context.Context, session string) error {
 
 // ChatFollow is what a chat does on its own, for the screen.
 type ChatFollow struct {
-	What  string     `json:"what"`
-	Since time.Time  `json:"since"`
-	Next  *time.Time `json:"next,omitempty"`
+	Model ModelChoice `json:"model,omitempty"`
+	What  string      `json:"what"`
+	Since time.Time   `json:"since"`
+	Next  *time.Time  `json:"next,omitempty"`
 	// Checking is true while Breeze is at work here by itself.
 	Checking bool          `json:"checking,omitempty"`
 	Failing  bool          `json:"failing,omitempty"`
@@ -669,7 +673,7 @@ func (e *Engine) followView(c chats.Chat, full bool) *ChatFollow {
 		return nil
 	}
 	turn := e.turn(c.ID)
-	v := &ChatFollow{What: c.Follow.What, Since: c.Follow.Since, Checking: turn != nil && turn.wake, Failing: c.Follow.Fails > 0, Paused: c.Follow.Paused}
+	v := &ChatFollow{Model: c.Follow.Model, What: c.Follow.What, Since: c.Follow.Since, Checking: turn != nil && turn.wake, Failing: c.Follow.Fails > 0, Paused: c.Follow.Paused}
 	if !c.Follow.Next.IsZero() && !c.Follow.Paused {
 		v.Next = &c.Follow.Next
 	}

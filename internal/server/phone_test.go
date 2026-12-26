@@ -50,9 +50,17 @@ func TestSignInAPhone(t *testing.T) {
 		t.Fatal(got)
 	}
 	call(403, "POST", "/api/pair", "", map[string]string{"code": "AAAA-AAAA"})
-	if paired := call(200, "POST", "/api/pair", "", map[string]string{"code": got.Code}); paired.Token != testToken {
+	paired := call(200, "POST", "/api/pair", "", map[string]string{"code": got.Code})
+	if paired.Token == "" || paired.Token == testToken {
 		t.Fatal(paired)
 	}
+	auth := "Bearer " + paired.Token
+	call(200, "GET", "/api/state", auth, nil)
+	for _, p := range []string{"/api/phone/code", "/api/settings", "/api/workers/run", "/api/accounts", "/api/mcp/test", "/api/chatgpt"} {
+		call(403, "POST", p, auth, nil)
+	}
+	call(200, "DELETE", "/api/phone/devices/self", auth, nil)
+	call(401, "GET", "/api/state", auth, nil)
 	call(403, "POST", "/api/pair", "", map[string]string{"code": got.Code})
 	if !call(200, "GET", "/api/phone", mine, nil).SignedIn {
 		t.Fatal("not signed in")
@@ -86,4 +94,52 @@ func TestSignInAPhone(t *testing.T) {
 			t.Error(path, w.Code, w.Header())
 		}
 	}
+}
+
+func TestPhonePersistsAcrossRestart(t *testing.T) {
+	e := newEnv(t)
+	if r := e.do(t, "POST", "/api/settings", map[string]any{"notify": map[string]string{"app_url": "https://phone.example"}}); r.StatusCode != 200 {
+		t.Fatal(r.StatusCode)
+	}
+	var auth struct{ Code, Token string }
+	decode := func(r *http.Response) {
+		if r.StatusCode/100 != 2 {
+			t.Fatal(r.StatusCode)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&auth); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decode(e.do(t, "POST", "/api/phone/code", nil))
+	decode(e.do(t, "POST", "/api/pair", map[string]string{"code": auth.Code, "name": "My phone"}))
+	if auth.Token == testToken || auth.Token == "" {
+		t.Fatal("shared token")
+	}
+	restart := func() {
+		s, err := server.New(e.eng, server.Options{Token: testToken})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.ts.Config.Handler = s
+	}
+	restart()
+	call := func(method, path string, body any, want int) {
+		if r := e.do(t, method, path, body, "Authorization", "Bearer "+auth.Token); r.StatusCode != want {
+			t.Fatal(path, r.StatusCode)
+		}
+	}
+	call("GET", "/api/state", nil, 200)
+	call("POST", "/api/projects", map[string]string{"name": "Home", "title": "Home", "root": e.workspace}, 403)
+	call("POST", "/api/desktop-view", map[string]string{"session": "main"}, 403)
+	call("POST", "/api/directories", map[string]string{}, 403)
+	var phone struct{ Sessions []struct{ ID, Name string } }
+	if err := json.NewDecoder(e.do(t, "GET", "/api/phone", nil).Body).Decode(&phone); err != nil || len(phone.Sessions) != 1 || phone.Sessions[0].Name != "My phone" {
+		t.Fatal("missing device", err)
+	}
+	if code := e.do(t, "DELETE", "/api/phone/devices/"+phone.Sessions[0].ID, nil).StatusCode; code != 200 {
+		t.Fatal(code)
+	}
+	restart()
+	call("GET", "/api/state", nil, 401)
+	call("GET", "/api/events", nil, 401)
 }
