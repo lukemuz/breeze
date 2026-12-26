@@ -65,7 +65,7 @@ export function FirstRun() {
               <div className="flex items-center gap-2">
                 <div className="flex-1">
                   <h3 className="text-lg font-semibold">Explore Breeze</h3>
-                  <p className="mt-1 text-xs text-dim">Try a chat with scripted replies. Connect a model anytime.</p>
+                  <p className="mt-1 text-xs text-dim">Make a packing list or try a reminder. Replies are scripted. Your changes are saved on this computer.</p>
                 </div>
                 <div className="setup-illustration w-28 shrink-0">
                   <PaperPlane />

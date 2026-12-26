@@ -387,7 +387,7 @@ export function ChatView({
                     ) : agent ? (
                       <p className="mt-2 text-xs text-dim">{modelName(model)} · Chat with text and shared documents</p>
                     ) : provider === 'mock' ? (
-                      <p className="mt-2 text-xs text-dim">Demo mode · Replies are simulated</p>
+                      <p className="mt-2 text-xs text-dim">Demo mode · Replies are scripted. Changes are saved.</p>
                     ) : null}
                   </div>
                 )}
@@ -645,6 +645,7 @@ export function ChatView({
               <div className={drafts.draft.text ? 'invisible pointer-events-none' : ''}>
                 <Starters
                   folder={!!folder}
+                  demo={provider === 'mock'}
                   pick={(text) => {
                     setComposer(text);
                     composerRef.current?.focus();

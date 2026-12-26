@@ -64,10 +64,47 @@ try {
   await button('All options').click();
   await button(/Try the demo/).click();
   await page.getByText(/Demo mode · Replies/).waitFor();
-  await page.getByRole('textbox', { name: 'Message Breeze' }).fill('First trip');
+  const composer = page.getByRole('textbox', { name: 'Message Breeze' });
+  const starter = (name) => page.getByRole('button', { name, exact: true });
+  const tryExample = async (name, prompt) => {
+    await starter(name).click();
+    assert.equal(await composer.inputValue(), prompt);
+    await button('Send message').click();
+  };
+  await tryExample('Packing list', "Make a packing list for today's train trip.");
+  const list = page.getByRole('region', { name: 'Checklist: Train trip packing list' });
+  await list.getByRole('checkbox', { name: 'Complete Download train tickets' }).click();
+  await list.getByText('1 of 3 done').waitFor();
+  if (process.env.BREEZE_TEST_SCREENSHOTS)
+    await page.screenshot({ path: process.env.BREEZE_TEST_SCREENSHOTS + '/demo-list.png', animations: 'disabled' });
+  await composer.fill('What’s due today?');
+  await button('Send message').click();
+  const today = page.getByRole('region', { name: 'Today briefing' });
+  await today.getByText('Fill a water bottle', { exact: true }).first().waitFor();
+  assert.equal(await today.getByText('Download train tickets', { exact: true }).count(), 0);
+  assert.equal(await page.getByText(/"as_of"/).count(), 0);
+
+  await button('New chat').click();
+  await tryExample('Memory', 'Remember I prefer direct trains.');
+  const memory = page.getByRole('list', { name: 'Saved to About me' });
+  await memory.getByText(/Remembered: I prefer direct trains/).waitFor();
+  await memory.getByRole('button', { name: 'Undo' }).click();
+  await memory.getByRole('button', { name: 'Undo' }).waitFor({ state: 'hidden' });
+
+  await button('New chat').click();
+  await tryExample('Reminder', 'Remind me in 5 minutes to pack my phone charger.');
+  const follow = page.getByRole('region', { name: 'What Breeze keeps doing here' });
+  await follow.getByRole('button', { name: /Pack my phone charger/i }).click();
+  await follow.getByRole('button', { name: 'Check now' }).click();
+  await page.getByText(/Time to pack your phone charger/).waitFor();
+  await follow.waitFor({ state: 'hidden' });
+
+  await button('New chat').click();
+  await starter('Packing list').waitFor();
+  await composer.fill('First trip');
   await button('Send message').click();
   await page
-    .getByText(/Demo mode reply/)
+    .getByText(/The demo uses scripted replies/)
     .first()
     .waitFor();
   assert.equal((await once(open(), 'exit'))[0], 0);
@@ -75,7 +112,7 @@ try {
   assert(next !== url && !next.includes(token));
   await page.goto(next);
   await page
-    .getByText(/Demo mode reply/)
+    .getByText(/The demo uses scripted replies/)
     .first()
     .waitFor();
   await button('Settings').click();
@@ -99,11 +136,13 @@ try {
   }
   assert((await fs.readFile(home + '/agy.input', 'utf8')).includes('A train to Kyoto.'));
   await button('Settings').click();
+  const update = page.getByRole('link', { name: /How to update/ });
+  assert.equal(await update.getAttribute('href'), 'https://github.com/lukemuz/breeze/blob/main/docs/install.md#update');
   page.once('dialog', (d) => d.accept());
   await button('Quit Breeze').click();
   await Promise.race([done, delay(5000, null, { ref: false })]);
   assert.equal(app.exitCode, 0);
-  console.log('First launch, single-use login, demo, reopen, agent handoff and quit passed');
+  console.log('First launch, single-use login, checklist, Today, memory undo, reminder, reopen, agent handoff and quit passed');
 } finally {
   if (app.exitCode === null) app.kill();
   await browser?.close();

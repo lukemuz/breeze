@@ -1,6 +1,6 @@
 # Using Breeze
 
-How to install Breeze is in the [README](../README.md). Gmail, Calendar, GitHub and your own tools are in [Connections](connectors.md).
+[Install or update Breeze](install.md) on your computer. For Gmail, Calendar, GitHub and your own tools, see [Connections](connectors.md).
 
 ## Start here
 

@@ -1,4 +1,4 @@
-import { Dice5, ListChecks, Signpost, History, ArrowUpRight, Search } from 'lucide-react';
+import { AlarmClock, Bookmark, CalendarDays, Dice5, ListChecks, Signpost, History, ArrowUpRight, Search } from 'lucide-react';
 
 const ideas = [
   'Teach me one surprising thing about the place I live. Ask me where to start.',
@@ -34,18 +34,26 @@ export function PaperPlane() {
   );
 }
 
-export function Starters({ folder, pick }: { folder: boolean; pick: (draft: string) => void }) {
-  const options = folder
+export function Starters({ folder, demo, pick }: { folder: boolean; demo: boolean; pick: (draft: string) => void }) {
+  const options = demo
     ? [
-        { icon: History, title: 'Catch me up', text: 'What’s changed in this folder recently? Point me to the sources.' },
-        { icon: Search, title: 'Find a decision', text: 'What did we decide about ' },
-        { icon: ArrowUpRight, title: 'Next steps', text: 'Look at the shared work in this folder. What’s one useful next step and why?' },
+        { icon: ListChecks, title: 'Packing list', text: "Make a packing list for today's train trip." },
+        folder
+          ? { icon: CalendarDays, title: 'Today', text: 'What’s due today?' }
+          : { icon: Bookmark, title: 'Memory', text: 'Remember I prefer direct trains.' },
+        { icon: AlarmClock, title: 'Reminder', text: 'Remind me in 5 minutes to pack my phone charger.' },
       ]
-    : [
-        { icon: ListChecks, title: 'Plan', text: 'Help me make a realistic plan for ' },
-        { icon: Signpost, title: 'Decide', text: 'Help me think through the tradeoffs between ' },
-        { icon: Dice5, title: 'Surprise me', text: '' },
-      ];
+    : folder
+      ? [
+          { icon: History, title: 'Catch me up', text: 'What’s changed in this folder recently? Point me to the sources.' },
+          { icon: Search, title: 'Find a decision', text: 'What did we decide about ' },
+          { icon: ArrowUpRight, title: 'Next steps', text: 'Look at the shared work in this folder. What’s one useful next step and why?' },
+        ]
+      : [
+          { icon: ListChecks, title: 'Plan', text: 'Help me make a realistic plan for ' },
+          { icon: Signpost, title: 'Decide', text: 'Help me think through the tradeoffs between ' },
+          { icon: Dice5, title: 'Surprise me', text: '' },
+        ];
   return (
     <div className="starters flex flex-wrap justify-center gap-2" aria-label="Conversation starters">
       {options.map(({ icon: Icon, title, text }) => (

@@ -2,7 +2,9 @@
 
 A personal AI assistant that you host yourself. Use whichever model you like, from your computer or phone, and keep your chats, notes and everything it makes on your own machine.
 
-> **Work in progress.** Breeze is built for one person, and features and setup may change.
+[Install Breeze](#install) · [Try the demo](docs/install.md#try-the-demo) · [User guide](docs/guide.md)
+
+![Breeze demo with a train trip checklist and one item checked off](docs/images/demo-list.png)
 
 - **One place to work.** Ask a quick question or start in a folder. Keep the chat with its documents, edit them by hand, and carry on from your phone. A desktop directory can stay where it is.
 - **Any model.** Use your ChatGPT plan, a model on OpenRouter, a local model or an installed agent. Switch in the middle of a chat, or ask another model the same question and compare.
@@ -24,56 +26,25 @@ Try [working in a folder](docs/guide.md#folders), or read the [design and releas
 
 ## Install
 
-[Download Breeze Desktop](https://github.com/lukemuz/breeze/releases/latest) and extract the archive for your computer. Open **Breeze** and choose **Try the demo without an account** or connect a model. The app opens in your browser. Leave it running to use your phone.
+Build Breeze Desktop from source on Linux, macOS or Windows. You'll need [Git](https://git-scm.com/downloads), [Go 1.26+](https://go.dev/dl/) and [Node.js 22.6+](https://nodejs.org/) with npm.
 
-See [which download to choose, how to update and how to quit](docs/install.md). Until a release is published, build a preview with `make desktop` or use a desktop artifact from [Actions](https://github.com/lukemuz/breeze/actions/workflows/desktop.yml).
-
-## Build from source
-
-You need Git, Make, [Go](https://go.dev/dl/) 1.26 or newer and [Node.js](https://nodejs.org) 22.6 or newer. Breeze builds on Linux, macOS and Windows. The background service below is for Linux.
-
-On Arch or Omarchy:
-
-```bash
-sudo pacman -S --needed git make go nodejs npm
-```
-
-To let Breeze read PDFs, add `poppler`. To store sign-ins and API keys, keep your desktop keyring running and unlocked. [Credential storage](docs/guide.md#credential-storage) covers other systems and computers without a desktop.
-
-### Try it
-
-```bash
+```sh
 git clone https://github.com/lukemuz/breeze.git
 cd breeze
-make dev
+node setup.mjs
 ```
 
-Open the link it prints, which looks like `http://127.0.0.1:8787/#token=…`. The browser remembers the token, so you need the link only once. Press Ctrl+C in the terminal to stop.
+Setup builds a standalone app in `bin`. Open it whenever you want to use Breeze.
 
-### Keep it running
+| System | Run from the `breeze` folder |
+| --- | --- |
+| Linux | `./bin/Breeze` |
+| macOS | `open bin/Breeze.app` |
+| Windows (PowerShell) | `.\bin\Breeze.exe` |
 
-Breeze can only check on things while it runs and the computer is awake. On Linux with systemd, stop the copy from the last step, then install it as a service:
+Your browser opens and signs you in. Choose **Try the demo without an account** to [make a packing list](docs/install.md#try-the-demo) or [connect a model](#choose-a-model). Closing the tab leaves Breeze running. Choose **Settings → Quit Breeze** to stop it.
 
-```bash
-make install-service
-systemctl --user daemon-reload
-systemctl --user enable --now breezed.service
-```
-
-It starts when you log in, at `http://127.0.0.1:8787`. If it asks for a token, use the one in `~/.breeze/token`. To start it with the computer, before you log in, also run `loginctl enable-linger`. Saved sign-ins may not work until the keyring is unlocked.
-
-To see what it is doing, run `journalctl --user -u breezed -f`.
-
-### Update
-
-```bash
-git pull
-make install-service
-systemctl --user daemon-reload
-systemctl --user restart breezed.service
-```
-
-Your data stays where it is, and checks that were due in the meantime run after the restart. Copy `~/.breeze` first if you want a backup.
+See [installation help](docs/install.md), [how to update](docs/install.md#update) or [run at login on Linux](docs/install.md#linux-service).
 
 ## Choose a model
 
@@ -147,9 +118,12 @@ Worth knowing:
 
 `breezed` in `cmd/` and `internal/` is a Go service built on [luft](https://github.com/lukemuz/luft). It owns the data, scheduling, approvals and the HTTP and WebSocket API. `ui/` is the React and TypeScript app.
 
+For development, install Make as well. Run `make dev` to serve the UI with the standalone daemon. Open the private link it prints and press Ctrl+C to stop. Quit Breeze Desktop first so the port is free.
+
 ```bash
 make check                # gofmt, go vet, Go tests with -race, and the UI build
 npm --prefix ui test      # UI tests
+npm --prefix ui run test:install  # Linux and Chromium, after node setup.mjs
 make all && npm --prefix ui run test:devices  # Chromium on loopback with a temporary demo host
 npm --prefix ui run dev   # UI on :5173 with live reload, using breezed on :8787
 ```
