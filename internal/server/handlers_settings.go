@@ -28,6 +28,7 @@ type settingsPatch struct {
 	PreferredWorker       *string              `json:"preferred_worker"`
 	WorkspaceRoot         *string              `json:"workspace_root"`
 	ToggleWorker          *struct {
+		Chat            *bool              `json:"chat"`
 		ID              string             `json:"id"`
 		Enabled         *bool              `json:"enabled"`
 		Mode            *config.WorkerMode `json:"mode"`
@@ -96,9 +97,35 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Provider != nil {
 		switch *req.Provider {
-		case config.ProviderChatGPT, config.ProviderOpenRouter, config.ProviderLocal, config.ProviderMock:
+		case config.ProviderChatGPT, config.ProviderOpenRouter, config.ProviderLocal, config.ProviderMock, config.ProviderClaudeCode, config.ProviderAntigravity:
 		default:
-			writeError(w, http.StatusBadRequest, "choose chatgpt, openrouter, local or mock")
+			writeError(w, http.StatusBadRequest, "choose a provider from Settings")
+			return
+		}
+	}
+	// A host must explicitly opt in before any chat (including a paired
+	// phone) can start a native session. Delegation is a separate permission.
+	cfg := s.engine.Settings.Get()
+	if t := req.ToggleWorker; t != nil && t.Chat != nil {
+		if !config.ProviderKind(t.ID).IsCLI() {
+			writeError(w, 400, "this CLI cannot run chat")
+			return
+		}
+	}
+	if req.Provider != nil && req.Provider.IsCLI() {
+		id := string(*req.Provider)
+		enabled := cfg.Workers[id].Chat
+		if t := req.ToggleWorker; t != nil && t.ID == id && t.Chat != nil {
+			enabled = *t.Chat
+		}
+		available := false
+		for _, info := range s.engine.Workers.Detect(cfg) {
+			if info.ID == id {
+				available = info.Enabled && info.Installed
+			}
+		}
+		if !available || !enabled {
+			writeError(w, 400, "enable chat for an installed CLI on the host first")
 			return
 		}
 	}
@@ -187,7 +214,7 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.AIBriefing != nil {
 			cfg.BriefingProvider = ""
-			if *req.AIBriefing {
+			if *req.AIBriefing && !cfg.Provider.IsCLI() {
 				cfg.BriefingProvider = cfg.Provider
 			}
 		}
@@ -228,6 +255,12 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			if t.Mode != nil {
 				cur.Mode = *t.Mode
+			}
+			if t.Chat != nil {
+				cur.Chat = *t.Chat
+			}
+			if !cur.Enabled {
+				cur.Chat = false
 			}
 			if t.ShareReads != nil {
 				cur.ShareReads = *t.ShareReads

@@ -315,6 +315,7 @@ export interface ChatGPTState {
 }
 
 export interface WorkerInfo {
+  chat?: boolean;
   share_reads?: boolean;
   id: string;
   name: string;

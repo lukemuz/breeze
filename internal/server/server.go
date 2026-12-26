@@ -77,8 +77,9 @@ func New(eng *engine.Engine, opts Options) (*Server, error) {
 		return nil, ErrNoToken
 	}
 	s := &Server{
-		engine:  eng,
-		desktop: opts.Desktop, version: opts.Version,
+		engine:   eng,
+		desktop:  opts.Desktop,
+		version:  opts.Version,
 		token:    tok,
 		staticFS: opts.StaticFS,
 		origins:  map[string]bool{},

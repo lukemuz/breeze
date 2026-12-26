@@ -90,8 +90,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, StateResponse{
-		Desktop: s.resume(r), DesktopVersion: s.version,
-		Device: device(r).Name, ChatGPT: s.engine.ChatGPT.State(),
+		Desktop:        s.resume(r),
+		DesktopVersion: s.version,
+		Device:         device(r).Name, ChatGPT: s.engine.ChatGPT.State(),
 		Connections: services, MCP: servers, ConnectorError: problem,
 		CompanionName: settings.CompanionName,
 		SessionID:     sessionID,

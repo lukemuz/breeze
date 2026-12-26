@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeft, ChevronRight, Cpu, MessagesSquare, Shuffle } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Cpu, MessagesSquare, Shuffle, Terminal } from 'lucide-react';
+import { agentHint, agentLimits, agentSetup, installedAgents, isAgent } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { errorMessage } from '../lib/format';
 import { inputClass, primaryButton } from './Cards';
@@ -7,7 +8,7 @@ import { ChatGPTSettings } from './ChatGPT';
 import { Sheet } from './Sheet';
 import { PaperPlane } from './Welcome';
 
-const choices = [
+const providers = [
   { id: 'chatgpt', title: 'ChatGPT', hint: 'Sign in with your plan', Icon: MessagesSquare },
   { id: 'openrouter', title: 'OpenRouter', hint: 'Choose from many models with one key', Icon: Shuffle },
   { id: 'local', title: 'Local model', hint: 'Connect Ollama or another model server', Icon: Cpu },
@@ -29,6 +30,15 @@ export function FirstRun() {
   )
     return null;
   const { settings: s, chatgpt } = state;
+  const choices = [
+    ...providers,
+    ...installedAgents(state.workers).map((w) => ({
+      id: w.id,
+      title: w.name,
+      Icon: Terminal,
+      hint: w.id === 'agy' ? 'Gemini and more' : 'Installed agent',
+    })),
+  ];
   const pick = (id: string) => {
     setChoice(id);
     setProblem('');
@@ -37,7 +47,7 @@ export function FirstRun() {
     setBusy(true);
     setProblem('');
     try {
-      await client.updateSettings({ provider, ...fields });
+      await client.updateSettings(isAgent(provider) ? agentSetup(provider) : { provider, ...fields });
       refresh();
       setClosed(true);
     } catch (e) {
@@ -51,16 +61,29 @@ export function FirstRun() {
       <div className="space-y-4 overflow-y-auto px-1 pb-3">
         {!choice ? (
           <>
-            <div className="text-center">
-              <PaperPlane />
-              <h3 className="text-xl font-semibold">Where would you like to start?</h3>
-              <p className="mt-1 text-sm text-dim">Your chats live on this computer. Switch models anytime.</p>
+            <div className="rounded-2xl bg-well px-4 py-3">
+              <div className="flex items-center gap-2">
+                <div className="flex-1">
+                  <h3 className="text-lg font-semibold">Explore Breeze</h3>
+                  <p className="mt-1 text-xs text-dim">Try a chat with scripted replies. Connect a model anytime.</p>
+                </div>
+                <div className="setup-illustration w-28 shrink-0">
+                  <PaperPlane />
+                </div>
+              </div>
+              <button className={primaryButton + ' mt-3 w-full'} disabled={busy} onClick={() => void start('mock')}>
+                Try the demo without an account
+              </button>
             </div>
-            <div className="grid gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              <p className="col-span-2 font-medium">Or choose a model or agent</p>
               {choices.map(({ id, title, hint, Icon }) => (
                 <button
                   key={id}
-                  className="flex items-center gap-3 rounded-xl border border-line p-3 text-left hover:border-primary/50 hover:bg-hover"
+                  className={
+                    (!isAgent(id) || choices.length === 4 ? 'col-span-2 ' : 'col-span-2 sm:col-span-1 ') +
+                    'flex items-center gap-3 rounded-xl border border-line px-3 py-2 text-left hover:border-primary/50 hover:bg-hover'
+                  }
                   onClick={() => pick(id)}
                 >
                   <Icon size={19} className="text-accent" />
@@ -72,10 +95,7 @@ export function FirstRun() {
                 </button>
               ))}
             </div>
-            <button className={primaryButton + ' w-full'} disabled={busy} onClick={() => void start('mock')}>
-              Try the demo without an account
-            </button>
-            <p className="text-center text-xs text-dim">Demo replies are scripted. Connect a model later in Settings.</p>
+            <p className="text-center text-xs text-dim">Chats are saved on this computer. You can switch models anytime.</p>
           </>
         ) : (
           <form
@@ -88,6 +108,16 @@ export function FirstRun() {
             <button type="button" className="flex items-center gap-2 text-dim" onClick={() => pick('')}>
               <ArrowLeft size={15} /> All options
             </button>
+            {isAgent(choice) && (
+              <div className="space-y-3 text-sm leading-relaxed text-dim">
+                <p>{agentHint}</p>
+                <p>
+                  Open <code>{choice}</code> on your computer first to sign in and choose{' '}
+                  {choice === 'agy' ? 'Gemini or another available model' : 'a model'}.
+                </p>
+                <p>{agentLimits}</p>
+              </div>
+            )}
             {choice === 'chatgpt' && chatgpt && <ChatGPTSettings plan={chatgpt} selected={false} />}
             {choice === 'openrouter' && (
               <>
@@ -120,7 +150,7 @@ export function FirstRun() {
                 </label>
               </>
             )}
-            <button type="submit" disabled={busy || (choice === 'chatgpt' && !chatgpt?.active)} className={primaryButton + ' w-full'}>
+            <button type="submit" disabled={busy || (choice === 'chatgpt' && (!chatgpt?.active || !chatgpt.model))} className={primaryButton + ' w-full'}>
               Start chatting
             </button>
           </form>

@@ -30,8 +30,14 @@ test('the short list leads with favorites and never repeats a model', () => {
     or('obscure/model', 10),
   ];
   const groups = modelGroups(options, ['openrouter:google/gemini-6', 'openrouter:gone/model'], '');
-  assert.deepEqual(groups.map((g) => g.title), ['Favorites', 'Your ChatGPT plan', 'Newest on OpenRouter']);
-  assert.deepEqual(groups[2].items.map((m) => m.model), ['google/gemini-5', 'google/gemini-4', 'google/gemini-3', 'google/gemini-2']);
+  assert.deepEqual(
+    groups.map((g) => g.title),
+    ['Favorites', 'Your ChatGPT plan', 'Newest on OpenRouter'],
+  );
+  assert.deepEqual(
+    groups[2].items.map((m) => m.model),
+    ['google/gemini-5', 'google/gemini-4', 'google/gemini-3', 'google/gemini-2'],
+  );
   const keys = groups.flatMap((g) => g.items.map(modelKey));
   assert.equal(new Set(keys).size, keys.length);
 });
@@ -41,4 +47,16 @@ test('search covers every model, in any word order', () => {
   assert.deepEqual(modelGroups(options, [], 'PRO gemini')[0].items, [options[1]]);
   assert.deepEqual(modelGroups(options, [], 'obscure')[0].items, [options[0]]);
   assert.deepEqual(modelGroups(options, [], 'nothing'), []);
+});
+
+test('installed agents stay distinct from the same family of OpenRouter models', () => {
+  const agy = { provider: 'agy', model: 'default', name: 'Antigravity CLI', images: false };
+  const claude = { ...agy, provider: 'claude', name: 'Claude Code' };
+  const gemini = or('google/gemini-pro');
+  const options = [agy, claude, gemini];
+  assert.equal(modelName(agy), 'Antigravity');
+  assert.equal(modelName(claude), 'Claude Code');
+  assert.deepEqual(modelGroups(options, [], '')[0].items, [agy, claude]);
+  assert.deepEqual(modelGroups(options, [], 'Gemini')[0].items, [agy, gemini]);
+  assert.match(priceLabel(agy), /CLI default/);
 });
