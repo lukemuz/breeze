@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -98,5 +99,28 @@ func TestSandbox(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".cache")); err == nil {
 		t.Fatal("wrote to the real cache")
+	}
+}
+
+func TestLiveOutputStreaming(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var chunks []string
+	r := run(t, Command{
+		Dir:  dir,
+		Text: "echo step-one; sleep 0.5; echo step-two",
+		OnOutput: func(tail string) {
+			mu.Lock()
+			chunks = append(chunks, tail)
+			mu.Unlock()
+		},
+	})
+	if r.Exit != 0 || !strings.Contains(r.Output, "step-two") {
+		t.Fatalf("unexpected result: %+v", r)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(chunks) == 0 || !strings.Contains(chunks[0], "step-one") {
+		t.Fatalf("expected live output chunk containing step-one, got %q", chunks)
 	}
 }

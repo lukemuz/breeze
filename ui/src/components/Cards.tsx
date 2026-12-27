@@ -21,7 +21,7 @@ export function ApprovalCard({
   const place = item.tool === 'work_in';
   const rows = item.editor === 'json' ? argumentRows(item.detail) : [];
   return (
-    <div className="rounded-2xl border border-primary/35 bg-primary/[0.06] p-4 shadow-lg shadow-shade">
+    <div id={'approval-' + item.id} className="rounded-2xl border border-primary/35 bg-primary/[0.06] p-4 shadow-lg shadow-shade">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-accent">
           <ShieldAlert className="h-4 w-4" />

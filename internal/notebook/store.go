@@ -74,6 +74,33 @@ func Open(dataDir string) (*Store, error) {
 	return s, nil
 }
 
+// ParseTasks extracts Markdown checkboxes and optional @YYYY-MM-DD due dates.
+func ParseTasks(body string) []Task { return tasks(body) }
+
+// ToggleTaskLine flips one Markdown checkbox at line without altering metadata.
+func ToggleTaskLine(body string, line int, done bool) (string, error) {
+	for _, t := range tasks(body) {
+		if t.Line != line {
+			continue
+		}
+		lines := strings.Split(body, "\n")
+		if line < 0 || line >= len(lines) {
+			break
+		}
+		idx := strings.Index(lines[line], "[") + 1
+		if idx <= 0 || idx >= len(lines[line]) {
+			break
+		}
+		value := " "
+		if done {
+			value = "x"
+		}
+		lines[line] = lines[line][:idx] + value + lines[line][idx+1:]
+		return strings.Join(lines, "\n"), nil
+	}
+	return "", errors.New("task no longer exists")
+}
+
 // Tasks are derived on read. A line number only identifies a task in the
 // exact revision it came from, including after edits made in another app.
 func tasks(body string) []Task {
@@ -378,20 +405,11 @@ func (s *Store) Toggle(id, revision string, line int, done bool) (Note, error) {
 	if n.Archived {
 		return Note{}, errors.New("restore the archived note first")
 	}
-	for _, t := range n.Tasks {
-		if t.Line != line {
-			continue
-		}
-		lines := strings.Split(n.Body, "\n")
-		idx := strings.Index(lines[line], "[") + 1
-		value := " "
-		if done {
-			value = "x"
-		}
-		lines[line] = lines[line][:idx] + value + lines[line][idx+1:]
-		n.Body = strings.Join(lines, "\n")
-		n.Editor = ""
-		return s.save(n)
+	next, err := ToggleTaskLine(n.Body, line, done)
+	if err != nil {
+		return Note{}, err
 	}
-	return Note{}, errors.New("task no longer exists")
+	n.Body = next
+	n.Editor = ""
+	return s.save(n)
 }

@@ -88,6 +88,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     if (composing) messageBox.current?.focus();
   }, [composing]);
   const [activity, setActivity] = useState('');
+  const [liveOutput, setLiveOutput] = useState('');
   const [busy, setBusy] = useState(false);
   const [busySince, setBusySince] = useState<number | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
@@ -164,9 +165,11 @@ export default function App({ connection, setConnection }: { connection: Connect
         const draft = s.live_draft || '';
         if (reply.get() === before || !reply.get().startsWith(draft)) reply.set(draft);
         setActivity(s.live_activity || '');
+        setLiveOutput(s.live_output || '');
       } else {
         setBusySince(null);
         setActivity('');
+        setLiveOutput('');
       }
     } catch (err) {
       if (seq !== snapshot.current) return;
@@ -187,6 +190,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     setBusySince(null);
     reply.set('');
     setActivity('');
+    setLiveOutput('');
     let closed = false;
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
@@ -196,6 +200,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       setBusySince(null);
       if (!keepDraft) reply.set('');
       setActivity('');
+      setLiveOutput('');
     };
 
     let lastSeq = 0;
@@ -208,7 +213,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       if (msg.seq) lastSeq = msg.seq;
       // Streaming events belong to a chat session. Events for
       // other sessions are not ours to render.
-      const isChatEvent = ['token', 'tool_start', 'tool_end', 'turn_done', 'turn_error', 'delivered'].includes(msg.type);
+      const isChatEvent = ['token', 'tool_start', 'tool_output', 'tool_end', 'turn_done', 'turn_error', 'delivered'].includes(msg.type);
       if (isChatEvent && msg.session_id !== session) return;
       switch (msg.type) {
         case 'connected':
@@ -223,15 +228,22 @@ export default function App({ connection, setConnection }: { connection: Connect
           setBusy(true);
           setBusySince((p) => p ?? Date.now());
           setActivity('');
+          setLiveOutput('');
           reply.append(msg.text ?? '', msg.position);
           break;
         case 'tool_start':
           setBusy(true);
           setBusySince((p) => p ?? Date.now());
           setActivity(msg.text || 'Working…');
+          setLiveOutput('');
+          break;
+        case 'tool_output':
+          setBusy(true);
+          setLiveOutput(msg.text || '');
           break;
         case 'tool_end':
           setActivity('');
+          setLiveOutput('');
           if (msg.tool_name === 'start_task') refreshState();
           break;
         case 'delivered':
@@ -367,16 +379,24 @@ export default function App({ connection, setConnection }: { connection: Connect
     [refreshState, showToast],
   );
 
-  // Notifications lead to /?chat=<id> or /?view=today.
+  const [focusApproval, setFocusApproval] = useState('');
+  // Notifications lead to /?chat=<id>, /?chat=<id>&approval=<id>, or /?view=today.
   const openPath = useCallback(
     (path: string) => {
       const params = new URL(path, window.location.origin).searchParams;
+      const approval = params.get('approval') || '';
       const chat = params.get('chat');
-      if (chat) openChat(chat);
-      else if (params.get('view') === 'today') setTab('today');
+      setFocusApproval(approval);
+      if (params.get('view') === 'today') setTab('today');
+      else if (chat) openChat(chat);
+      else if (approval) setTab('today');
     },
     [openChat],
   );
+  useEffect(() => {
+    if (!focusApproval || tab !== 'chat') return;
+    document.getElementById('approval-' + focusApproval)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [focusApproval, tab, state?.approvals?.length]);
   useEffect(() => {
     if (window.location.search) {
       openPath(window.location.search);
@@ -456,9 +476,10 @@ export default function App({ connection, setConnection }: { connection: Connect
   const folder = thread?.folder || '';
   const current = tab === 'folder' ? browsing : tab === 'chat' ? folder : '';
   const project = folders.find((p) => p.name === current);
+  const worksIn = thread?.place || (folders.some((p) => p.name === folder && p.linked) ? folder : '');
   const note = book.notes.find((n) => n.id === target && n.project === folder);
   const focus = note && inChat(note) ? note : undefined;
-  const liveFile = file?.folder === folder ? file : undefined;
+  const liveFile = file && (file.folder === folder || file.folder === worksIn) ? file : undefined;
   const workShown = shown && !!(note || liveFile);
   // A note that covers the chat is a screen of its own.
   const beside = wide && alongside;
@@ -485,7 +506,6 @@ export default function App({ connection, setConnection }: { connection: Connect
     window.addEventListener('popstate', move);
     return () => window.removeEventListener('popstate', move);
   }, [screen, beside, session, openChat]);
-  const worksIn = thread?.place || (folders.some((p) => p.name === folder && p.linked) ? folder : '');
   const work = useWork(state, book.notes, folder, worksIn, focus, liveFile);
   // A task's report arrives in the chat that started it, so that one counts.
   const unread = ownChats(threads, session).filter((t) => t.unread).length;
@@ -641,7 +661,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     else localStorage.removeItem(storage + 'target.' + id);
   };
   const workingChat = async (where: string) => {
-    if (folder === where && thread) return session;
+    if ((folder === where || worksIn === where) && thread) return session;
     const last = localStorage.getItem(storage + 'folder.' + where);
     return (
       threads.find((t) => t.id === last && (t.folder || '') === where)?.id ??
@@ -881,7 +901,19 @@ export default function App({ connection, setConnection }: { connection: Connect
               <SquarePen size={18} />
             </button>
           </header>
-          <ConversationSearch openThread={openChat} folders={folders} openFolder={nav.folder} />
+          <ConversationSearch
+            openThread={openChat}
+            folders={folders}
+            openFolder={nav.folder}
+            activeFolder={worksIn || (tab === 'folder' && project?.linked ? project.name : '')}
+            openFile={async (f, p) => {
+              try {
+                openFile({ folder: f, path: p, data: await client.preview(f, p) });
+              } catch (e) {
+                showToast(errorMessage(e, 'Cannot open file'));
+              }
+            }}
+          />
           {form && (
             <FolderForm
               key={form.kind}
@@ -980,6 +1012,7 @@ export default function App({ connection, setConnection }: { connection: Connect
                   busy={busy}
                   reply={reply}
                   activity={state?.session_id === session ? activity : ''}
+                  liveOutput={state?.session_id === session ? liveOutput : ''}
                   busySince={busySince}
                   approvals={chatApprovals}
                   approvalBusy={approvalBusy}
@@ -1037,7 +1070,9 @@ export default function App({ connection, setConnection }: { connection: Connect
           )}
 
           {tab === 'folder' && <FolderPage nav={nav} open={openFile} save={saveFolder} />}
-          {tab === 'today' && <TodayView offline={offline} state={state} onResolve={resolveApproval} approvalBusy={approvalBusy} />}
+          {tab === 'today' && (
+            <TodayView offline={offline} state={state} focusApproval={focusApproval} onResolve={resolveApproval} approvalBusy={approvalBusy} />
+          )}
 
           {tab === 'ongoing' && (
             <OngoingView />

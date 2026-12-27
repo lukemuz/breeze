@@ -14,6 +14,7 @@ import (
 
 type settingsPatch struct {
 	AIBriefing            *bool                `json:"ai_briefing"`
+	BriefingProvider      *config.ProviderKind `json:"briefing_provider"`
 	LocalAPIKey           *string              `json:"local_api_key"`
 	ClearLocalAPIKey      bool                 `json:"clear_local_api_key"`
 	Provider              *config.ProviderKind `json:"provider"`
@@ -71,6 +72,10 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	// Validate before mutating.
 	if req.Provider != nil && !req.Provider.Valid() {
 		writeError(w, http.StatusBadRequest, "choose a provider from Settings")
+		return
+	}
+	if req.BriefingProvider != nil && *req.BriefingProvider != "" && (!req.BriefingProvider.Valid() || req.BriefingProvider.IsCLI()) {
+		writeError(w, http.StatusBadRequest, "choose ChatGPT, OpenRouter or local for the daily briefing")
 		return
 	}
 	// An agent runs on this computer, so chats (including those from a paired
@@ -152,7 +157,9 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		if req.Provider != nil {
 			cfg.Provider = *req.Provider
 		}
-		if req.AIBriefing != nil {
+		if req.BriefingProvider != nil {
+			cfg.BriefingProvider = *req.BriefingProvider
+		} else if req.AIBriefing != nil {
 			cfg.BriefingProvider = ""
 			if *req.AIBriefing && !cfg.Provider.IsCLI() {
 				cfg.BriefingProvider = cfg.Provider

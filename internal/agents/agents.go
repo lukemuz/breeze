@@ -154,11 +154,13 @@ type Turn struct {
 	// Approve answers the agent's permission requests.
 	Approve func(context.Context, Step) (bool, error)
 	// Delta receives text as it is written. Said receives each finished
-	// passage and Did each step, in order. Doing announces a step.
-	Delta func(string)
-	Said  func(string)
-	Doing func(Step)
-	Did   func(Step)
+	// passage and Did each step, in order. Doing announces a step. Output
+	// receives periodic live command output tails when available.
+	Delta  func(string)
+	Said   func(string)
+	Doing  func(Step)
+	Did    func(Step)
+	Output func(string)
 }
 
 type Image struct{ MediaType, Data string }

@@ -211,10 +211,20 @@ func (e *Engine) ArchiveThread(ctx context.Context, id string) error {
 			return errors.Join(err, e.Artifacts.RekeyChat(c.ID, MainSession))
 		}
 	}
-	return e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
+	hadCopy := c.Task != nil && c.Task.Copy != ""
+	err = e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
 		c.Archived, c.Follow, c.Unread = time.Now(), nil, false
+		if c.Task != nil && c.Task.Copy != "" {
+			t := *c.Task
+			t.Copy, t.Ended = "", chats.CopyDiscarded
+			c.Task = &t
+		}
 		return nil
 	})
+	if err == nil && hadCopy {
+		e.removeCopy(ctx, c)
+	}
+	return err
 }
 
 // DeleteThread requires the exact branch shown in the confirmation, since

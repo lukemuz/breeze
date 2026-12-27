@@ -80,7 +80,7 @@ New chats and tasks start with what you chose on the folder's page, and so does 
 
 - **Sandbox:** on Linux with `bubblewrap` installed, commands from models without their own tools can change only the project, have no network and can't see the rest of your home folder. Breeze always asks before running one outside the sandbox, such as `git commit`. Without a sandbox, it asks about every command.
 - **Steps:** open the steps above an answer to see each diff and command output.
-- **Undo** is under the reply for edits made with Breeze's tools. Installed agents edit files themselves, so use Git to go back.
+- **Undo** is under the reply for edits made with Breeze's tools, and for shell commands or installed agents in any Git repository (reversing safely with a 3-way check if files changed since).
 - **Changed files:** in a Git repository, this button above the message box and on the folder's page shows everything that is not committed yet, whoever changed it. Pick files, write a message and **Commit**. Files that may hold passwords start out unselected. Breeze never pushes from here.
 
 ## Chat
@@ -195,9 +195,9 @@ Show task text with `textContent`. Breeze sets `data-theme` to `light` or `dark`
 
 ## Today
 
-Today gathers what waits for your approval, the day's tasks, chats with news and checks that failed. Expand an item to act on it, snooze it or mark it reviewed. All of this works without a model.
+Today gathers what waits for your approval, unmerged background task copies, the day's tasks, chats with news and checks that failed. Approvals and unmerged copies open ready to act on; expand other items to snooze or mark them reviewed. All of this works without a model.
 
-**Settings → Model → Generate a daily briefing for Today** adds a short written summary. It sends your shared tasks and chat news to the model, but not private notes.
+**Settings → Model → Generate a daily briefing for Today** lets you choose a provider (Local, OpenRouter or ChatGPT) for a short written summary, even when your default chat model is an installed agent. It sends your shared tasks and chat news to that provider, never private notes.
 
 For a report from your accounts, [connect them](connectors.md) and ask in Chat:
 

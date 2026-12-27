@@ -23,7 +23,8 @@ func (e *Engine) BriefingReport(now time.Time) briefing.Report {
 		problems["chats"] = "Cannot check your chats. " + err.Error()
 	}
 	for _, c := range list {
-		if !c.Unread && c.Follow == nil {
+		hasCopy := c.Task != nil && !c.Task.Running && c.Task.Copy != ""
+		if !c.Unread && c.Follow == nil && !hasCopy {
 			continue
 		}
 		b := briefing.Chat{ID: c.ID, Title: cmp.Or(c.Name(), "Chat"), Preview: plainReport(c.Preview), Updated: c.Updated, Unread: c.Unread}
@@ -33,6 +34,11 @@ func (e *Engine) BriefingReport(now time.Time) briefing.Report {
 					b.Told = check.At
 				}
 				b.Trouble = check.Trouble
+			}
+		}
+		if hasCopy {
+			if n := e.copyChangedCount(context.Background(), c); n > 0 {
+				b.CopyFiles, b.Folder = n, e.Projects.DisplayPath(c.Folder)
 			}
 		}
 		active = append(active, b)
@@ -133,7 +139,7 @@ func (e *Engine) sharedBriefing(rep briefing.Report, includeReviewed bool) chatB
 				Overdue: it.Due != "" && it.Due < rep.Day,
 				Review:  it.Review,
 			})
-		case "failure", "update":
+		case "failure", "update", "copy":
 			if it.Chat == "" {
 				out.HiddenCount++
 				continue

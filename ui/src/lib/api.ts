@@ -24,6 +24,7 @@ export interface Preview {
   entries?: { name: string; dir: boolean }[];
   text?: string;
   revision?: string;
+  tasks?: Task[];
 }
 export interface ChatThread {
   head: string;
@@ -157,7 +158,7 @@ export interface MessageVersions {
 
 export interface SavedChange {
   id: string;
-  kind: 'note' | 'artifact' | 'file';
+  kind: 'note' | 'artifact' | 'file' | 'checkpoint';
   action: string;
   target: string;
   title: string;
@@ -354,6 +355,7 @@ interface ArtifactFull extends ArtifactMeta {
 
 export interface PublicSettings {
   ai_briefing: boolean;
+  briefing_provider?: '' | 'chatgpt' | 'openrouter' | 'local';
   provider: 'chatgpt' | 'openrouter' | 'local' | string;
   agents: Record<string, { on: boolean; model?: string }>;
   openrouter_model: string;
@@ -399,6 +401,7 @@ export interface BreezeState {
   chat_busy: boolean;
   live_draft: string;
   live_activity: string;
+  live_output?: string;
   /** Sent while Breeze was working and not read yet. */
   waiting?: ChatMessage[];
   approvals: ApprovalItem[];
@@ -422,6 +425,7 @@ export interface WireEvent {
     | 'delivered'
     | 'token'
     | 'tool_start'
+    | 'tool_output'
     | 'tool_end'
     | 'approval'
     | 'artifact_updated'
@@ -575,6 +579,15 @@ export class BreezeClient {
   }
   preview(folder: string, path: string, diff = false): Promise<Preview> {
     return this.request('/api/folder/preview?' + new URLSearchParams({ folder, path, diff: String(diff) }));
+  }
+  saveFolderFile(folder: string, path: string, revision: string, text: string): Promise<Preview> {
+    return this.post('/api/folder/file', { folder, path, revision, text });
+  }
+  toggleFolderTask(folder: string, path: string, revision: string, line: number, done: boolean): Promise<Preview> {
+    return this.post('/api/folder/file', { folder, path, revision, line, done });
+  }
+  folderFiles(folder: string): Promise<{ files: string[] }> {
+    return this.request('/api/folder/files?' + new URLSearchParams({ folder }));
   }
   revoke(id: string): Promise<unknown> {
     return this.request('/api/phone/devices/' + encodeURIComponent(id), { method: 'DELETE' });

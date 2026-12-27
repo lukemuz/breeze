@@ -271,6 +271,10 @@ func (e *Engine) UndoSave(ctx context.Context, session, id string) error {
 			if err := e.undoFile(c.ID, cmp.Or(s.Folder, c.Folder), s); err != nil {
 				return err
 			}
+		case s.Kind == "checkpoint":
+			if err := e.undoCheckpoint(ctx, c.ID, cmp.Or(s.Folder, c.Folder), s); err != nil {
+				return err
+			}
 		case s.Kind != "note":
 			if err := e.Artifacts.Revert(s.Target, s.Surface, s.Before, s.After); err != nil {
 				return err

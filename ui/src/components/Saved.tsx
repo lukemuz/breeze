@@ -23,7 +23,8 @@ export function Saved({ changes }: { changes: SavedChange[] }) {
   return (
     <ul aria-label="Saved changes" className="mt-2 space-y-1 text-xs text-dim">
       {changes.map((c) => {
-        const Icon = c.kind === 'file' ? FileDiff : c.kind === 'note' ? NotebookText : AppWindow;
+        const isFile = c.kind === 'file' || c.kind === 'checkpoint';
+        const Icon = isFile ? FileDiff : c.kind === 'note' ? NotebookText : AppWindow;
         const name = (
           <>
             {c.action} <span className={c.undone ? '' : 'text-ink'}>{c.title}</span>
@@ -34,7 +35,7 @@ export function Saved({ changes }: { changes: SavedChange[] }) {
           <li key={c.id} className="flex items-start gap-2">
             <Icon size={13} className="mt-1.5 shrink-0 text-dim" />
             {/* The step above shows what changed in a file. */}
-            {c.kind === 'file' ? (
+            {isFile ? (
               <span className={tone}>{name}</span>
             ) : (
               <button

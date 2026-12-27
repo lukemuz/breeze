@@ -110,6 +110,7 @@ func TestSummaryCachingAndPrivacy(t *testing.T) {
 }
 
 func TestSummaryProviderAndConcurrency(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "")
 	e := newTestEngine(t)
 	enableSummary(t, e)
 	p := &gatedProvider{entered: make(chan struct{}), release: make(chan struct{})}
@@ -131,7 +132,10 @@ func TestSummaryProviderAndConcurrency(t *testing.T) {
 		provider, enabled config.ProviderKind
 		want              string
 	}{
-		{config.ProviderOpenRouter, config.ProviderLocal, "off"},
+		{config.ProviderOpenRouter, config.ProviderLocal, "ready"},
+		{config.ProviderClaudeCode, config.ProviderLocal, "ready"},
+		{config.ProviderLocal, config.ProviderOpenRouter, "unavailable"},
+		{config.ProviderLocal, config.ProviderClaudeCode, "off"},
 		{config.ProviderLocal, "", "off"},
 		{config.ProviderChatGPT, config.ProviderChatGPT, "unavailable"},
 		{"", "", "off"},
@@ -140,8 +144,23 @@ func TestSummaryProviderAndConcurrency(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := e.SummaryFor(e.BriefingReport(time.Now())); got.Status != tc.want || got.Text != "" {
-			t.Fatal(got)
+		got := e.SummaryFor(e.BriefingReport(time.Now()))
+		if got.Status != tc.want || (tc.want != "ready" && got.Text != "") {
+			t.Fatalf("%+v -> %+v", tc, got)
 		}
+	}
+	// CLI-agent default can generate a Today summary via an independent local provider.
+	_, err := e.Settings.Update(func(s *config.Settings) {
+		s.Provider = config.ProviderClaudeCode
+		s.BriefingProvider = config.ProviderLocal
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := &summaryProvider{}
+	e.SetCustomProvider(sp)
+	e.GenerateSummary(t.Context(), true)
+	if got := e.SummaryFor(e.BriefingReport(time.Now())); got.Status != "ready" || got.Text != "Call the movers today." {
+		t.Fatalf("CLI default with independent briefing provider failed: %+v", got)
 	}
 }

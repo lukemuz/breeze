@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/engine"
+	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
 )
 
@@ -112,6 +113,50 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, preview)
+}
+
+func (s *Server) handleSaveFolderFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Folder   string  `json:"folder"`
+		Path     string  `json:"path"`
+		Revision string  `json:"revision"`
+		Text     *string `json:"text"`
+		Line     *int    `json:"line"`
+		Done     *bool   `json:"done"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	var preview engine.Preview
+	var err error
+	switch {
+	case req.Line != nil && req.Done != nil:
+		preview, err = s.engine.ToggleFolderTask(r.Context(), req.Folder, req.Path, req.Revision, *req.Line, *req.Done)
+	case req.Text != nil:
+		preview, err = s.engine.SaveFolderFile(r.Context(), req.Folder, req.Path, req.Revision, *req.Text)
+	default:
+		writeError(w, 400, "provide text or a task toggle")
+		return
+	}
+	if err != nil {
+		status := 400
+		if errors.Is(err, notebook.ErrConflict) {
+			status = 409
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, 200, preview)
+}
+
+func (s *Server) handleFolderFiles(w http.ResponseWriter, r *http.Request) {
+	files, err := s.engine.FolderFiles(r.Context(), r.URL.Query().Get("folder"))
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"files": files})
 }
 
 // The authenticated desktop can choose directories by name. This endpoint

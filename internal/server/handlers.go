@@ -46,6 +46,7 @@ type StateResponse struct {
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
 	LiveActivity   string                  `json:"live_activity"`
+	LiveOutput     string                  `json:"live_output,omitempty"`
 	Waiting        []engine.ChatMessage    `json:"waiting"`
 	Approvals      []approvals.Item        `json:"approvals"`
 	PendingCount   int                     `json:"pending_count"`
@@ -115,6 +116,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		ChatBusy:      busy,
 		LiveDraft:     draft,
 		LiveActivity:  activity,
+		LiveOutput:    s.engine.LiveOutput(sessionID),
 		Approvals:     decisions,
 		PendingCount:  len(s.engine.Approvals.ListPending()),
 		Inbox:         s.engine.Inbox.Active(),

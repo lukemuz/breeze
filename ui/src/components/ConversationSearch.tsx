@@ -10,10 +10,14 @@ export function ConversationSearch({
   openThread,
   folders,
   openFolder,
+  activeFolder,
+  openFile,
 }: {
   openThread: (id: string) => void;
   folders: Project[];
   openFolder: (name: string) => void;
+  activeFolder?: string;
+  openFile?: (folder: string, path: string) => void;
 }) {
   const { client, notes, openNote, folderTitle } = useWorkspace();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -21,13 +25,22 @@ export function ConversationSearch({
   const match = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [repoFiles, setRepoFiles] = useState<string[]>([]);
   const q = query.trim().toLowerCase();
+  const matchedFiles =
+    activeFolder && openFile && q
+      ? repoFiles
+          .filter((p) => p.toLowerCase().includes(q))
+          .slice(0, 6)
+          .map((p) => ({ title: p, label: folderTitle(activeFolder), open: () => openFile(activeFolder, p) }))
+      : [];
   const results = [
+    ...matchedFiles,
     ...folders.map((f) => ({ title: folderTitle(f.name), label: 'Folder', open: () => openFolder(f.name) })),
     ...notes.map((n) => ({ title: n.title, label: folderTitle(n.project) || 'Note', open: () => openNote(n.id) })),
   ]
     .filter((r) => r.title.toLowerCase().includes(q))
-    .slice(0, 7);
+    .slice(0, 9);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [dates, setDates] = useState(false);
@@ -68,6 +81,25 @@ export function ConversationSearch({
       window.removeEventListener('keydown', shortcut);
     };
   }, []);
+
+  useEffect(() => {
+    if (!open || !activeFolder) {
+      setRepoFiles([]);
+      return;
+    }
+    let live = true;
+    client.folderFiles(activeFolder).then(
+      (res) => {
+        if (live) setRepoFiles(res.files || []);
+      },
+      () => {
+        if (live) setRepoFiles([]);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, activeFolder, client]);
 
   useEffect(() => {
     if (!open) return;

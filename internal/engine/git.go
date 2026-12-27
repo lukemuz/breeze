@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/shell"
 )
 
@@ -311,4 +313,157 @@ func (e *Engine) CommitChanges(ctx context.Context, folder, message string, path
 	}
 	e.Changed()
 	return gitLine(ctx, root, "rev-parse", "--short", "HEAD")
+}
+
+// turnCheckpoint records a Git-backed folder before a shell command or
+// installed agent can modify it, so any model gets one-click Undo.
+type turnCheckpoint struct {
+	folder, before string
+	// since is len(turn.saves) when this checkpoint was taken.
+	since int
+}
+
+func (e *Engine) captureCheckpoint(ctx context.Context, session string) {
+	f, err := e.workPlace(session)
+	if err != nil || !isRepo(f.root) {
+		return
+	}
+	e.mu.Lock()
+	turn := e.turns[session]
+	exists := turn == nil || slices.ContainsFunc(turn.checkpoints, func(c turnCheckpoint) bool { return c.folder == f.folder })
+	e.mu.Unlock()
+	if exists {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	scratch, err := os.MkdirTemp("", "breeze-git-")
+	if err != nil {
+		return
+	}
+	defer os.RemoveAll(scratch)
+	e.gitMu.Lock()
+	base, err := snapshot(ctx, f.root, filepath.Join(scratch, "index"))
+	e.gitMu.Unlock()
+	if err != nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if turn := e.turns[session]; turn != nil && !slices.ContainsFunc(turn.checkpoints, func(c turnCheckpoint) bool { return c.folder == f.folder }) {
+		turn.checkpoints = append(turn.checkpoints, turnCheckpoint{folder: f.folder, before: base, since: len(turn.saves)})
+	}
+}
+
+// finishCheckpoints diffs each folder captured during the turn and records a
+// checkpoint Save whenever files actually changed.
+func (e *Engine) finishCheckpoints(ctx context.Context, turn *chatTurn, session string) {
+	e.mu.Lock()
+	list := slices.Clone(turn.checkpoints)
+	e.mu.Unlock()
+	if len(list) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for _, cp := range list {
+		f, err := e.workFolder(session, cp.folder)
+		if err != nil || !isRepo(f.root) {
+			continue
+		}
+		scratch, err := os.MkdirTemp("", "breeze-git-")
+		if err != nil {
+			continue
+		}
+		e.gitMu.Lock()
+		after, err := snapshot(ctx, f.root, filepath.Join(scratch, "index"))
+		var changed []string
+		if err == nil {
+			var out string
+			out, err = git(ctx, f.root, nil, "", "diff", "--name-only", "-z", cp.before, after)
+			changed = zeroSplit(out)
+		}
+		e.gitMu.Unlock()
+		_ = os.RemoveAll(scratch)
+		if err != nil || len(changed) == 0 {
+			continue
+		}
+		title := changed[0]
+		if len(changed) > 1 {
+			place := e.Projects.DisplayPath(cp.folder)
+			title = fmt.Sprintf("%d files", len(changed))
+			if place != "" {
+				title += " in " + place
+			}
+		}
+		s := chats.Saved{
+			ID:     rand.Text(),
+			Kind:   "checkpoint",
+			Action: "Changed",
+			Target: cp.folder,
+			Title:  title,
+			Folder: cp.folder,
+			Before: cp.before,
+			After:  after,
+		}
+		e.mu.Lock()
+		// Drop per-file saves recorded for this folder after the checkpoint
+		// began, since the checkpoint already covers them.
+		kept := turn.saves[:min(cp.since, len(turn.saves))]
+		for _, prev := range turn.saves[min(cp.since, len(turn.saves)):] {
+			if prev.Kind == "file" && prev.Folder == cp.folder {
+				continue
+			}
+			kept = append(kept, prev)
+		}
+		turn.saves = append(kept, s)
+		turn.acted = true
+		e.mu.Unlock()
+	}
+}
+
+// undoCheckpoint reverses a turn's Git checkpoint with a 3-way check, so
+// unrelated later edits stay intact and conflicting edits fail safely.
+func (e *Engine) undoCheckpoint(ctx context.Context, session, folder string, s chats.Saved) error {
+	f, err := e.workFolder(session, folder)
+	if err != nil {
+		return errors.New("this folder is no longer linked")
+	}
+	e.gitMu.Lock()
+	defer e.gitMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	for _, rev := range []string{s.Before, s.After} {
+		if _, err := gitLine(ctx, f.root, "rev-parse", "--verify", "-q", rev+"^{commit}"); err != nil {
+			return errors.New("this checkpoint is no longer in Git history")
+		}
+	}
+	scratch, err := os.MkdirTemp("", "breeze-git-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	nowIndex := filepath.Join(scratch, "index")
+	nowCommit, err := snapshot(ctx, f.root, nowIndex)
+	if err != nil {
+		return err
+	}
+	out, err := git(ctx, f.root, nil, "", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "--merge-base="+s.After, nowCommit, s.Before)
+	var problem *gitError
+	if err != nil && (!errors.As(err, &problem) || problem.exit != 1) {
+		return err
+	}
+	result := zeroSplit(out)
+	if len(result) == 0 {
+		return errors.New("Git could not reverse this change")
+	}
+	merged, conflicts := result[0], slices.Compact(result[1:])
+	if len(conflicts) > 0 {
+		return fmt.Errorf("these files changed since: %s. Undo the later change first, or use Git to go back", strings.Join(conflicts, ", "))
+	}
+	if _, err := git(ctx, f.root, []string{"GIT_INDEX_FILE=" + nowIndex}, "", "read-tree", "-m", "-u", nowCommit, merged); err != nil {
+		return err
+	}
+	e.Changed()
+	return nil
 }

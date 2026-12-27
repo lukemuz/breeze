@@ -93,4 +93,19 @@ func TestMondayBriefing(t *testing.T) {
 	if len(items["update"]) != 1 || items["task"][0].Review != "snoozed" || items["update"][0].Review != "reviewed" {
 		t.Fatal(items)
 	}
+	var res struct {
+		Settings struct {
+			AIBriefing       bool   `json:"ai_briefing"`
+			BriefingProvider string `json:"briefing_provider"`
+		} `json:"settings"`
+	}
+	call("/api/settings", `{"briefing_provider":"claude"}`, 400, nil)
+	call("/api/settings", `{"briefing_provider":"local"}`, 200, &res)
+	if !res.Settings.AIBriefing || res.Settings.BriefingProvider != "local" {
+		t.Fatalf("unexpected briefing settings: %+v", res.Settings)
+	}
+	call("/api/settings", `{"briefing_provider":""}`, 200, &res)
+	if res.Settings.AIBriefing || res.Settings.BriefingProvider != "" {
+		t.Fatalf("expected briefing cleared: %+v", res.Settings)
+	}
 }
