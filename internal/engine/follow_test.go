@@ -3,8 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -284,39 +282,6 @@ func TestPresenceNeedsActivity(t *testing.T) {
 	e.mu.Unlock()
 	if e.present() {
 		t.Fatal("an idle window counts as a person")
-	}
-}
-
-func TestImportGoals(t *testing.T) {
-	e := newTestEngine(t)
-	write := func(id, name, body string) {
-		t.Helper()
-		dir := filepath.Join(e.DataDir, "goals", id)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("g_one", "goal.json", `{"title":"Fares","objective":"Watch fares","done_when":"I booked","status":"active","daily_at":"08:00","next_run_at":"2030-01-01T08:00:00Z","last_surfaced":"$700 today","mcp":["m"],"created_at":"2026-01-01T08:00:00Z"}`)
-	write("g_one", "notes.md", "Seen $700")
-	write("g_two", "goal.json", `{"title":"Rent","objective":"Watch rents","status":"paused","min_interval":"6h"}`)
-	write("g_bad", "goal.json", `{`)
-	for range 2 {
-		if err := e.importGoals(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	c := getChat(t, e, "chat-goal-one")
-	if c.Name() != "Fares" || c.Follow == nil || c.Follow.Again != "08:00" || c.Follow.Next.Year() != 2030 || !strings.Contains(c.Follow.What, "I booked") || len(c.Follow.Log) != 1 || c.Follow.Tools[0] != "m" || c.Preview != "$700 today" {
-		t.Fatalf("%+v %+v", c, c.Follow)
-	}
-	if c := getChat(t, e, "chat-goal-two"); c.Follow == nil || !c.Follow.Paused || c.Name() != "Rent" {
-		t.Fatalf("%+v", c)
-	}
-	if _, err := os.Stat(filepath.Join(e.DataDir, "goals-imported", "g_bad", "goal.json")); err != nil {
-		t.Fatal(err)
 	}
 }
 

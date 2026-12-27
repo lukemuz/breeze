@@ -26,7 +26,7 @@ export function noteTitle(n: { title: string; project?: string }, now = new Date
   return day === 'Today' || day === 'Yesterday' || day === 'Tomorrow' ? day + '’s note' : 'Note for ' + day;
 }
 
-export type DatedText = { text: string; day?: string };
+type DatedText = { text: string; day?: string };
 
 /** Splits "Call movers @2026-12-26" so the date can be shown in words. */
 export function splitDates(text: string): DatedText[] {

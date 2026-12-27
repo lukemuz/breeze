@@ -293,11 +293,11 @@ type quiet struct {
 	Next    string `json:"next"`
 }
 
-// wakeTools are the chat's own tools, without the ones that only make sense
+// wakeTools are the chat's own tools, without the one that only makes sense
 // in answer to a person.
 func (e *Engine) wakeTools(ts luft.Toolset, turn *chatTurn) luft.Toolset {
 	ts.Bindings = slices.DeleteFunc(slices.Clone(ts.Bindings), func(b luft.ToolBinding) bool {
-		return b.Tool.Name == "remember" || b.Tool.Name == "suggest_save"
+		return b.Tool.Name == "remember"
 	})
 	ts.Bindings = append(ts.Bindings, e.quietBinding(turn))
 	return ts

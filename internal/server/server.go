@@ -210,8 +210,6 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/approvals/{id}", s.handleApprovalAction)
 	m.HandleFunc("POST /api/inbox/{id}/dismiss", s.handleInboxDismiss)
 
-	m.HandleFunc("GET /api/accounts", s.handleAccounts)
-	m.HandleFunc("POST /api/accounts", s.handleAccounts)
 	m.HandleFunc("POST /api/chat/folder", s.handleFileChat)
 	m.HandleFunc("GET /api/folder/preview", s.handlePreview)
 	m.HandleFunc("GET /api/projects", s.handleProjects)

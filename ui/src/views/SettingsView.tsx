@@ -1,7 +1,6 @@
 import { ChatGPTSettings } from '../components/ChatGPT';
 import { Connections } from '../components/Connections';
 import { ModelSheet } from '../components/ModelPicker';
-import { Accounts } from '../components/Accounts';
 import { activeAgents, agentHint, isAgent } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { useState } from 'react';
@@ -520,10 +519,6 @@ export function SettingsView({
             <PhoneSettings state={state} save={save} />
             <NotificationSettings state={state} save={save} />
             <Connections state={state} />
-            <details>
-              <summary className="cursor-pointer px-1 text-sm text-soft">Local calendar and mail</summary>
-              <Accounts />
-            </details>
             <VoiceSettings state={state} save={save} />
           </>
         ) : (

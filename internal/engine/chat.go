@@ -64,9 +64,10 @@ type chatTurn struct {
 	more chan struct{}
 }
 
-// quietTool hides bookkeeping that has its own display or none.
+// quietTool hides bookkeeping that has its own display or none. skill_read
+// is only in older chats.
 func quietTool(name string) bool {
-	return name == "skill_read" || name == "suggest_save" || name == "remember" || name == "follow_up" || name == "stay_quiet"
+	return name == "skill_read" || name == "remember" || name == "follow_up" || name == "stay_quiet"
 }
 
 // activityFor says what a tool is doing in words a person would use.
@@ -854,7 +855,7 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 			}
 		} else if msg.Text != "" {
 			row := ChatMessage{ID: msg.ID, Role: msg.Role, Body: msg.Text, CreatedAt: at, Model: msg.Model}
-			if msg.Suggestion != nil && e.suggestionCurrent(*msg.Suggestion) {
+			if e.offered(msg.Suggestion) {
 				row.Suggestion = msg.Suggestion
 			}
 			out = append(out, row)

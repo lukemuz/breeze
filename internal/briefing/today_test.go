@@ -19,7 +19,7 @@ func TestTodayShowsNewsFromChats(t *testing.T) {
 	s := Open(t.TempDir())
 	now := time.Date(2026, 1, 15, 22, 0, 0, 0, time.FixedZone("local", -5*3600))
 	chat := Chat{ID: "c", Title: "Flights", Preview: "Price dropped", Updated: now, Told: now.UTC()}
-	rows := func(at time.Time) []Item { return selected(s.Build(at, nil, []Chat{chat}, nil, nil, nil, nil)) }
+	rows := func(at time.Time) []Item { return selected(s.Build(at, nil, []Chat{chat}, nil, nil, nil)) }
 	got := rows(now)
 	if len(got) != 1 || got[0].Section != "news" || got[0].Detail != "Price dropped" || got[0].Chat != "c" {
 		t.Fatal(got)
@@ -42,21 +42,5 @@ func TestTodayShowsNewsFromChats(t *testing.T) {
 	chat.Trouble = "Could not open the site"
 	if got = rows(tomorrow); len(got) != 2 || got[0].Section != "health" || got[0].Detail != chat.Trouble {
 		t.Fatal(got)
-	}
-	items := []Item{
-		{Kind: "meeting", At: now.UTC()}, {Kind: "meeting", At: tomorrow}, {Kind: "possible"},
-		{Kind: "follow", Due: "2026-01-15"}, {Kind: "follow", Due: "2026-01-16"},
-	}
-	agenda, later := 0, 0
-	for _, it := range s.Build(now, nil, nil, nil, nil, nil, items).Items {
-		switch it.Section {
-		case "agenda":
-			agenda++
-		case "later":
-			later++
-		}
-	}
-	if agenda != 2 || later != 3 {
-		t.Fatalf("agenda %d later %d", agenda, later)
 	}
 }

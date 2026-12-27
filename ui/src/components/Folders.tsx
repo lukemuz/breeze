@@ -188,7 +188,7 @@ export function FolderTree({ nav, onNew }: { nav: FolderNav; onNew: () => void }
 }
 
 export type FileView = { path: string; folder: string; data: Preview };
-export function Directory({ nav, open }: { nav: FolderNav; open: (file: FileView) => void }) {
+function Directory({ nav, open }: { nav: FolderNav; open: (file: FileView) => void }) {
   const { client, notify } = useWorkspace();
   const folder = nav.current;
   const [working, setWorking] = useState(false);

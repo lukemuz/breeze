@@ -43,12 +43,8 @@ func (e *Engine) ChatNotes(ctx context.Context, session string) []NoteRef {
 	return out
 }
 
-// noteContext gives the model the current text of attached notes, then of
+// liveNotes gives the model the current text of attached notes, then of
 // notes marked for every chat, within budget characters.
-func (e *Engine) noteContext(attached []string, budget int) string {
-	text, _ := e.liveNotes(&chatTurn{sources: map[string]string{}}, attached, budget)
-	return text
-}
 func (e *Engine) liveNotes(turn *chatTurn, attached []string, budget int) (string, error) {
 	var b strings.Builder
 	var problem error

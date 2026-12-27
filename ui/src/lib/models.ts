@@ -46,7 +46,7 @@ export function priceLabel(m: ModelOption): string {
   return `${usd(m.input_price)} in · ${usd(m.output_price)} out per 1M tokens`;
 }
 
-export interface ModelGroup {
+interface ModelGroup {
   title: string;
   items: ModelOption[];
 }

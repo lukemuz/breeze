@@ -22,9 +22,6 @@ import (
 type Item struct {
 	// Section is empty for history that doesn't belong in the daily briefing.
 	Section  string     `json:"section,omitempty"`
-	AllDay   bool       `json:"all_day,omitempty"`
-	Message  string     `json:"message,omitempty"`
-	Account  string     `json:"account,omitempty"`
 	ID       string     `json:"id"`
 	Kind     string     `json:"kind"`
 	Title    string     `json:"title"`
@@ -35,7 +32,6 @@ type Item struct {
 	Line     int        `json:"line"`
 	Revision string     `json:"revision,omitempty"`
 	Due      string     `json:"due,omitempty"`
-	Source   string     `json:"source,omitempty"`
 	Review   string     `json:"review,omitempty"`
 	Until    *time.Time `json:"until,omitempty"`
 }
@@ -131,7 +127,7 @@ func (s *Store) Set(id, action string, now time.Time) error {
 	return nil
 }
 
-func (s *Store) Build(now time.Time, notes []notebook.Note, chats []Chat, updates []inbox.Item, pending []approvals.Item, problems map[string]string, extra []Item) Report {
+func (s *Store) Build(now time.Time, notes []notebook.Note, chats []Chat, updates []inbox.Item, pending []approvals.Item, problems map[string]string) Report {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := Report{AsOf: now, Day: now.Format("2006-01-02"), Items: []Item{}}
@@ -141,16 +137,6 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, chats []Chat, update
 			it.Section = "needs"
 		case "task":
 			it.Section = "agenda"
-		case "meeting":
-			it.Section = "later"
-			if it.At.In(now.Location()).Format(time.DateOnly) <= r.Day {
-				it.Section = "agenda"
-			}
-		case "follow", "possible":
-			it.Section = "later"
-			if it.Due != "" && it.Due <= r.Day {
-				it.Section = "agenda"
-			}
 		case "warning":
 			it.Section = "health"
 		}
@@ -213,14 +199,8 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, chats []Chat, update
 		}
 		add(it)
 	}
-	for _, it := range extra {
-		add(it)
-	}
 	sort.SliceStable(r.Items, func(i, j int) bool {
 		a, b := r.Items[i], r.Items[j]
-		if a.Kind == "meeting" && b.Kind == "meeting" && !a.At.Equal(b.At) {
-			return a.At.Before(b.At)
-		}
 		if a.Kind == b.Kind && a.Due != b.Due {
 			return a.Due < b.Due
 		}

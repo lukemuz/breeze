@@ -6,13 +6,13 @@ const KEY = 'breeze.theme';
 const changed = new EventTarget();
 const light = window.matchMedia('(prefers-color-scheme: light)');
 
-export function theme(): Theme {
+function theme(): Theme {
   const saved = localStorage.getItem(KEY);
   return saved === 'light' || saved === 'dark' ? saved : 'system';
 }
 
 /** What the setting means on this device right now. */
-export function shownTheme(): 'light' | 'dark' {
+function shownTheme(): 'light' | 'dark' {
   const chosen = theme();
   return chosen === 'system' ? (light.matches ? 'light' : 'dark') : chosen;
 }

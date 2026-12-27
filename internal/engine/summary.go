@@ -132,7 +132,7 @@ func (e *Engine) SummaryFor(rep briefing.Report) Summary {
 }
 
 func (e *Engine) GenerateSummary(ctx context.Context, refresh bool) {
-	rep := e.briefingReport(time.Now(), false)
+	rep := e.BriefingReport(time.Now())
 	req, _ := e.summaryRequest(rep)
 	if req.key == "" {
 		return

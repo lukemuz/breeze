@@ -11,7 +11,7 @@ func TestSnoozeAndOverdue(t *testing.T) {
 	dir := t.TempDir()
 	s := Open(dir)
 	notes := []notebook.Note{{ID: "daily", Tasks: []notebook.Task{{Text: "Call", Due: "2026-12-17"}, {Text: "Call", Due: "2026-12-17", Line: 1}}}}
-	items := func(at time.Time) []Item { return s.Build(at, notes, nil, nil, nil, nil, nil).Items }
+	items := func(at time.Time) []Item { return s.Build(at, notes, nil, nil, nil, nil).Items }
 	if len(items(now)) != 2 {
 		t.Fatal("lost duplicate task")
 	}

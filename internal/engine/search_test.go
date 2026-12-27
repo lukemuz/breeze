@@ -2,12 +2,10 @@ package engine
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/luft"
 )
 
@@ -98,21 +96,14 @@ func TestSearchGeneralConversations(t *testing.T) {
 	}
 }
 
-func TestOptionalSuggestions(t *testing.T) {
+func TestOfferedMemories(t *testing.T) {
 	e := newTestEngine(t)
 	ctx := t.Context()
-	offer := func(in Suggestion) *Suggestion {
+	offer := func(text string) *Suggestion {
 		t.Helper()
-		data, _ := json.Marshal(in)
 		// A fact found while reading outside sources is offered, not saved.
-		name, first := "suggest_save", "conversation_search"
-		if in.Kind == "memory" {
-			name, first = "remember", "web_fetch"
-		}
 		e.SetCustomProvider(&scriptedProvider{turns: []luft.ProviderResponse{
-			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: first, ID: "f", Input: []byte(`{}`)}}},
-			{StopReason: "tool_use", Content: []luft.ContentBlock{{Type: luft.TypeToolUse, Name: name, ID: "s", Input: data}}},
-			{StopReason: "end_turn", Content: []luft.ContentBlock{{Type: luft.TypeText, Text: "Here is a reply."}}},
+			call("web_fetch", "f", map[string]string{}), call("remember", "s", map[string]string{"text": text}), say("Here is a reply."),
 		}})
 		if _, err := e.SendMessage(ctx, MainSession, "A new fact"); err != nil {
 			t.Fatal(err)
@@ -123,8 +114,7 @@ func TestOptionalSuggestions(t *testing.T) {
 		}
 		return msgs[len(msgs)-1].Suggestion
 	}
-	preference := Suggestion{Kind: "memory", Text: "Prefers rail travel"}
-	s := offer(preference)
+	s := offer("Prefers rail travel")
 	if s == nil || strings.Contains(aboutMe(t, e), s.Text) {
 		t.Fatal("missing or automatically saved", s)
 	}
@@ -134,51 +124,16 @@ func TestOptionalSuggestions(t *testing.T) {
 	if err := e.ResolveSuggestion(ctx, MainSession, s.ID, s.Text, true); err == nil {
 		t.Fatal("dismissal replay")
 	}
-	if repeat := offer(preference); repeat != nil {
+	if offer("Prefers rail travel") != nil {
 		t.Fatal("repeated dismissed suggestion")
 	}
-	s = offer(Suggestion{Kind: "memory", Text: "Prefers aisle seats"})
-	if s == nil {
-		t.Fatal("missing profile suggestion")
+	if s = offer("Prefers aisle seats"); s == nil {
+		t.Fatal("missing suggestion")
 	}
 	if err := e.ResolveSuggestion(ctx, MainSession, s.ID, "Prefers window seats", true); err != nil {
 		t.Fatal(err)
 	}
 	if body := aboutMe(t, e); !strings.Contains(body, "window seats") || strings.Contains(body, "aisle seats") {
 		t.Fatal(body)
-	}
-	s = offer(Suggestion{Kind: "note", Title: "Travel plan", Project: "Travel", Text: "Decided to travel by rail."})
-	if s == nil {
-		t.Fatal("missing note suggestion")
-	}
-	// About me is the only note so far.
-	if notes, _ := e.Notebook.List(); len(notes) != 1 {
-		t.Fatal("saved without approval")
-	}
-	if err := e.ResolveSuggestion(ctx, MainSession, s.ID, s.Text, true); err != nil {
-		t.Fatal(err)
-	}
-	notes, _ := e.Notebook.List()
-	notes = slices.DeleteFunc(notes, func(n notebook.Note) bool { return n.ID == e.Memory.ID() })
-	if len(notes) != 1 || notes[0].Access != "general" || notes[0].Project != "" {
-		t.Fatal(notes)
-	}
-	n := notes[0]
-	if _, err := e.Conversation(ctx, n.SourceChat); err != nil {
-		t.Fatal(err)
-	}
-	s = offer(Suggestion{Kind: "note", NoteID: n.ID, Text: "Travel after June."})
-	if s == nil {
-		t.Fatal("missing append")
-	}
-	n.Access = "private"
-	if _, err := e.Notebook.Save(n); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.ResolveSuggestion(ctx, MainSession, s.ID, s.Text, true); err != notebook.ErrConflict {
-		t.Fatal(err)
-	}
-	if s := offer(Suggestion{Kind: "note", NoteID: n.ID, Text: "another append"}); s != nil {
-		t.Fatal("offered change to private note")
 	}
 }

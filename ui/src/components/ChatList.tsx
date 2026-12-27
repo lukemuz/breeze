@@ -8,7 +8,7 @@ import { FolderTree, type FolderNav } from './Folders';
 import { ChatArchives } from './ChatArchives';
 import { Menu } from './Menu';
 
-export interface ChatListProps {
+interface ChatListProps {
   threads: ChatThread[];
   active: string;
   onOpen: (id: string) => void;

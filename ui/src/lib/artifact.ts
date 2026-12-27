@@ -4,7 +4,7 @@
 // out is this postMessage bridge, which is scoped to the artifact's own data
 // and host-approved task and memory access.
 
-export const ARTIFACT_CSP = [
+const ARTIFACT_CSP = [
   "default-src 'none'",
   "script-src 'unsafe-inline'",
   "style-src 'unsafe-inline'",

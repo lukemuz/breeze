@@ -27,7 +27,7 @@ func TestScopedAccessAndAsyncChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(e.chatPrompt(), n.Body) {
+	if strings.Contains(e.chatPromptFor(e.Settings.Get()), n.Body) {
 		t.Fatal("unauthorized context")
 	}
 	if e.apartFromData(filepath.Dir(e.DataDir)) || e.apartFromData(filepath.Join(e.DataDir, "notebook")) || !e.apartFromData(t.TempDir()) {

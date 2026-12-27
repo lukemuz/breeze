@@ -123,7 +123,7 @@ func TestWebSearchRouting(t *testing.T) {
 			t.Errorf("%s with exa: %q", provider, got)
 		}
 		set(func(s *config.Settings) { s.Search.Mode = config.SearchOff })
-		if got := route(); got != "" || !strings.Contains(e.chatPrompt(), "Web search is off") {
+		if got := route(); got != "" || !strings.Contains(e.chatPromptFor(e.Settings.Get()), "Web search is off") {
 			t.Errorf("%s off: %q", provider, got)
 		}
 	}
@@ -217,7 +217,7 @@ func TestNotesInChat(t *testing.T) {
 	if err := e.SetChatNotes(ctx, MainSession, nil); err != nil || len(e.ChatNotes(ctx, MainSession)) != 0 {
 		t.Fatal(err)
 	}
-	if got := e.noteContext(nil, 5); !strings.Contains(got, "\nNever\n[This note is longer") {
+	if got, _ := e.liveNotes(&chatTurn{sources: map[string]string{}}, nil, 5); !strings.Contains(got, "\nNever\n[This note is longer") {
 		t.Fatal(got)
 	}
 }

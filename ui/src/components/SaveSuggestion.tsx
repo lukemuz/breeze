@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bookmark, Pin } from 'lucide-react';
+import { Pin } from 'lucide-react';
 import type { SaveSuggestion as Offer } from '../lib/api';
 import { useWorkspace } from '../lib/workspace';
 import { errorMessage } from '../lib/format';
@@ -11,18 +11,13 @@ export function SaveSuggestion({ offer }: { offer: Offer }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const memory = offer.kind === 'memory';
-  const Icon = memory ? Pin : Bookmark;
   const resolve = async (save: boolean) => {
     if (!w.state || busy) return;
     setBusy(true);
     try {
       await w.client.resolveSuggestion(w.state.session_id, offer.id, save, text);
       setDone(true);
-      if (save) {
-        if (!memory) void w.reload();
-        w.notify(memory ? 'Added to About me' : 'Note saved');
-      }
+      if (save) w.notify('Added to About me');
     } catch (error) {
       w.notify(errorMessage(error, 'Could not update suggestion'));
     } finally {
@@ -34,19 +29,19 @@ export function SaveSuggestion({ offer }: { offer: Offer }) {
   return (
     <aside aria-label="Save suggestion" className="mt-4 space-y-2 rounded-xl border border-line bg-hover p-3 text-sm">
       <div className="flex items-center gap-2 font-medium break-words text-ink">
-        <Icon className="size-4 shrink-0 text-dim" />
-        {memory ? 'Remember this about you?' : (offer.note_id ? 'Add to ' : 'Save note · ') + offer.title}
+        <Pin className="size-4 shrink-0 text-dim" />
+        Remember this about you?
       </div>
       {editing ? (
         <textarea autoFocus aria-label="Edit suggestion" value={text} disabled={busy} rows={3}
           className={inputClass} onChange={(e) => setText(e.target.value)} />
       ) : <p className="whitespace-pre-wrap break-words text-soft">{text}</p>}
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <span className="mr-auto w-full break-words text-dim sm:w-auto">{memory ? 'About me · Every chat knows this' : [offer.project, 'Chats can look this up'].filter(Boolean).join(' · ')}</span>
+        <span className="mr-auto w-full break-words text-dim sm:w-auto">About me · Every chat knows this</span>
         <button disabled={busy} onClick={() => void resolve(false)} className="ml-auto text-dim hover:text-strong">Dismiss</button>
         {!editing && <button disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
         <button disabled={busy || !text.trim()} onClick={() => void resolve(true)} className="font-medium text-ink">
-          {memory ? 'Remember' : offer.note_id ? 'Append' : 'Save note'}
+          Remember
         </button>
       </div>
     </aside>

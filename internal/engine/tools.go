@@ -32,9 +32,8 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	}
 	bindings = append(bindings, e.libraryBindings(sessionID)...)
 	bindings = append(bindings, e.briefingBinding(sessionID))
-	bindings = append(bindings, e.noteSaveBinding(sessionID), e.conversationBinding(sessionID), e.suggestionBinding(sessionID))
+	bindings = append(bindings, e.noteSaveBinding(sessionID), e.conversationBinding(sessionID))
 	bindings = append(bindings, e.chatMCP(sessionID, s, selected)...)
-	bindings = append(bindings, e.skillBinding())
 	bindings = append(bindings, e.followBinding(sessionID, s))
 	bindings = append(bindings, e.artifactBindings(sessionID)...)
 	bindings = append(bindings, e.fileBindings(sessionID, folder)...)

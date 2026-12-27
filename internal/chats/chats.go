@@ -180,15 +180,12 @@ type Saved struct {
 	Undone bool   `json:"undone,omitempty"`
 }
 
-// Suggestion is an optional save offered under a reply.
+// Suggestion offers to remember something, under a reply. Kind is always
+// "memory". Older chats may hold other kinds, which are no longer shown.
 type Suggestion struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
-	Title    string `json:"title,omitempty"`
-	Project  string `json:"project,omitempty"`
-	NoteID   string `json:"note_id,omitempty"`
 	Replaces string `json:"replaces,omitempty"`
-	Revision string `json:"revision,omitempty"`
 	Text     string `json:"text"`
 }
 
@@ -706,45 +703,4 @@ func (s *Store) lines(ctx context.Context, head string) ([]Line, error) {
 		out = append(out, l)
 	}
 	return out, rows.Err()
-}
-
-// Imported is a chat from the old one-file-per-chat format. Messages name
-// their own parents, and Head ends the version to show.
-type Imported struct {
-	Chat
-	Messages []Message
-}
-
-// Import adds chats in one step. The database remembers that it is done, so a
-// second call does nothing.
-func (s *Store) Import(ctx context.Context, all []Imported) error {
-	return s.tx(ctx, func(q queryer) error {
-		done, err := imported(ctx, q)
-		if err != nil || done {
-			return err
-		}
-		for _, c := range all {
-			if err := create(ctx, q, c.Chat); err != nil {
-				return err
-			}
-			for i := range c.Messages {
-				if err := s.insert(ctx, q, c.ID, &c.Messages[i]); err != nil {
-					return err
-				}
-			}
-			if err := show(ctx, q, c.ID, c.Head, time.Time{}); err != nil {
-				return err
-			}
-		}
-		_, err = q.ExecContext(ctx, "PRAGMA user_version = 1")
-		return err
-	})
-}
-
-func (s *Store) Imported(ctx context.Context) (bool, error) { return imported(ctx, s.db) }
-
-func imported(ctx context.Context, q queryer) (bool, error) {
-	var v int
-	err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v)
-	return v > 0, err
 }

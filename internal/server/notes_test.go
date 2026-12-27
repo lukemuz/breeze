@@ -44,7 +44,7 @@ func TestNotesAndTasks(t *testing.T) {
 		}
 	}
 	call("/api/notes", nil, 401, nil)
-	for _, route := range []string{"/api/accounts", "/api/projects", "/api/briefing"} {
+	for _, route := range []string{"/api/projects", "/api/briefing"} {
 		call(route, nil, 401, nil)
 	}
 	var note notebook.Note

@@ -12,21 +12,10 @@ import (
 
 // BriefingReport builds the complete local Today report from all stores.
 func (e *Engine) BriefingReport(now time.Time) briefing.Report {
-	return e.briefingReport(now, true)
-}
-
-func (e *Engine) briefingReport(now time.Time, includeAccounts bool) briefing.Report {
 	problems := map[string]string{}
 	notes, err := e.Notebook.List()
 	if err != nil {
 		problems["notebook"] = "Cannot check deadlines. " + err.Error()
-	}
-	var extra []briefing.Item
-	if includeAccounts {
-		extra, err = e.Agenda.Brief(now)
-		if err != nil {
-			problems["accounts"] = err.Error()
-		}
 	}
 	var active []briefing.Chat
 	list, err := e.Chats.List(context.Background(), false)
@@ -48,7 +37,7 @@ func (e *Engine) briefingReport(now time.Time, includeAccounts bool) briefing.Re
 		}
 		active = append(active, b)
 	}
-	return e.Briefing.Build(now, notes, active, e.Inbox.Active(), e.Approvals.ListPending(), problems, extra)
+	return e.Briefing.Build(now, notes, active, e.Inbox.Active(), e.Approvals.ListPending(), problems)
 }
 
 type chatBriefingItem struct {
@@ -72,9 +61,9 @@ type chatBriefingResult struct {
 }
 
 // briefingBinding gives Main Chat a strictly filtered view of Today.
-// Private notes and local calendar/mail accounts are never
-// disclosed to the model; only opaque counts are returned so the assistant
-// can point the user to Today when private items need attention.
+// Private notes are never disclosed to the model; only opaque counts are
+// returned so the assistant can point the user to Today when private items
+// need attention.
 func (e *Engine) briefingBinding(session string) luft.ToolBinding {
 	type in struct {
 		IncludeReviewed bool `json:"include_reviewed"`
@@ -121,7 +110,7 @@ func (e *Engine) sharedBriefing(rep briefing.Report, includeReviewed bool) chatB
 		Items: []chatBriefingItem{},
 	}
 	for _, it := range rep.Items {
-		if it.Section == "" || it.Section == "later" || !includeReviewed && it.Review != "" {
+		if it.Section == "" || !includeReviewed && it.Review != "" {
 			continue
 		}
 		switch it.Kind {
@@ -153,7 +142,7 @@ func (e *Engine) sharedBriefing(rep briefing.Report, includeReviewed bool) chatB
 				Kind: it.Kind, Title: it.Title, Detail: oneLine(it.Detail, 300), At: it.At, Chat: it.Chat, Review: it.Review,
 			})
 		default:
-			// Local calendar/mail accounts, approvals and warnings stay private.
+			// Approvals and warnings stay private.
 			out.HiddenCount++
 			if it.Kind == "decision" {
 				out.HiddenDecisions++

@@ -138,7 +138,7 @@ Everything Breeze remembers is a note: decisions, lists, plans, tasks and **Abou
 
 **About me** is a note set to **In every chat**. Breeze adds to it as you talk and shows **Remembered** with an **Undo**. Edit it like any other note.
 
-**Tasks** are checkboxes in notes, such as `- [ ] Call the movers @2027-04-02`. They show up in Today, **Library → Tasks** and the chat, and ticking one anywhere changes the note.
+**Tasks** are checkboxes in notes, such as `- [ ] Call the movers @2027-04-02`. They show up in Today, **Library → Tasks** and the chat, and ticking one anywhere changes the note. To import a calendar file as tasks, or export a week of tasks, use **Library → Tasks → Week view**.
 
 A chat in a folder finds only that folder's notes, chats and artifacts, plus notes in the Library root set to **In every chat**. A chat outside any folder can find all of them.
 
@@ -188,14 +188,10 @@ Show task text with `textContent`. Breeze sets `data-theme` to `light` or `dark`
 
 ## Today
 
-Today gathers what waits for your approval, the day's meetings and tasks, chats with news and checks that failed. Expand an item to act on it, snooze it or mark it reviewed. All of this works without a model.
+Today gathers what waits for your approval, the day's tasks, chats with news and checks that failed. Expand an item to act on it, snooze it or mark it reviewed. All of this works without a model.
 
-**Settings → Model → Generate a daily briefing for Today** adds a short written summary. It sends your shared tasks and chat news to the model, but not private notes or local mail and calendar details.
+**Settings → Model → Generate a daily briefing for Today** adds a short written summary. It sends your shared tasks and chat news to the model, but not private notes.
 
 For a report from your accounts, [connect them](connectors.md) and ask in Chat:
 
 > Every morning at 8, check Gmail and Google Calendar. Tell me what needs a reply before noon, what to prepare for and what you couldn't check.
-
-## Your own instructions
-
-Breeze follows short [Markdown guides](../internal/engine/skills) for `briefing`, `decisions`, `inbox`, `meetings`, `research`, `shopping` and `travel`. To change one, put your version in `~/.breeze/skills/` under the same name, for example `travel.md`. Delete it to go back to the original. A guide can't give Breeze access to anything.
