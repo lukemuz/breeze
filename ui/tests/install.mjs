@@ -116,6 +116,9 @@ try {
     assert.equal((await response).status(), 200);
     assert.match(await fs.readFile(home + '/opened', 'utf8'), expected);
   };
+  // The first launch is in the unified layout, which tests/calm.mjs covers. The rest is about the classic one.
+  await button('Settings').click();
+  await button('Switch to classic layout').click();
   await page.locator('header').getByRole('button', { name: 'Library' }).click();
   await reveal('Open in file manager', /\/Documents\/Breeze$/);
   await page.getByRole('main').getByRole('button', { name: 'Add existing folder' }).click();
