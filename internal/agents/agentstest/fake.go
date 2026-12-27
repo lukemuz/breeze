@@ -3,6 +3,8 @@
 //
 //	edit <path> <text>   ask, then write the file
 //	run <command>        ask, then report the command without running it
+//	try <command>        the same, but ask only in a mode that asks
+//	think                work until Breeze changes when to ask
 //	tool <name> <json>   call one of Breeze's tools
 //	hear                 work until the user says something else
 //	late                 the same, but finish the reply before reading it
@@ -38,7 +40,9 @@ type Run struct {
 	Reads     []string
 	Tools     []string
 	Decisions []bool
-	Leaked    []string
+	// Ran are the commands of try that went ahead.
+	Ran    []string
+	Leaked []string
 }
 
 // Main turns the test binary into an agent when an installed script asks for
@@ -116,6 +120,14 @@ type fake struct {
 	// hear waits for a message during a step and returns it.
 	hear func() string
 	late object
+	// auto is set in a mode that does not ask about commands. free is a step
+	// it then takes by itself.
+	auto, free bool
+	// think waits for Breeze to change that. An agent that has to stop for it
+	// keeps the rest of its work for the next turn.
+	think   func()
+	stopped bool
+	rest    []string
 }
 
 func (f *fake) save() {
@@ -196,8 +208,18 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 	if !ok {
 		message = f.log.Prompt
 	}
+	// After a move to another folder it goes on behind the last work_in.
+	message, record, _ := strings.Cut(message, "\nYou already began to answer")
 	answer := f.kind + " answer"
-	for line := range strings.SplitSeq(message, "\n") {
+	lines := strings.Split(message, "\n")
+	for range strings.Count(record, "tool call work_in:") {
+		at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "tool work_in") })
+		lines = lines[at+1:]
+	}
+	if f.rest != nil {
+		lines, f.rest = f.rest, nil
+	}
+	for i, line := range lines {
 		verb, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
 		f.calls++
 		id := fmt.Sprintf("call-%d", f.calls)
@@ -214,6 +236,24 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 				_ = os.WriteFile(subject, []byte(text+"\n"), 0600)
 			}
 			report(id, verb, subject, text, ok)
+		case "try":
+			f.free = f.auto
+			ok := ask(id, "run", rest, "")
+			f.free = false
+			if f.stopped {
+				f.rest = lines[i:]
+				return ""
+			}
+			if ok {
+				f.log.Ran = append(f.log.Ran, rest)
+			}
+			report(id, "run", rest, "", ok)
+		case "think":
+			f.think()
+			if f.stopped {
+				f.rest = lines[i+1:]
+				return ""
+			}
 		case "tool":
 			name, args, _ := strings.Cut(rest, " ")
 			// Antigravity reports these like any other step and asks first.
@@ -250,6 +290,13 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 
 func (f *fake) claude() {
 	f.log.Mode, f.log.Resumed = f.flag("--permission-mode"), f.flag("--resume")
+	f.auto = f.log.Mode == "auto"
+	f.think = func() {
+		if m := f.read(); str(m, "request", "subtype") == "set_permission_mode" {
+			f.auto = str(m, "request", "mode") == "auto"
+			f.send(object{"type": "control_response", "response": object{"subtype": "success", "request_id": m["request_id"]}})
+		}
+	}
 	if path := f.flag("--mcp-config"); path != "" {
 		var cfg object
 		b, _ := os.ReadFile(path)
@@ -298,8 +345,16 @@ func (f *fake) claude() {
 			name, input = "Bash", object{"command": subject}
 		}
 		say("assistant", object{"type": "tool_use", "id": id, "name": name, "input": input})
+		if f.free {
+			return true
+		}
 		f.send(object{"type": "control_request", "request_id": "r-" + id, "request": object{"subtype": "can_use_tool", "tool_name": name, "tool_use_id": id, "input": input}})
-		return str(f.read(), "response", "response", "behavior") == "allow"
+		m := f.read()
+		for str(m, "type") == "control_request" {
+			f.auto = str(m, "request", "mode") == "auto"
+			m = f.read()
+		}
+		return str(m, "response", "response", "behavior") == "allow"
 	}, func(id, _, _, _ string, ok bool) {
 		say("user", object{"type": "tool_result", "tool_use_id": id, "content": "result of " + id, "is_error": !ok})
 	})
@@ -338,6 +393,7 @@ func (f *fake) codex() {
 		case "thread/start", "thread/resume":
 			f.log.Resumed = str(m, "params", "threadId")
 			f.log.Mode = str(m, "params", "approvalPolicy") + " " + str(m, "params", "sandbox")
+			f.auto = str(m, "params", "approvalPolicy") == "on-request"
 			profile := str(m, "params", "config", "default_permissions")
 			files, _ := at(m, "params", "config", "permissions", profile, "filesystem").(object)
 			f.log.Reads = slices.Sorted(maps.Keys(files))
@@ -351,6 +407,7 @@ func (f *fake) codex() {
 				}
 				f.log.Prompt += str(b, "text")
 			}
+			f.auto = str(m, "params", "approvalPolicy") == "on-request"
 			reply(object{"turn": object{"id": "t"}})
 			note := func(method string, params object) { f.send(object{"method": method, "params": params}) }
 			text := func(s string) {
@@ -381,18 +438,35 @@ func (f *fake) codex() {
 				defer note("item/completed", object{"item": slow})
 				return steer(f.read(), true)
 			}
+			f.think = func() {
+				m := f.read()
+				f.stopped = str(m, "method") == "turn/interrupt" && str(m, "params", "turnId") == "t"
+				f.send(object{"id": m["id"], "result": object{}})
+			}
 			text("Looking.")
 			answer := f.act(func(id, kind, subject, body string) bool {
 				note("item/started", object{"item": item(id, kind, subject, body, "inProgress")})
+				if f.free {
+					return true
+				}
 				method, params := "item/fileChange/requestApproval", object{"itemId": id}
 				if kind == "run" {
 					method, params["command"] = "item/commandExecution/requestApproval", "/usr/bin/bash -lc '"+subject+"'"
 				}
 				f.send(object{"id": 900, "method": method, "params": params})
-				return str(f.read(), "result", "decision") == "accept"
+				decision := str(f.read(), "result", "decision")
+				if f.stopped = decision == "cancel"; f.stopped {
+					note("item/completed", object{"item": item(id, kind, subject, body, "declined")})
+				}
+				return decision == "accept"
 			}, func(id, kind, subject, body string, ok bool) {
 				note("item/completed", object{"item": item(id, kind, subject, body, map[bool]string{true: "completed", false: "declined"}[ok])})
 			})
+			if f.stopped {
+				f.stopped = false
+				note("turn/completed", object{"turn": object{"status": "interrupted"}})
+				continue
+			}
 			if answer == "" {
 				note("turn/completed", object{"turn": object{"status": "failed", "error": object{"message": "usage limit reached"}}})
 				continue
@@ -432,6 +506,7 @@ func (f *fake) acp() {
 			reply(object{"sessionId": "session-agy"})
 		case "session/set_mode":
 			f.log.Mode = str(m, "params", "modeId")
+			f.auto = f.log.Mode == "auto"
 			reply(object{})
 		case "session/set_model":
 			f.log.Args = append(f.log.Args, "--model", str(m, "params", "modelId"))
@@ -448,6 +523,7 @@ func (f *fake) acp() {
 			text := func(s string) {
 				update(object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": s}})
 			}
+			f.think = func() { f.stopped = str(f.read(), "method") == "session/cancel" }
 			text("Looking.")
 			answer := f.act(func(id, kind, subject, body string) bool {
 				call := object{"toolCallId": id, "title": subject, "kind": "edit", "status": "pending"}
@@ -465,11 +541,24 @@ func (f *fake) acp() {
 					u[k] = v
 				}
 				update(u)
+				if f.free {
+					return true
+				}
 				f.send(object{"id": 900, "method": "session/request_permission", "params": object{"toolCall": object{"toolCallId": id}, "options": []object{{"kind": "allow_once", "optionId": "yes"}, {"kind": "reject_once", "optionId": "no"}}}})
-				return str(f.read(), "result", "outcome", "optionId") == "yes"
+				m := f.read()
+				if f.stopped = str(m, "method") == "session/cancel"; f.stopped {
+					m = f.read()
+					update(object{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed"})
+				}
+				return str(m, "result", "outcome", "optionId") == "yes"
 			}, func(id, _, _, _ string, ok bool) {
 				update(object{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": map[bool]string{true: "completed", false: "failed"}[ok]})
 			})
+			if f.stopped {
+				f.stopped = false
+				reply(object{"stopReason": "cancelled"})
+				continue
+			}
 			if answer == "" {
 				reply(object{"stopReason": "refusal"})
 				continue

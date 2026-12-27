@@ -54,11 +54,21 @@ type Options struct {
 	Allowed []string `json:"allowed,omitempty"`
 	// Auto lets models change this chat's folder without asking.
 	Auto bool `json:"auto,omitempty"`
+	// Place is the linked folder this chat works in now, when that is not its
+	// own. Places holds every one the user let it work in.
+	Place  string            `json:"place,omitempty"`
+	Places map[string]Access `json:"places,omitempty"`
 	// Unread is set when Breeze adds something while the user is away.
 	Unread bool    `json:"unread,omitempty"`
 	Follow *Follow `json:"follow,omitempty"`
 	// Task is set when another chat started this one.
 	Task *Task `json:"task,omitempty"`
+}
+
+// Access is what models may do in one folder without asking.
+type Access struct {
+	Auto    bool     `json:"auto,omitempty"`
+	Allowed []string `json:"allowed,omitempty"`
 }
 
 // Task links a chat to the one that wants its result.
@@ -80,13 +90,15 @@ const (
 
 // Follow is something Breeze keeps doing in a chat on its own.
 type Follow struct {
-	Target  string             `json:"target,omitempty"`
-	Model   config.ModelChoice `json:"model,omitempty"`
-	Folder  string             `json:"folder,omitempty"`
-	Notes   []string           `json:"notes,omitempty"`
-	Allowed []string           `json:"allowed,omitempty"`
-	What    string             `json:"what"`
-	Since   time.Time          `json:"since"`
+	Target string             `json:"target,omitempty"`
+	Model  config.ModelChoice `json:"model,omitempty"`
+	Folder string             `json:"folder,omitempty"`
+	// Place is the linked folder it was started in.
+	Place   string    `json:"place,omitempty"`
+	Notes   []string  `json:"notes,omitempty"`
+	Allowed []string  `json:"allowed,omitempty"`
+	What    string    `json:"what"`
+	Since   time.Time `json:"since"`
 	// Next is when to look again. Zero waits for the user.
 	Next time.Time `json:"next,omitzero"`
 	// Again is the last requested time, such as "tomorrow 08:00" or "6h". It
@@ -168,6 +180,8 @@ type Saved struct {
 	Action string `json:"action"` // "Created", "Added to" or "Changed"
 	Target string `json:"target"`
 	Title  string `json:"title"`
+	// Folder is where a file changed. Older changes were in the chat's own.
+	Folder string `json:"folder,omitempty"`
 	// Surface is the part of an artifact that changed, "html" or "data".
 	Surface string `json:"surface,omitempty"`
 	// Before and After name the versions around the change. Before is empty

@@ -194,10 +194,10 @@ func (e *Engine) mergeCopy(ctx context.Context, c chats.Chat, root string, combi
 }
 
 // copyPrompt tells a model that it works in a copy, or what became of it.
-func (e *Engine) copyPrompt(session string) string {
+func (e *Engine) copyPrompt(session, place string) string {
 	c, err := e.chat(context.Background(), session)
 	switch {
-	case err != nil || c.Task == nil:
+	case err != nil || c.Task == nil || place != c.Folder:
 		return ""
 	case c.Task.Copy != "":
 		return "\nYou work in a separate copy of the project, because other work may be changing it at the same time. It started from the project's files, including changes that were not committed. Files that Git ignores may be missing here, such as settings or build output. Do not look for or change the original. Do not commit. The user reviews your changes and brings them into the project.\n"

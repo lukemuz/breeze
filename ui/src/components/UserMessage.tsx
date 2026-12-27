@@ -88,7 +88,7 @@ export function UserMessage({
             <summary>Sources used</summary>
             {named.map(({ key, rev, note }) => (
               <div key={key} className="mt-1">
-                {note?.title ?? (key.startsWith('file:') ? key.slice(5) : 'Document')}
+                {note?.title ?? (key.startsWith('file:') ? key.slice(5) : 'Note')}
                 {note && note.revision !== rev ? ' · Updated since' : ''}
               </div>
             ))}

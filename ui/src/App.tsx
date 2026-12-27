@@ -43,7 +43,7 @@ import { Using, useWork } from './components/Using';
 import { useDraft } from './lib/useDraft';
 import { prefix } from './lib/drafts';
 import { inChat, ownChats } from './lib/notes';
-import type { Project, Work } from './lib/api';
+import type { Lasting, Project, Work } from './lib/api';
 type Tab = 'tasks' | 'folder' | 'notes' | 'chat' | 'today' | 'ongoing' | 'artifacts' | 'settings';
 
 const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove', 'focus'] as const;
@@ -82,6 +82,11 @@ export default function App({ connection, setConnection }: { connection: Connect
   const setHere = useCallback((at: number) => setHereAt((old) => (at - old > 5000 ? at : old)), []);
 
   const reply = useMemo(createReply, [client, session]);
+  const messageBox = useRef<HTMLTextAreaElement>(null);
+  const [composing, compose] = useState(0);
+  useEffect(() => {
+    if (composing) messageBox.current?.focus();
+  }, [composing]);
   const [activity, setActivity] = useState('');
   const [busy, setBusy] = useState(false);
   const [busySince, setBusySince] = useState<number | null>(null);
@@ -116,8 +121,11 @@ export default function App({ connection, setConnection }: { connection: Connect
       current = false;
     };
   }, [client, folderRevision, book.notes.map((n) => n.project).join('\n')]);
+  // Opening a note can switch to its folder's chat. Going back undoes that.
+  const cameFrom = useRef('');
   const openChat = useCallback(
     (id: string) => {
+      cameFrom.current = '';
       setDrawer(false);
       setPanel(null);
       setFile(undefined);
@@ -209,6 +217,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           break;
         case 'notes_changed':
           void book.reload();
+          refreshState(); // One of them may be About me.
           break;
         case 'token':
           setBusy(true);
@@ -451,8 +460,33 @@ export default function App({ connection, setConnection }: { connection: Connect
   const focus = note && inChat(note) ? note : undefined;
   const liveFile = file?.folder === folder ? file : undefined;
   const workShown = shown && !!(note || liveFile);
-  const linked = folders.some((p) => p.name === folder && p.linked);
-  const work = useWork(state, book.notes, folder, focus, liveFile);
+  // A note that covers the chat is a screen of its own.
+  const beside = wide && alongside;
+  const screen = tab !== 'chat' ? tab : workShown && !beside ? 'note' : 'chat';
+  const goTo = (to: Tab | 'note') => {
+    if (to === 'chat' && cameFrom.current && cameFrom.current !== session) return openChat(cameFrom.current);
+    setTab(to === 'note' ? 'chat' : to);
+    if (!beside) show(to === 'note');
+  };
+  // The browser's Back button returns to the chat. One history entry on top of
+  // the chat's own is reused for every other screen.
+  useEffect(() => {
+    const record = () => {
+      if (history.state?.screen) history.replaceState({ screen }, '');
+      else if (screen !== 'chat') history.pushState({ screen }, '');
+    };
+    record();
+    const move = () => {
+      if (window.location.hash) return; // ConversationSearch opens these links.
+      // An open dialog may hold unsaved text, so stay on this screen.
+      if (document.querySelector('dialog[open]')) record();
+      else goTo(history.state?.screen ?? 'chat');
+    };
+    window.addEventListener('popstate', move);
+    return () => window.removeEventListener('popstate', move);
+  }, [screen, beside, session, openChat]);
+  const worksIn = thread?.place || (folders.some((p) => p.name === folder && p.linked) ? folder : '');
+  const work = useWork(state, book.notes, folder, worksIn, focus, liveFile);
   // A task's report arrives in the chat that started it, so that one counts.
   const unread = ownChats(threads, session).filter((t) => t.unread).length;
   // A chat counts as read once it is on screen and someone is there.
@@ -480,6 +514,23 @@ export default function App({ connection, setConnection }: { connection: Connect
       showToast(errorMessage(err, 'Could not start a new chat'));
     }
   };
+
+  /** What every New chat button does. It starts in the folder on screen. */
+  const startChat = async (where = current) => {
+    if (await newChat(where)) compose((n) => n + 1);
+  };
+  useEffect(() => {
+    const shortcut = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      // On a Mac, Ctrl+N moves the cursor down a line.
+      const held = /Mac|iP/.test(navigator.platform) ? e.metaKey : e.ctrlKey;
+      if (!held || e.altKey || key !== (e.shiftKey ? 'o' : 'n') || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      if (!e.repeat) void startChat();
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  });
 
   const removeChat = async (id: string, deletion?: { head: string; title: string }) => {
     if (deletion) {
@@ -515,11 +566,11 @@ export default function App({ connection, setConnection }: { connection: Connect
     }
   };
 
-  const resolveApproval = async (id: string, approved: boolean, edit?: string, always?: boolean) => {
+  const resolveApproval = async (id: string, approved: boolean, edit?: string, lasting?: Lasting) => {
     setApprovalBusy(true);
     await attempt(
-      () => client.resolveApproval(id, approved, edit, always),
-      always ? 'Allowed in this chat' : approved ? 'Approved' : 'Declined',
+      () => client.resolveApproval(id, approved, edit, lasting),
+      lasting === 'auto' ? 'Approve for me is on in this chat' : lasting ? 'Allowed in this chat' : approved ? 'Approved' : 'Declined',
     );
     setApprovalBusy(false);
   };
@@ -571,6 +622,16 @@ export default function App({ connection, setConnection }: { connection: Connect
     show(false);
     localStorage.removeItem(storage + 'target.' + session);
   };
+  // An empty chat stays the same chat, so it keeps its draft, files and model.
+  const unfile = async () => {
+    setSwitching(true);
+    if ((await attempt(() => client.fileChat(session, ''))) && activeSession.current === session) {
+      if (target || file) clearTarget();
+      await loadState();
+      compose((n) => n + 1);
+    }
+    setSwitching(false);
+  };
   const place = (id: string, noteID = '', nextFile?: FileView) => {
     openChat(id);
     setTarget(noteID);
@@ -588,6 +649,13 @@ export default function App({ connection, setConnection }: { connection: Connect
       (await newChat(where))
     );
   };
+  const visit = async (where: string, noteID = '', nextFile?: FileView) => {
+    const from = cameFrom.current || session;
+    const chat = await workingChat(where);
+    if (!chat) return;
+    place(chat, noteID, nextFile);
+    cameFrom.current = from;
+  };
   const openNote = async (id: string, where?: string) => {
     setDrawer(false);
     const n = book.notes.find((n) => n.id === id);
@@ -596,13 +664,9 @@ export default function App({ connection, setConnection }: { connection: Connect
       setTab('notes');
       return;
     }
-    const chat = await workingChat(n?.project ?? where ?? '');
-    if (chat) place(chat, id);
+    await visit(n?.project ?? where ?? '', id);
   };
-  const openFile = async (f: FileView) => {
-    const chat = await workingChat(f.folder);
-    if (chat) place(chat, '', f);
-  };
+  const openFile = (f: FileView) => visit(f.folder, '', f);
   useEffect(() => {
     if (tab === 'chat' && thread?.folder) localStorage.setItem(storage + 'folder.' + thread.folder, session);
   }, [tab, session, thread?.folder, storage]);
@@ -634,7 +698,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     },
     start: (name) => {
       setDrawer(false);
-      void newChat(name);
+      void startChat(name);
     },
     action: (kind) => {
       setDrawer(false);
@@ -699,7 +763,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     hasDraft: drafts.has,
     active: tab === 'chat' && !workShown ? session : '',
     onOpen: openChat,
-    onNew: () => void newChat(),
+    onNew: () => void startChat(),
     onRename: (id: string, title: string) => attempt(() => client.renameThread(id, title)),
     onArchive: (id: string) => void removeChat(id),
     onDelete: (id: string, head: string, title: string) => removeChat(id, { head, title }),
@@ -739,6 +803,15 @@ export default function App({ connection, setConnection }: { connection: Connect
               <Bars size={18} />
               {(attention > 0 || busyElsewhere) && <span className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
             </button>
+            {screen !== 'chat' && (
+              <button
+                onClick={() => goTo('chat')}
+                className="flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs whitespace-nowrap text-dim hover:bg-hover hover:text-ink lg:min-h-9"
+              >
+                <ArrowLeft size={16} />
+                Back to chat
+              </button>
+            )}
             <button className="hidden text-dim hover:text-ink lg:block" onClick={() => nav.folder('')}>
               Library
             </button>
@@ -788,31 +861,23 @@ export default function App({ connection, setConnection }: { connection: Connect
                     <PanelRight size={17} />
                   </button>
                 )}
-                <button
-                  aria-label={workShown ? 'Back to chat' : 'Open document'}
-                  onClick={toggleWork}
-                  className="flex items-center gap-1.5 rounded-lg p-2 text-xs text-soft hover:bg-hover"
-                >
-                  {workShown ? <MessageSquare size={17} /> : <FileText size={17} />}
-                  <span className="hidden sm:inline">{workShown ? 'Chat' : 'Document'}</span>
-                </button>
+                {screen !== 'note' && (
+                  <button
+                    aria-label={workShown ? 'Back to chat' : note ? 'Open note' : 'Open file'}
+                    onClick={toggleWork}
+                    className="flex items-center gap-1.5 rounded-lg p-2 text-xs text-soft hover:bg-hover"
+                  >
+                    {workShown ? <MessageSquare size={17} /> : <FileText size={17} />}
+                    <span className="hidden sm:inline">{workShown ? 'Chat' : note ? 'Note' : 'File'}</span>
+                  </button>
+                )}
               </>
-            )}
-            {tab !== 'chat' && (
-              <button
-                onClick={() => setTab('chat')}
-                className="flex items-center gap-1 rounded-lg p-2 text-xs text-dim hover:bg-hover"
-                aria-label="Back to chat"
-              >
-                <ArrowLeft size={16} />
-                Chat
-              </button>
             )}
             <div className="hidden items-center gap-2 lg:flex">
               <QuickNote />
               <BackgroundWork threads={threads} />
             </div>
-            <button aria-label="New chat" title="New chat" className="p-3 text-dim lg:hidden" onClick={() => void newChat()}>
+            <button aria-label="New chat" title="New chat" className="p-3 text-dim lg:hidden" onClick={() => void startChat()}>
               <SquarePen size={18} />
             </button>
           </header>
@@ -872,15 +937,17 @@ export default function App({ connection, setConnection }: { connection: Connect
                   drafts={drafts}
                   ready={ready}
                   folder={folder}
+                  composerRef={messageBox}
                   workView={targetView}
                   hasTarget={!!target || !!liveFile}
-                  alongside={wide && alongside}
-                  linked={linked}
+                  alongside={beside}
+                  place={worksIn}
+                  pickedUp={!!thread?.place}
                   contextBar={
                     <>
                       {target && !focus && (
                         <div className="flex justify-between text-xs text-dim">
-                          <span>{note ? 'Private preview · Chat excludes this document' : 'The selected document is unavailable.'}</span>
+                          <span>{note ? 'Private preview · Chat excludes this note' : 'The selected note is unavailable.'}</span>
                           <button className="link" onClick={clearTarget}>
                             Close
                           </button>
@@ -892,6 +959,7 @@ export default function App({ connection, setConnection }: { connection: Connect
                           if (id && (focus || liveFile)) place(id, focus?.id, liveFile);
                         }}
                         folder={folder}
+                        place={worksIn}
                         live={work.live}
                         target={focus}
                         file={liveFile?.path}
@@ -924,6 +992,7 @@ export default function App({ connection, setConnection }: { connection: Connect
                     if (!now) return false;
                     const ok = await sendChat(text, session, tools, attachments, inPanel?.slug, now);
                     if (ok && activeSession.current === session) {
+                      cameFrom.current = '';
                       if (!wide) show(false);
                       else if (workShown) split(true);
                     }
@@ -949,7 +1018,8 @@ export default function App({ connection, setConnection }: { connection: Connect
                   }}
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
                   onResolveApproval={resolveApproval}
-                  onNewChat={() => void newChat(folder)}
+                  onNewChat={() => void startChat()}
+                  onUnfile={() => void unfile()}
                   onLibrary={() => nav.folder('')}
                   onOpenToday={() => setTab('today')}
                 />

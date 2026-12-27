@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, ShieldAlert, X } from 'lucide-react';
-import type { ApprovalItem } from '../lib/api';
+import type { ApprovalItem, Lasting } from '../lib/api';
 import { argumentRows, relativeTime } from '../lib/format';
 import { Diff } from './Diff';
 
@@ -11,13 +11,14 @@ export function ApprovalCard({
 }: {
   item: ApprovalItem;
   busy: boolean;
-  onResolve: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
+  onResolve: (id: string, approved: boolean, edit?: string, lasting?: Lasting) => void;
 }) {
   const [edit, setEdit] = useState<string>();
   const note = item.editor === 'note' ? JSON.parse(item.detail) : undefined;
   // Work in a linked folder: a diff to read, or a command.
   const files = ['agent_permission', 'edit_files', 'run_command'].includes(item.tool);
   const follow = item.tool === 'follow_up';
+  const place = item.tool === 'work_in';
   const rows = item.editor === 'json' ? argumentRows(item.detail) : [];
   return (
     <div className="rounded-2xl border border-primary/35 bg-primary/[0.06] p-4 shadow-lg shadow-shade">
@@ -56,6 +57,8 @@ export function ApprovalCard({
       ) : (
         files ? (
           <Diff text={item.detail} className="mt-2 max-h-[45dvh] border border-line" />
+        ) : place ? (
+          <p className="mt-1 text-sm break-words whitespace-pre-line text-soft">{item.detail}</p>
         ) : !follow && (
           <div className="mt-2 max-h-32 overflow-y-auto sm:max-h-56 rounded-xl border border-line bg-page/80 p-3 text-xs leading-relaxed whitespace-pre-wrap text-soft">
             {rows.length ? (
@@ -74,9 +77,17 @@ export function ApprovalCard({
         )
       )}
       {follow && <p className="mt-1 text-xs text-dim">It would look again on its own and write here when something matters. You can stop it anytime.</p>}
+      {place && item.can_auto && (
+        <p className="mt-2 text-xs text-faint">
+          “Approve for me” skips those questions in this folder, also while you’re away. You can end it above the message box.
+        </p>
+      )}
       {item.can_always && edit === undefined && (
         <p className="mt-2 text-xs text-faint">
-          “Always” also covers this chat while you’re away. {files ? 'You can end it above the message box.' : 'End it with the plug in the message box.'}
+          {item.can_auto &&
+            `“Approve for me” ${item.tool === 'agent_permission' ? 'lets the agent decide which steps are safe' : 'covers edits and sandboxed commands'}. `}
+          {item.can_auto ? 'It also covers this chat while you’re away, like “Always”. ' : '“Always” also covers this chat while you’re away. '}
+          {files ? 'You can end it above the message box.' : 'End it with the plug in the message box.'}
         </p>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -89,8 +100,13 @@ export function ApprovalCard({
           <Check className="h-3.5 w-3.5" />
           {follow ? 'Keep going' : edit !== undefined ? 'Allow with edits' : item.can_always ? 'Allow once' : 'Allow'}
         </button>
+        {item.can_auto && (
+          <button type="button" className={secondaryButton} disabled={busy} onClick={() => onResolve(item.id, true, undefined, 'auto')}>
+            Approve for me
+          </button>
+        )}
         {item.can_always && edit === undefined && (
-          <button type="button" className={secondaryButton} disabled={busy} onClick={() => onResolve(item.id, true, undefined, true)}>
+          <button type="button" className={secondaryButton} disabled={busy} onClick={() => onResolve(item.id, true, undefined, 'always')}>
             Always in this chat
           </button>
         )}

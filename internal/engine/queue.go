@@ -15,6 +15,14 @@ import (
 // it is on, or right after its reply if it cannot be told sooner. Stopping
 // leaves unread messages with the user.
 
+// nudge tells an installed agent that something changed while it works.
+func (t *chatTurn) nudge() {
+	select {
+	case t.more <- struct{}{}:
+	default:
+	}
+}
+
 // queue keeps a message for the reply that is being written.
 func (e *Engine) queue(ctx context.Context, req ChatRequest) error {
 	msg, err := buildUserMessage(ctx, req.Text, req.Attachments)
@@ -39,10 +47,7 @@ func (e *Engine) queue(ctx context.Context, req ChatRequest) error {
 	e.mu.Lock()
 	turn := e.turns[session]
 	if turn != nil {
-		select {
-		case turn.more <- struct{}{}:
-		default:
-		}
+		turn.nudge()
 	}
 	e.mu.Unlock()
 	if turn == nil {

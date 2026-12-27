@@ -207,6 +207,38 @@ func TestAgentsWorkInProjects(t *testing.T) {
 	}
 }
 
+func TestApproveForMeWithAgents(t *testing.T) {
+	log := agentstest.Install(t)
+	e := newTestEngine(t)
+	useAgents(t, e, true)
+	root, _ := linkedProject(t, e, map[string]string{"a.txt": "old\n"})
+	for _, kind := range agentKinds {
+		c, err := e.CreateInFolder(t.Context(), "demo", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentChat(t, e, c.ID, kind)
+		stop := answer(t, e, func(item approvals.Item) approvals.Decision {
+			return approvals.Decision{Approved: true, Auto: item.CanAuto}
+		})
+		send := func(text string) agentstest.Run {
+			t.Helper()
+			if _, err := e.SendMessage(t.Context(), c.ID, text); err != nil {
+				t.Fatal(kind, err)
+			}
+			return agentstest.Last(t, log, string(kind))
+		}
+		run := send("try one\ntry two\nedit a.txt " + string(kind))
+		if asked := stop(); len(asked) != 1 || strings.Join(run.Ran, " ") != "one two" || contents(t, root, "a.txt") != string(kind)+"\n" || !e.Auto(t.Context(), c.ID) {
+			t.Fatal(kind, asked, run)
+		}
+		// The agent keeps its session.
+		if run := send("try three"); run.Resumed == "" || strings.Join(run.Ran, " ") != "three" {
+			t.Fatal(kind, run)
+		}
+	}
+}
+
 func TestAgentsOnlyLookInGeneralChats(t *testing.T) {
 	log := agentstest.Install(t)
 	e := newTestEngine(t)
@@ -356,6 +388,69 @@ func TestBackgroundTasks(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatal("reported", n, "times")
+	}
+}
+
+func TestFolderStartsChatsWithoutAsking(t *testing.T) {
+	agentstest.Install(t)
+	e := newTestEngine(t)
+	useAgents(t, e, true)
+	ctx := t.Context()
+	root, unused := linkedProject(t, e, map[string]string{"a.txt": "old\n", "api/b.txt": "old\n"})
+	project, err := e.WorkInFolder("demo", "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	began, err := e.CreateInFolder(ctx, "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.appendToChat(ctx, began.ID, luft.NewUserMessage("Hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetFolderAuto(ctx, "demo", true); err != nil {
+		t.Fatal(err)
+	}
+	inside, err := e.CreateInFolder(ctx, project.Name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.Auto(ctx, unused) || !e.Auto(ctx, inside.ID) || e.Auto(ctx, began.ID) || e.Auto(ctx, MainSession) {
+		t.Fatal("only chats that did not start yet follow the folder")
+	}
+
+	// A task from a general chat follows the folder. One from a chat there
+	// follows that chat.
+	model := cliChoice(e.Settings.Get(), "codex")
+	stop := answer(t, e, yes)
+	if _, err := e.startTask(ctx, MainSession, "demo", "Fix", "edit a.txt fixed", model, false); err != nil {
+		t.Fatal(err)
+	}
+	e.Wait()
+	if asked := stop(); len(asked) != 0 || contents(t, root, "a.txt") != "fixed\n" {
+		t.Fatal(asked)
+	}
+	stop = answer(t, e, yes)
+	if _, err := e.startTask(ctx, began.ID, "demo", "Fix", "edit a.txt again", model, false); err != nil {
+		t.Fatal(err)
+	}
+	e.Wait()
+	if asked := stop(); len(asked) != 1 {
+		t.Fatal(asked)
+	}
+
+	// An empty chat takes on the setting of the folder it moves to.
+	c, err := e.CreateThread(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for folder, want := range map[string]bool{"demo": true, "": false} {
+		if err := e.FileChat(ctx, c.ID, folder); err != nil || e.Auto(ctx, c.ID) != want {
+			t.Fatal(folder, err)
+		}
+	}
+	if err := e.SetFolderAuto(ctx, "demo", false); err != nil || e.Auto(ctx, unused) || e.Auto(ctx, inside.ID) {
+		t.Fatal(err)
 	}
 }
 

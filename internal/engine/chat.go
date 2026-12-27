@@ -25,9 +25,12 @@ var ErrBusy = errors.New("Breeze is still working on the previous message")
 
 type chatTurn struct {
 	// opened are the folders an installed agent holds open.
-	opened          []linkedFolder
-	target          string
-	folder          string
+	opened []linkedFolder
+	target string
+	// folder is where the chat is kept. place is the linked folder it works
+	// in, which can change during the turn. moves counts how often it did.
+	folder, place   string
+	moves           int
 	revisionMu      sync.Mutex
 	revisions       map[string]string
 	sources         map[string]string
@@ -60,7 +63,8 @@ type chatTurn struct {
 	touched time.Time
 	// stopped is set when the user ends the turn.
 	stopped bool
-	// more tells an installed agent about a message sent while it works.
+	// more tells an installed agent about a message sent while it works, or
+	// a change to when it asks.
 	more chan struct{}
 }
 
@@ -231,7 +235,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	started := time.Now()
 	turnCtx, cancel := context.WithCancelCause(ctx)
-	turn := &chatTurn{folder: stored.Folder, sources: map[string]string{}, revisions: map[string]string{}, cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0 || req.task, tools: ids, wake: req.wake != nil, touched: started, more: make(chan struct{}, 1)}
+	turn := &chatTurn{folder: stored.Folder, place: e.placeOf(stored), sources: map[string]string{}, revisions: map[string]string{}, cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0 || req.task, tools: ids, wake: req.wake != nil, touched: started, more: make(chan struct{}, 1)}
 	for {
 		e.mu.Lock()
 		if e.turns[sessionID] == nil {
@@ -287,13 +291,32 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			n, err := e.attachable(f.Target)
 			if err != nil || n.Project != f.Folder || !n.InChat() {
 				_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Paused = true })
-				return fail(errors.New("the selected document is unavailable. Review this check before resuming"))
+				return fail(errors.New("the selected note is unavailable. Review this check before resuming"))
 			}
 			req.Work = &Work{Note: n.ID, Revision: n.Revision, Folder: f.Folder, Destination: f.Model}
 		}
-		if f.Folder != stored.Folder || !slices.Equal(f.Notes, stored.Notes) || !slices.Equal(f.Allowed, stored.Allowed) || e.resolved(cfg) != f.Model {
+		if f.Folder != stored.Folder || !slices.Equal(f.Notes, stored.Notes) || !slices.Equal(services(f.Allowed), services(stored.Allowed)) || e.resolved(cfg) != f.Model {
 			_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Paused = true })
 			return fail(errors.New("the original model or permissions changed. Review this check before resuming"))
+		}
+		want := f.Place
+		if want == "" && f.Folder != "" {
+			if _, err := e.FolderPath(f.Folder, true); err == nil {
+				want = f.Folder
+			}
+		}
+		if want != turn.place {
+			// It goes on where it started, wherever the chat is now.
+			if want != "" {
+				_, allowed := stored.Places[want]
+				if _, err := e.FolderPath(want, true); err != nil || !allowed && want != stored.Folder {
+					_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Paused = true })
+					return fail(errors.New("this check can no longer work in its folder. Review it before resuming"))
+				}
+			}
+			e.mu.Lock()
+			turn.place = want
+			e.mu.Unlock()
 		}
 	}
 	focus, err := e.prepareWork(turnCtx, turn, stored, req, e.resolved(cfg))
@@ -311,11 +334,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if cfg.Provider.IsCLI() {
 		var a agents.Agent
 		if a, err = e.agentFor(cfg.Provider); err == nil {
-			native = &agentTurn{agent: a, model: e.resolved(cfg), folder: e.agentFolders(sessionID, stored.Folder)}
-			native.write = stored.Folder != "" && len(native.folder) > 0 && !(req.Retry && req.Model.Provider != "")
-			e.mu.Lock()
-			turn.opened = native.folder
-			e.mu.Unlock()
+			native = &agentTurn{agent: a, model: e.resolved(cfg)}
 		}
 	} else {
 		client, _, err = e.clientFor(cfg, recorder, chatReply, turn.wake)
@@ -332,27 +351,43 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	// that a model server reads them once. What belongs to this chat goes with
 	// its first message, and what changes between messages with the newest.
 	system := e.chatPromptFor(cfg) + libraryPrompt + followPrompt
-	here, now := "", followContext(stored.Follow)
+	now := followContext(stored.Follow)
 	if native == nil {
 		system += taskPrompt + herePrompt
-		here = e.filesPrompt(sessionID, stored.Folder)
-		if stored.Task != nil {
-			here += "\nThis chat is a background task itself, so start_task does not work here.\n"
-		}
 		now = focus + now
-	} else {
-		if stored.Task == nil {
-			system += taskPrompt
+	} else if stored.Task == nil {
+		system += taskPrompt
+	}
+	// setting describes where the chat works and opens that to an agent. It
+	// is needed again if the chat moves during the turn.
+	setting := func() (here string) {
+		if native == nil {
+			here = e.filesPrompt(sessionID)
+			if stored.Task != nil {
+				here += "\nThis chat is a background task itself, so start_task does not work here.\n"
+			}
+		} else {
+			second := req.Retry && req.Model.Provider != ""
+			native.folder, native.write = e.agentFolders(sessionID)
+			native.write = native.write && !second
+			e.mu.Lock()
+			turn.opened = native.folder
+			e.mu.Unlock()
+			here = e.agentPrompt(sessionID, native.folder, native.write, second) + focus
 		}
-		here = e.agentPrompt(sessionID, stored.Folder, native.folder) + focus
+		if stored.Folder != "" {
+			here += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))
+		}
+		return here
 	}
-	if stored.Folder != "" {
-		here += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))
-	}
-	iterations := 10
-	if _, err := e.FolderPath(stored.Folder, true); err == nil {
-		// Finding, changing and testing code takes many small steps.
-		iterations = 150
+	here := setting()
+	// Finding, changing and testing something takes many small steps. A check
+	// without a folder needs few.
+	iterations := func() int {
+		if turn.wake && e.place(sessionID) == "" {
+			return 20
+		}
+		return 150
 	}
 	buildTools := func() luft.Toolset {
 		ts := e.buildChatToolset(sessionID, cfg, selected...)
@@ -369,7 +404,6 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	if turn.wake {
 		now += wakePrompt
-		iterations = max(iterations, 20)
 	}
 	tools := buildTools()
 
@@ -386,7 +420,8 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		turn.target = req.Work.Note
 		attached = append([]string{req.Work.Note}, attached...)
 	}
-	background, err := e.liveNotes(turn, attached, limit*4/3)
+	room := limit * 4 / 3
+	background, err := e.liveNotes(turn, attached, room)
 	if err != nil {
 		return fail(err)
 	}
@@ -407,7 +442,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	for i, m := range base.path {
 		history[i] = m.Message
 	}
-	now += undoneNotice(base.path) + e.openArtifact(req.Artifact)
+	now += undoneNotice(base.path) + e.openArtifact(req.Artifact) + e.placeNotice(turn, base.path)
 	prior := condensedIn(base.path, base.Condensed)
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
@@ -527,7 +562,29 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if native != nil {
 		native.context, native.now, native.tools = system+here, now, tools
 		log := &agentLog{surfaces: surfaces}
-		session, stepErr = e.runAgent(turnCtx, turn, base, req, history, *native, log, onToken, func(waiting []chats.Queued) error { return deliver(waiting, log.take) })
+		for {
+			session, stepErr = e.runAgent(turnCtx, turn, base, req, history, *native, log, onToken, func(waiting []chats.Queued) error { return deliver(waiting, log.take) })
+			if !errors.Is(stepErr, errMoved) {
+				break
+			}
+			// It opens a folder only when it starts, so it starts again there
+			// and goes on from what it did so far. The user sees one reply.
+			here = setting()
+			if background, stepErr = e.liveNotes(turn, attached, room); stepErr != nil {
+				break
+			}
+			history = history[:0:0]
+			for _, m := range base.path {
+				history = append(history, m.Message)
+			}
+			if !images {
+				history = withoutImages(history)
+			}
+			history = prior.view(history)
+			native.context = system + here + background
+			native.done = log.sofar()
+			native.moved = true
+		}
 		newTurns, said = log.end()
 		surfaces = log.surfaces
 		if stepErr == nil && len(newTurns) == 0 && turn.quiet == nil {
@@ -544,7 +601,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 				result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
 			}
 			unfinished := errors.Is(stepErr, luft.ErrMaxIter)
-			if stepErr != nil && (!unfinished || step >= iterations) {
+			if stepErr != nil && (!unfinished || step >= iterations()) {
 				break
 			}
 			stepErr = nil
@@ -677,7 +734,7 @@ func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, stored chats.Cha
 	var details chats.Details
 	details.RequestID = req.RequestID
 	details.Sources = turn.sources
-	if c.Folder != turn.folder || !slices.Equal(c.Notes, stored.Notes) || !slices.Equal(c.Allowed, stored.Allowed) {
+	if c.Folder != turn.folder || c.Place != stored.Place || !slices.Equal(c.Notes, stored.Notes) || !slices.Equal(c.Allowed, stored.Allowed) {
 		return base, errors.New("the chat context changed. Review it before sending")
 	}
 	if req.Work != nil && req.Model.Provider == "" && req.Work.Destination != e.resolved(c.Model.Apply(e.Settings.Get())) {

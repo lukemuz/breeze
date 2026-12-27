@@ -22,12 +22,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     url = 'http://' + host,
     token = crypto.randomUUID() + crypto.randomUUID();
   const requests = [];
+  // Tool calls the test model makes next, one for each request.
+  const plan = [];
   const model = http.createServer(async (req, res) => {
     if (req.method !== 'POST') return res.writeHead(404).end(); // Only llama.cpp says how much it can read.
     let data = '';
     for await (const part of req) data += part;
     requests.push(JSON.parse(data));
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const next = plan.shift();
+    if (next) {
+      const [name, args] = next;
+      const call = { index: 0, id: 'call-' + requests.length, type: 'function', function: { name, arguments: JSON.stringify(args) } };
+      res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [call] } }] }) + '\n\n');
+      return res.end('data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+    }
     res.write('data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"I have the updated itinerary."}}]}\n\n');
     res.end('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   });
@@ -252,10 +261,10 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await button(computer, 'Lisbon trip').last().waitFor();
     await wait(400);
     await computer.locator('header').getByRole('button', { name: 'Lisbon trip' }).click();
-    await click(computer, 'New document');
+    await click(computer, 'New note');
     await computer.getByLabel('Title', { exact: true }).fill('Itinerary');
     await computer
-      .getByLabel('Document text')
+      .getByLabel('Note text', { exact: true })
       .fill(
         '## Friday · Arrive in Alfama\nDinner by the waterfront at 7 pm.\n\n## Saturday · National Tile Museum\nVisit at 2 pm, then walk along the river.\n\n## Sunday · A day to wander\nLeave the day open.\n\n- [ ] Reserve dinner',
       );
@@ -263,13 +272,13 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await button(computer, 'Edit').waitFor();
     await click(computer, 'Edit');
     await computer
-      .getByLabel('Document text')
+      .getByLabel('Note text', { exact: true })
       .fill(
         '## Friday · Arrive in Alfama\nDinner by the waterfront at 6 pm.\n\n## Saturday · National Tile Museum\nVisit at 2 pm, then walk along the river.\n\n## Sunday · A day to wander\nLeave the day open.\n\n- [ ] Reserve dinner',
       );
     await click(computer, 'Save changes');
     await computer.getByText('Dinner by the waterfront at 6 pm.').first().waitFor();
-    await computer.getByRole('dialog', { name: 'Edit document' }).waitFor({ state: 'hidden' });
+    await computer.getByRole('dialog', { name: 'Edit note' }).waitFor({ state: 'hidden' });
     await wait(150);
     await box(computer).fill('Move the museum to Sunday and leave Saturday open.');
     await click(computer, 'History');
@@ -289,7 +298,7 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     assert.equal(await box(phone).inputValue(), 'Hello\n');
     await click(phone, 'Back to chat');
     assert.equal(await box(phone).inputValue(), 'Hello\n');
-    await click(phone, 'Open document');
+    await click(phone, 'Open note');
     await phone.getByRole('checkbox', { name: 'Reserve dinner' }).click();
     await computer.getByRole('checkbox', { name: 'Reserve dinner', checked: true }).waitFor();
     await computer.getByText('All done', { exact: true }).first().waitFor();
@@ -326,9 +335,55 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await button(computer, 'Change model. Now using Test model').waitFor({ state: 'hidden' });
     console.log('Passed cross-device model switch and current document handoff');
     await call('/api/settings', { provider: 'local' });
+    const openChat = (p) => p.evaluate(() => localStorage[Object.keys(localStorage).find((k) => k.endsWith('.chat'))]);
+    const startsIn = async (p, title) => {
+      await p.waitForFunction(
+        (title) =>
+          document.activeElement?.ariaLabel === 'Message Breeze' &&
+          !!document.querySelector('.welcome') &&
+          (document.querySelector('[aria-label="Folder for this chat"]')?.textContent ?? '') === (title && 'In ' + title),
+        title,
+      );
+      return openChat(p);
+    };
+    await computer.keyboard.press('Control+Shift+O');
+    const moved = await startsIn(computer, 'Lisbon trip');
+    await computer.keyboard.type('Unsent words');
+    await computer.locator('input[type=file]').last().setInputFiles(photo);
+    await button(computer, 'Remove icon-192.png').waitFor();
+    await click(computer, 'Keep this chat out of Lisbon trip');
+    assert.equal(await startsIn(computer, ''), moved);
+    assert.equal(await box(computer).inputValue(), 'Unsent words');
+    await button(computer, 'Remove icon-192.png').waitFor();
+    await computer.keyboard.press('Control+k');
+    await computer.keyboard.press('Control+Shift+O');
+    await wait(300);
+    await computer.getByRole('button', { name: 'Close search' }).click();
+    assert.equal(await openChat(computer), moved, 'the shortcut waits for an open dialog');
+    await click(computer, 'New chat in Lisbon trip');
+    assert.notEqual(await startsIn(computer, 'Lisbon trip'), moved);
+    await box(computer).fill('/new');
+    await box(computer).press('Enter');
+    await startsIn(computer, 'Lisbon trip');
+    await click(computer, 'Library');
+    await click(computer, 'New chat');
+    await startsIn(computer, '');
+    await click(phone, 'New chat');
+    await startsIn(phone, 'Lisbon trip');
+    console.log('Passed starting a chat in the folder on screen and taking an empty one out');
     await click(computer, 'Add existing folder');
     await click(computer, 'Sample');
     await click(computer, 'Add to Library');
+    // A phone can end the permission to work without asking, not give it.
+    const start = (p) => p.getByLabel('New chats and tasks start with');
+    await start(computer).selectOption('auto');
+    await click(phone, 'Show chats');
+    await click(phone, 'Sample');
+    await phone.waitForFunction(() => document.querySelector('main option[value="auto"]')?.selected);
+    await start(phone).selectOption('ask');
+    await phone.waitForFunction(() => document.querySelector('main option[value="auto"]').disabled);
+    await computer.waitForFunction(() => document.querySelector('main option[value="ask"]').selected);
+    await click(phone, 'Back to chat');
     await click(computer, 'brief.md');
     await computer.getByText('First version').waitFor();
     await box(computer).fill('Review this');
@@ -344,6 +399,87 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await click(computer, 'Send message');
     await computer.getByText('I have the updated itinerary.', { exact: false }).filter({ visible: true }).first().waitFor();
     console.log('Passed directory browser, stale file rejection and refresh');
+
+    // A chat that began without a folder picks one up, from the phone.
+    await click(phone, 'Show chats');
+    await click(phone, 'Library');
+    await click(phone, 'New chat');
+    await startsIn(phone, '');
+    assert.equal(await phone.getByLabel('Permission to change files and run commands').count(), 0);
+    plan.push(
+      ['work_in', { folder: 'Sample', why: 'Shorten the brief' }],
+      ['write_file', { path: 'brief.md', content: 'Third version' }],
+    );
+    await send(phone, 'Shorten the brief in Sample');
+    await phone.getByText('Work in Sample?').waitFor();
+    await phone.getByText('Shorten the brief', { exact: false }).last().waitFor();
+    assert.equal(await phone.getByRole('button', { name: 'Approve for me' }).count(), 0, 'a phone cannot give that');
+    if (process.env.BREEZE_TEST_SCREENSHOTS)
+      await phone.screenshot({ path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'pick-up-phone.png'), scale: 'css', animations: 'disabled' });
+    await click(phone, 'Allow');
+    await phone.getByText('Change brief.md').waitFor();
+    assert.equal(await fs.readFile(sample, 'utf8'), 'Second version');
+    await click(phone, 'Allow');
+    await phone.getByLabel('Works in').getByText('Sample').waitFor();
+    await phone.getByText('I have the updated itinerary.').filter({ visible: true }).first().waitFor();
+    assert.equal(await fs.readFile(sample, 'utf8'), 'Third version');
+    if (process.env.BREEZE_TEST_SCREENSHOTS)
+      await phone.screenshot({ path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'picked-up-phone.png'), scale: 'css', animations: 'disabled' });
+    await click(phone, 'Stop working in Sample');
+    await phone.getByLabel('Works in').waitFor({ state: 'hidden' });
+    console.log('Passed picking up a folder in the middle of a chat, and letting it go');
+
+    await call('/api/notes', { title: 'About me', body: 'Likes trains.', access: 'always' });
+    const sidebar = computer.locator('aside').first();
+    const library = computer.getByRole('main');
+    await box(computer).fill('Unsent question');
+    await click(computer, 'Notes');
+    await click(computer, 'New');
+    await computer.getByRole('textbox', { name: 'Note title' }).fill('Packing');
+    await computer.goBack();
+    assert.equal(await box(computer).inputValue(), 'Unsent question');
+    await click(computer, 'Notes');
+    assert.equal(await computer.getByRole('textbox', { name: 'Note title' }).inputValue(), 'Packing');
+    await click(computer, 'Save');
+    await sidebar.getByRole('button', { name: 'Packing', exact: true }).waitFor();
+    await computer.locator('header').getByRole('button', { name: 'Library' }).click();
+    await library.getByRole('button', { name: /^Itinerary.*Lisbon trip/ }).waitFor();
+    assert.match(await library.getByRole('button', { name: /^(About me|Packing|Itinerary)/ }).first().innerText(), /^About me/);
+    // Following a link must not add a step on the way back.
+    await computer.getByRole('link', { name: 'Search' }).filter({ visible: true }).click();
+    const search = computer.getByRole('dialog', { name: 'Conversation search' });
+    await search.waitFor();
+    await computer.waitForFunction(() => !location.hash);
+    await click(computer, 'Close search');
+    await library.getByRole('heading', { name: 'Library' }).waitFor();
+    await computer.goBack();
+    assert.equal(await box(computer).inputValue(), 'Unsent question');
+    // Back must not close a note someone is writing.
+    await click(computer, 'Library');
+    await click(computer, 'New note');
+    await computer.getByLabel('Note text', { exact: true }).fill('Half a thought');
+    await computer.goBack();
+    await wait(200);
+    assert.equal(await computer.getByLabel('Note text', { exact: true }).inputValue(), 'Half a thought');
+    await click(computer, 'Cancel');
+    await library.getByRole('heading', { name: 'Library' }).waitFor();
+    await click(computer, 'Back to chat');
+    assert.equal(await box(computer).inputValue(), 'Unsent question');
+    await click(computer, 'Show contents of Lisbon trip');
+    await sidebar.getByRole('button', { name: 'About me', exact: true }).click();
+    await computer.getByText('Likes trains.').filter({ visible: true }).waitFor();
+    // The note opened with another chat. Back returns to the one before it.
+    await computer.goBack();
+    await computer.getByText('Likes trains.').filter({ visible: true }).waitFor({ state: 'hidden' });
+    assert.equal(await box(computer).inputValue(), 'Unsent question');
+    await click(phone, 'Show chats');
+    await click(phone, 'Notes');
+    await phone.getByRole('heading', { name: 'Notes', exact: true }).waitFor();
+    const [menu, back] = await Promise.all(['Show chats', 'Back to chat'].map((name) => button(phone, name).boundingBox()));
+    assert(menu.width >= 40 && menu.x + menu.width <= back.x && back.x < 80, 'both buttons fit at the top left');
+    await click(phone, 'Back to chat');
+    await box(phone).waitFor();
+    console.log('Passed notes in the sidebar and Library, and going back to the chat');
     await click(computer, 'Settings');
     computer.once('dialog', (d) => d.accept());
     await click(computer, 'Sign out');

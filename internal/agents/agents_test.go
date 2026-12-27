@@ -5,6 +5,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -91,7 +92,7 @@ func TestAgents(t *testing.T) {
 			// A declined step changes nothing, and the session continues.
 			s = seen{}
 			turn = s.turn(false)
-			turn.Dir, turn.Write, turn.Auto, turn.Resume = dir, true, true, id
+			turn.Dir, turn.Write, turn.Auto, turn.Resume = dir, true, func() bool { return true }, id
 			turn.Prompt = "Current user message:\nedit b.txt no"
 			if _, err := a.Run(t.Context(), turn); err != nil {
 				t.Fatal(err)
@@ -127,6 +128,59 @@ func TestAgents(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPermissionsChangeDuringATurn(t *testing.T) {
+	log := agentstest.Install(t)
+	for _, kind := range kinds {
+		for _, auto := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s to auto %v", kind, auto), func(t *testing.T) {
+				a, err := Find(kind)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var s seen
+				turn, more := s.turn(true), make(chan struct{}, 1)
+				now := !auto
+				turn.Dir, turn.Write, turn.More = t.TempDir(), true, more
+				turn.Auto = func() bool { return now }
+				turn.Next = func() (Message, bool, error) { return Message{}, false, nil }
+				turn.Prompt = "Current user message:\ntry one\ntry two\ntry three"
+				asked, approve, did := 1, turn.Approve, turn.Did
+				if auto {
+					turn.Approve = func(ctx context.Context, step Step) (bool, error) {
+						now = true
+						return approve(ctx, step)
+					}
+				} else {
+					asked = 2
+					turn.Prompt = "Current user message:\ntry one\nthink\ntry two\ntry three"
+					turn.Did = func(step Step) {
+						if now {
+							now = false
+							more <- struct{}{}
+						}
+						did(step)
+					}
+				}
+				if _, err := a.Run(t.Context(), turn); err != nil {
+					t.Fatal(err)
+				}
+				run := agentstest.Last(t, log, string(kind))
+				if len(s.asked) != asked || strings.Join(run.Ran, " ") != "one two three" || len(s.did) != 3 {
+					t.Fatalf("asked %+v\ndid %+v\n%+v", s.asked, s.did, run)
+				}
+				for _, step := range s.did {
+					if step.Failed {
+						t.Fatalf("%+v", step)
+					}
+				}
+				if s.said[len(s.said)-1] != string(kind)+" answer" {
+					t.Fatal(s.said)
+				}
+			})
+		}
 	}
 }
 

@@ -11,12 +11,13 @@ export function useWork(
   state: BreezeState | null,
   notes: Note[],
   folder: string,
+  place: string,
   note: Note | undefined,
   file: { path: string; data: { revision?: string; diff?: string } } | undefined,
 ) {
   const live = notes.filter(
     (n) =>
-      (n.access === 'always' && (!n.project || n.project === folder)) ||
+      (n.access === 'always' && (!n.project || n.project === folder || n.project === place)) ||
       n.id === note?.id ||
       (state?.chat_notes?.some((a) => a.id === n.id) && n.access !== 'local'),
   );
@@ -42,6 +43,7 @@ export function Using({
   target,
   file,
   folder,
+  place,
   show,
   clear,
   artifact,
@@ -50,6 +52,8 @@ export function Using({
   target?: Note;
   file?: string;
   folder: string;
+  /** The linked folder it works in. */
+  place: string;
   show: () => void;
   clear: () => void;
   artifact?: string;
@@ -59,7 +63,7 @@ export function Using({
   const [open, setOpen] = useState(false);
   const model = state?.chat_model;
   const close = () => setOpen(false);
-  const links = folders.filter((p) => p.linked && (folder ? p.name === folder : !p.parent));
+  const links = folders.filter((p) => p.linked && (!p.parent || p.name === place));
   const named = target?.title || file;
   const count = live.length + Number(!!file) + Number(!!artifact);
   // Notes that every chat reads go without saying.
@@ -78,7 +82,7 @@ export function Using({
               <span className="truncate">{named}</span>
               <span className="shrink-0 text-faint">{file ? '· Preview' : '· Live'}</span>
             </button>
-            <button aria-label="Remove current document" className="p-2" onClick={clear}>
+            <button aria-label={'Remove current ' + (file ? 'file' : 'note')} className="p-2" onClick={clear}>
               <X size={14} />
             </button>
           </>
@@ -137,7 +141,7 @@ export function Using({
               {links.length > 0 && (
                 <li>
                   Files in {links.map((p) => p.title).join(', ')}
-                  {folder ? '. Changes follow the permission above the message box.' : ', to read only. Work on them in a chat in that folder.'}
+                  {place ? `. It works in ${folderTitle(place)} now and asks before it goes to another.` : '. It asks you before it works in one.'}
                 </li>
               )}
               <li>The web, and the services you connected</li>

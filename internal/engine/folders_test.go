@@ -300,6 +300,39 @@ func TestArchivedArtifactStaysInFolder(t *testing.T) {
 	}
 }
 
+func TestOnlyEmptyChatsChangeFolders(t *testing.T) {
+	e := newTestEngine(t)
+	ctx := t.Context()
+	for _, name := range []string{"Trip", "Work"} {
+		if _, err := e.SaveFolder(projects.Project{Name: name, Title: name}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := e.CreateInFolder(ctx, "Trip", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetAuto(ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{"Work", "", "Trip"} {
+		if err := e.FileChat(ctx, c.ID, folder); err != nil {
+			t.Fatal(folder, err)
+		}
+		if got, err := e.Chats.Get(ctx, c.ID); err != nil || got.Folder != folder || got.Auto {
+			t.Fatal("wrong folder, or its permission followed", got.Folder, got.Auto, err)
+		}
+	}
+	if err := e.appendToChat(ctx, c.ID, luft.NewUserMessage("Book a hotel")); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{"Work", ""} {
+		if e.FileChat(ctx, c.ID, folder) == nil {
+			t.Fatalf("moved a conversation to %q", folder)
+		}
+	}
+}
+
 func TestExistingFolderPaths(t *testing.T) {
 	e := newTestEngine(t)
 	home := t.TempDir()

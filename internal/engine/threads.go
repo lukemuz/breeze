@@ -21,8 +21,11 @@ var ErrSession = chats.ErrNotFound
 
 // Thread describes one chat in the list.
 type Thread struct {
-	Head      string `json:"head"`
-	Folder    string `json:"folder,omitempty"`
+	Head   string `json:"head"`
+	Folder string `json:"folder,omitempty"`
+	// Place is the linked folder it picked up, if it works in another than its
+	// own.
+	Place     string `json:"place,omitempty"`
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	Preview   string `json:"preview,omitempty"`
@@ -119,6 +122,9 @@ func (e *Engine) thread(c chats.Chat) Thread {
 	if c.Task != nil {
 		t.Parent, t.Running, t.Copy = c.Task.Parent, c.Task.Running, c.Task.Copy != ""
 	}
+	if c.Place != "" && e.placeOf(c) == c.Place {
+		t.Place = c.Place
+	}
 	if !c.Updated.IsZero() {
 		t.UpdatedAt = c.Updated.Format(time.RFC3339Nano)
 	}
@@ -157,7 +163,7 @@ func (e *Engine) CreateInFolder(ctx context.Context, folder, title string, notes
 		}
 	}
 	c := chats.Chat{ID: chats.NewChatID(), Title: oneLine(title, 64), Updated: time.Now()}
-	c.Folder = folder
+	c.Folder, c.Auto = folder, e.folderAuto(folder)
 	c.Notes = notes
 	if err := e.Chats.Create(ctx, c); err != nil {
 		return Thread{}, err

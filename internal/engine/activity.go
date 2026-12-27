@@ -24,6 +24,7 @@ type toolArgs struct {
 	Old      string `json:"old_string"`
 	New      string `json:"new_string"`
 	URL      string `json:"url"`
+	Folder   string `json:"folder"`
 	Query    string `json:"query"`
 	Prompt   string `json:"description"`
 	Edits    []struct {
@@ -69,6 +70,8 @@ func step(name string, input json.RawMessage) (doing, done string) {
 		return say("Writing", "Wrote", file)
 	case runTool, "Bash":
 		return say("Running", "Ran", oneLine(a.Command, 160))
+	case workTool:
+		return say("Opening", "Started working in", oneLine(a.Folder, 120))
 	case "WebFetch":
 		return say("Reading", "Read", oneLine(a.URL, 160))
 	case "WebSearch":

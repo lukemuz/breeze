@@ -171,7 +171,7 @@ func TestTaskInSeparateCopy(t *testing.T) {
 	if last := rows[len(rows)-1]; !strings.Contains(last, "2 changed files wait for your review") {
 		t.Fatal(last)
 	}
-	if prompt := e.filesPrompt(id, "demo"); !strings.Contains(prompt, "separate copy") {
+	if prompt := e.filesPrompt(id); !strings.Contains(prompt, "separate copy") {
 		t.Fatal(prompt)
 	}
 
@@ -197,7 +197,7 @@ func TestTaskInSeparateCopy(t *testing.T) {
 	if f, err := e.workFolder(id, "demo"); err != nil || f.root != root || f.project != "" {
 		t.Fatal(f, err)
 	}
-	if prompt := e.filesPrompt(id, "demo"); !strings.Contains(prompt, "brought its changes") {
+	if prompt := e.filesPrompt(id); !strings.Contains(prompt, "brought its changes") {
 		t.Fatal(prompt)
 	}
 }
@@ -272,7 +272,7 @@ func TestCommandsInSeparateCopy(t *testing.T) {
 	e := newTestEngine(t)
 	root, session := repo(t, e, map[string]string{"a.txt": "one\n"})
 	id := taskIn(t, e, session, "Change it", call(writeTool, "one", args{"path": "a.txt", "content": "task\n"}))
-	for _, b := range e.fileBindings(id, "demo") {
+	for _, b := range e.fileBindings(id) {
 		if b.Tool.Name != runTool {
 			continue
 		}

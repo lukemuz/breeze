@@ -31,34 +31,45 @@ func agentTool(t connectors.Tool) luft.Tool {
 // again. Tool IDs include the connection and the exact tool, so this ends when
 // either changes.
 func (e *Engine) allowed(ctx context.Context, session, tool string) bool {
-	c, err := e.chat(ctx, session)
-	return err == nil && slices.Contains(c.Allowed, tool)
+	return slices.Contains(e.Allowed(ctx, session), tool)
 }
 
 func (e *Engine) allow(ctx context.Context, session, tool string) error {
-	return e.changeChat(ctx, session, func(c *chats.Chat) error {
-		if !slices.Contains(c.Allowed, tool) {
-			c.Allowed = append(c.Allowed[:len(c.Allowed):len(c.Allowed)], tool)
+	add := func(list []string) []string {
+		if slices.Contains(list, tool) {
+			return list
 		}
-		return nil
-	})
+		return append(slices.Clone(list), tool)
+	}
+	return e.changeAllowed(ctx, session, tool, add)
 }
 
 // AskAgain ends a standing permission in a chat.
 func (e *Engine) AskAgain(ctx context.Context, session, tool string) error {
+	return e.changeAllowed(ctx, session, tool, func(list []string) []string {
+		return slices.DeleteFunc(slices.Clone(list), func(id string) bool { return id == tool })
+	})
+}
+
+// changeAllowed edits the permissions that a tool's own belongs to: those for
+// the folder the chat works in, or those for connected services.
+func (e *Engine) changeAllowed(ctx context.Context, session, tool string, change func([]string) []string) error {
+	if workAccess(tool) {
+		return e.changeAccess(ctx, session, func(a *chats.Access) { a.Allowed = change(a.Allowed) })
+	}
 	return e.changeChat(ctx, session, func(c *chats.Chat) error {
-		c.Allowed = slices.DeleteFunc(slices.Clone(c.Allowed), func(id string) bool { return id == tool })
+		c.Allowed = change(c.Allowed)
 		return nil
 	})
 }
 
-// Allowed lists the tools that may act in a chat without asking.
+// Allowed lists what may be done in a chat without asking, where it works now.
 func (e *Engine) Allowed(ctx context.Context, session string) []string {
 	c, err := e.chat(ctx, session)
 	if err != nil {
 		return nil
 	}
-	return c.Allowed
+	return accessIn(c, e.place(c.ID)).Allowed
 }
 
 func (e *Engine) chatMCP(session string, cfg config.Settings, tools []connectors.Tool) []luft.ToolBinding {

@@ -132,8 +132,9 @@ type Turn struct {
 	// its own permission rules. Otherwise it can only look.
 	Dir   string
 	Write bool
-	// Auto lets the agent decide on more by itself.
-	Auto bool
+	// Auto reports whether the agent may decide on more by itself in Dir. The
+	// user can change it while the agent works, which More signals too.
+	Auto func() bool
 	// Look lists other directories it may read.
 	Look []string
 	// Resume continues an earlier session.
@@ -146,7 +147,7 @@ type Turn struct {
 
 	// More signals that the user sent something while the agent works. Next
 	// then returns it, once, for the agent to read. An agent that cannot be
-	// told ignores both.
+	// told never calls Next.
 	More <-chan struct{}
 	Next func() (Message, bool, error)
 
@@ -190,6 +191,9 @@ func (a Agent) Run(ctx context.Context, t Turn) (session string, err error) {
 	}
 	if t.Model == Default {
 		t.Model = ""
+	}
+	if !t.Write || t.Auto == nil {
+		t.Auto = func() bool { return false }
 	}
 	limited, cancel := context.WithTimeout(ctx, maxTurn)
 	defer cancel()

@@ -90,7 +90,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	decisions := s.engine.Approvals.ListAll()
 	if device(r).ID != "" {
 		for i := range decisions {
-			decisions[i].CanAlways = false
+			decisions[i].CanAlways, decisions[i].CanAuto = false, false
 		}
 	}
 	var libraryPath string
@@ -434,12 +434,13 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 		Approved *bool   `json:"approved"`
 		Edit     *string `json:"edit"`
 		Always   bool    `json:"always"`
+		Auto     bool    `json:"auto"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.Always && device(r).ID != "" {
+	if (req.Always || req.Auto) && device(r).ID != "" {
 		writeError(w, 403, "Approve this action once or use the desktop to change permissions.")
 		return
 	}
@@ -447,7 +448,7 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "approval decision required")
 		return
 	}
-	item, err := s.engine.Approvals.Decide(r.PathValue("id"), approvals.Decision{Approved: *req.Approved, Always: req.Always, Edit: req.Edit})
+	item, err := s.engine.Approvals.Decide(r.PathValue("id"), approvals.Decision{Approved: *req.Approved, Always: req.Always, Auto: req.Auto, Edit: req.Edit})
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, approvals.ErrNotFound) {

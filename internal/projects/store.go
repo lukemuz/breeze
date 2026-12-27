@@ -14,12 +14,15 @@ import (
 )
 
 type Project struct {
-	Parent  string   `json:"parent,omitempty"`
-	Subdir  string   `json:"subdir,omitempty"`
-	Closed  bool     `json:"closed,omitempty"`
-	Color   string   `json:"color,omitempty"`
-	Root    string   `json:"root,omitempty"`
-	Pinned  bool     `json:"pinned,omitempty"`
+	Parent string `json:"parent,omitempty"`
+	Subdir string `json:"subdir,omitempty"`
+	Closed bool   `json:"closed,omitempty"`
+	Color  string `json:"color,omitempty"`
+	Root   string `json:"root,omitempty"`
+	Pinned bool   `json:"pinned,omitempty"`
+	// Auto is whether new chats here work without asking. A project inside a
+	// folder follows it, unless the user chose something else there.
+	Auto    *bool    `json:"auto,omitempty"`
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Title   string   `json:"title"`
@@ -75,9 +78,34 @@ func (s *Store) Save(p Project) (Project, error) {
 	} else if p.Root != "" && prev.Root != "" && prev.Root != p.Root {
 		return Project{}, ErrConflict
 	}
+	// Only SetAuto changes this. A directory linked later starts over.
+	if p.Auto = prev.Auto; p.Parent == "" && p.Root == "" {
+		p.Auto = nil
+	}
 	p.Version++
 	saved[p.ID] = p
 	return resolve(saved, p), localfile.Save(s.path, saved)
+}
+
+// SetAuto chooses whether new chats in a linked folder work without asking.
+func (s *Store) SetAuto(name string, auto bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, err := s.load()
+	if err != nil {
+		return err
+	}
+	p, ok := saved[briefing.Key("project", name)]
+	if !ok || p.Name != name || resolve(saved, p).Root == "" {
+		return errors.New("choose a linked folder")
+	}
+	// The same choice as the folder around it means following that.
+	p.Auto = nil
+	if now := resolve(saved, p).Auto; auto != (now != nil && *now) {
+		p.Auto = &auto
+	}
+	saved[p.ID] = p
+	return localfile.Save(s.path, saved)
 }
 
 // List joins display preferences to names derived from visible members.
@@ -141,8 +169,13 @@ func resolve(all map[string]Project, p Project) Project {
 		}
 		parts = append(parts, cur.Subdir)
 		cur = all[briefing.Key("project", cur.Parent)]
+		if p.Auto == nil {
+			p.Auto = cur.Auto
+		}
 	}
-	if cur.Root != "" {
+	if cur.Root == "" {
+		p.Auto = nil
+	} else {
 		p.Root = cur.Root
 		for i := len(parts) - 1; i >= 0; i-- {
 			p.Root = filepath.Join(p.Root, parts[i])

@@ -244,8 +244,73 @@ func TestProjectPermissions(t *testing.T) {
 	if _, err := e.SaveFolder(p, true); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(e.fileBindings(session, "demo")); n != 0 {
+	if n := len(e.fileBindings(session)); n != 0 {
 		t.Fatal("tools survive unlinking", n)
+	}
+}
+
+// The setting also covers the rest of a reply that is being written.
+func TestApproveForMeDuringAReply(t *testing.T) {
+	e := newTestEngine(t)
+	root, session := linkedProject(t, e, map[string]string{"a.txt": "1\n"})
+	run := func(id string, outside bool) luft.ProviderResponse {
+		return call(runTool, id, map[string]any{"command": "true", "outside": outside})
+	}
+	send := func(turns ...luft.ProviderResponse) {
+		t.Helper()
+		e.SetCustomProvider(&scriptedProvider{turns: append(turns, say("Done."))})
+		if _, err := e.SendMessage(t.Context(), session, "Go"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offers := map[string]bool{}
+	stop := answer(t, e, func(item approvals.Item) approvals.Decision {
+		offers[item.Title] = item.CanAuto
+		return approvals.Decision{Approved: true, Auto: item.CanAuto}
+	})
+	send(run("a", true), edit("b", "a.txt", "1", "2"), edit("c", "a.txt", "2", "3"), run("d", false), run("e", true))
+	asked := stop()
+	want := 3
+	if !shell.Sandboxed() {
+		want++
+	}
+	if len(asked) != want || !e.Auto(t.Context(), session) || contents(t, root, "a.txt") != "3\n" {
+		t.Fatal(asked)
+	}
+	for title, offered := range offers {
+		if offered != strings.HasPrefix(title, "Change") {
+			t.Fatal("wrong offer", title)
+		}
+	}
+
+	// Turning it on in the menu answers a question that it covers.
+	if err := e.SetAuto(t.Context(), session, false); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for len(e.Approvals.ListPending()) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		_ = e.SetAuto(t.Context(), session, true)
+	}()
+	send(edit("a", "a.txt", "3", "4"))
+	<-done
+	if contents(t, root, "a.txt") != "4\n" {
+		t.Fatal("still waiting")
+	}
+
+	// Turning it off during a reply asks from the next step.
+	stop = answer(t, e, func(item approvals.Item) approvals.Decision {
+		if item.Tool == runTool {
+			_ = e.SetAuto(t.Context(), session, false)
+		}
+		return approvals.Decision{Approved: true}
+	})
+	send(edit("a", "a.txt", "4", "5"), run("b", true), edit("c", "a.txt", "5", "6"))
+	if asked := stop(); len(asked) != 2 {
+		t.Fatal(asked)
 	}
 }
 
@@ -266,17 +331,17 @@ func TestGeneralChatLooksThroughFolders(t *testing.T) {
 	if !strings.Contains(got, "Linked folders: Demo") || !strings.Contains(got, "Leave on Friday") || !strings.Contains(got, "start the path with") {
 		t.Fatal(got)
 	}
-	if !strings.Contains(p.systems[0], "linked: Demo") {
+	if !strings.Contains(p.systems[0], "on their computer: Demo") {
 		t.Fatal("the model does not know what is linked")
 	}
-	// It knows the other tools, but they only work in a chat in the folder.
+	// It knows the other tools, but they only work once it picked up a folder.
 	if err := e.SetAuto(t.Context(), MainSession, true); err != nil {
 		t.Fatal(err)
 	}
 	plan := filepath.Join(root, "plan.txt")
 	refused := 0
-	for _, b := range e.fileBindings(MainSession, "") {
-		if b.Meta.ReadOnly {
+	for _, b := range e.fileBindings(MainSession) {
+		if b.Meta.ReadOnly || b.Tool.Name == workTool {
 			continue
 		}
 		for _, path := range []string{"Demo/plan.txt", "plan.txt", plan} {
@@ -316,7 +381,7 @@ func TestEveryChatStartsTheSame(t *testing.T) {
 	p := &replyProvider{}
 	e.SetCustomProvider(p)
 	start := ""
-	for chat, own := range map[string]string{MainSession: "linked: Demo", project: "PELICAN", trip.ID: "red-eye", task.ID: "background task itself"} {
+	for chat, own := range map[string]string{MainSession: "on their computer: Demo", project: "PELICAN", trip.ID: "red-eye", task.ID: "background task itself"} {
 		for range 2 {
 			if _, err := e.SendMessage(ctx, chat, "Hello"); err != nil {
 				t.Fatal(err)

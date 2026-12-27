@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -17,15 +18,17 @@ import {
   SquarePen,
   Sunrise,
   Unlink,
+  UserRound,
   Wind,
 } from 'lucide-react';
 import { FolderIcon, FolderColors } from './FolderIcon';
-import type { Preview, Project } from '../lib/api';
+import type { Note, Preview, Project } from '../lib/api';
 import { useWorkspace } from '../lib/workspace';
-import { chatTitle } from '../lib/notes';
-import { errorMessage, relativeTime } from '../lib/format';
+import { chatTitle, topNotes } from '../lib/notes';
+import { errorMessage, noteTitle, relativeTime } from '../lib/format';
 import { inputClass, primaryButton, secondaryButton } from './Cards';
 import { Changes } from './Changes';
+import { Select } from './Fields';
 import { Menu } from './Menu';
 import { Sheet } from './Sheet';
 
@@ -43,6 +46,8 @@ export type FolderNav = {
 };
 const link = 'flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-3 text-sm text-soft hover:bg-hover lg:min-h-9';
 const label = 'px-3 text-xs font-medium text-faint';
+const keys = 'ml-auto hidden rounded border border-line px-1 text-[11px] text-faint lg:inline';
+const mac = navigator.platform.includes('Mac');
 
 export function folderTrail(folders: Project[], name: string) {
   const trail: Project[] = [];
@@ -71,6 +76,18 @@ function AddFolder({ nav }: { nav: FolderNav }) {
   );
 }
 
+function NoteRow({ n, active, children }: { n: Note; active?: boolean; children?: ReactNode }) {
+  const w = useWorkspace();
+  const Icon = n.id === w.state?.about_me ? UserRound : FileText;
+  return (
+    <button className={link + (active ? ' bg-active' : '')} onClick={() => w.openNote(n.id)}>
+      <Icon size={16} className="shrink-0 text-faint" />
+      <span className="truncate">{noteTitle(n)}</span>
+      {children}
+    </button>
+  );
+}
+
 function FolderRow({ nav, p }: { nav: FolderNav; p: Project }) {
   const w = useWorkspace();
   const active = folderTrail(nav.folders, nav.current).includes(p);
@@ -82,7 +99,7 @@ function FolderRow({ nav, p }: { nav: FolderNav; p: Project }) {
   const icon = 'shrink-0 text-faint';
   return (
     <>
-      <div className="flex items-center rounded-lg pr-2 hover:bg-hover">
+      <div className="flex items-center rounded-lg hover:bg-hover">
         <button
           type="button"
           aria-expanded={expanded}
@@ -106,6 +123,15 @@ function FolderRow({ nav, p }: { nav: FolderNav; p: Project }) {
             {attention.asking ? 'Needs you' : attention.busy ? 'Working' : 'New'}
           </button>
         )}
+        <button
+          type="button"
+          aria-label={'New chat in ' + w.folderTitle(p.name)}
+          title="New chat in this folder"
+          className="flex size-11 shrink-0 items-center justify-center rounded-lg text-faint hover:text-ink lg:size-9"
+          onClick={() => nav.start(p.name)}
+        >
+          <SquarePen size={15} />
+        </button>
       </div>
       {expanded && (
         <div className="ml-4 border-l border-line pl-1">
@@ -138,27 +164,34 @@ function FolderRow({ nav, p }: { nav: FolderNav; p: Project }) {
 }
 
 export function FolderTree({ nav, onNew }: { nav: FolderNav; onNew: () => void }) {
-  const { state } = useWorkspace();
+  const { state, notes } = useWorkspace();
   return (
     <>
       <div className="mb-3 hidden items-center gap-2.5 px-3 py-3 text-lg font-semibold tracking-tight lg:flex">
         <Wind size={19} className="text-primary" />
         {state?.companion_name || 'Breeze'}
       </div>
-      <button className={link + ' mb-1 bg-surface shadow-xs ring-1 ring-line font-medium'} onClick={onNew}>
+      <button className={link + ' mb-1 bg-surface shadow-xs ring-1 ring-line font-medium'} aria-keyshortcuts="Control+Shift+O Meta+Shift+O" onClick={onNew}>
         <SquarePen size={16} className="text-accent" />
         New chat
+        <kbd aria-hidden="true" className={keys}>
+          {mac ? '⌘ ⇧' : 'Ctrl Shift'} O
+        </kbd>
       </button>
       <button className={link} onClick={() => nav.section('today')}>
         <Sunrise size={16} />
         Today{' '}
         {!!state?.pending_count && <span className="ml-auto rounded-lg bg-primary/10 px-2 text-xs text-accent">{state.pending_count}</span>}
       </button>
+      <button className={link} onClick={() => nav.section('notes')}>
+        <BookOpen size={16} />
+        Notes
+      </button>
       <a className={link} href="#search">
         <Search size={16} />
         Search
-        <kbd className="ml-auto hidden rounded border border-line px-1 text-[11px] text-faint lg:inline">
-          {navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K
+        <kbd className={keys}>
+          {mac ? '⌘' : 'Ctrl'} K
         </kbd>
       </a>
       <div className="mt-5 flex items-center justify-between">
@@ -167,6 +200,9 @@ export function FolderTree({ nav, onNew }: { nav: FolderNav; onNew: () => void }
         </button>
         <AddFolder nav={nav} />
       </div>
+      {topNotes(notes, state?.about_me, 3, '').map((n) => (
+        <NoteRow key={n.id} n={n} active={nav.activeNote === n.id} />
+      ))}
       {nav.folders.filter((p) => !p.parent).map((p) => (
         <FolderRow key={p.id} nav={nav} p={p} />
       ))}
@@ -292,6 +328,7 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
   const apps = w.state?.artifacts.filter((a) => (a.folder || '') === nav.current);
   const section = 'mb-2 mt-7 text-sm font-medium text-dim';
   const libraryPath = w.state?.library_path;
+  const about = w.state?.about_me;
   const path = p ? p.root : libraryPath;
   const reveal = async (linked: boolean) => {
     try {
@@ -356,11 +393,31 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
             {p?.linked && <Changes key={p.name} folder={p.name} />}
           </div>
         )}
+        {!p && <p className="mt-3 text-sm leading-6 text-dim">Everything you and Breeze have saved, in folders and outside them.</p>}
         {p?.linked && (
-          <p className="mt-3 text-sm leading-6 text-dim">
-            Chats here can work on these files with any model. They ask before changing files or running commands, unless you allow it in the
-            chat.
-          </p>
+          <>
+            <p className="mt-3 text-sm leading-6 text-dim">Chats here can work on these files with any model.</p>
+            <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-dim">
+              New chats and tasks start with
+              <Select
+                size="small"
+                className="min-h-11 sm:min-h-9"
+                value={p.auto ? 'auto' : 'ask'}
+                onChange={(e) =>
+                  void w.client
+                    .setFolderAuto(p.name, e.target.value === 'auto')
+                    .catch((err) => w.notify(errorMessage(err, 'Could not change this')))
+                }
+              >
+                <option value="ask">Ask me first</option>
+                {/* A phone can take this permission away, but not give it. */}
+                <option value="auto" disabled={!!w.state?.device && !p.auto}>Approve for me</option>
+              </Select>
+            </label>
+            {nav.folders.some((f) => f.parent === p.name) && (
+              <p className="mt-1 text-xs text-dim">Projects inside follow this, unless you choose something else there.</p>
+            )}
+          </>
         )}
         <div className="mt-5 flex flex-wrap gap-2">
           <button className={primaryButton} onClick={() => nav.start(nav.current)}>
@@ -368,7 +425,7 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
             New chat
           </button>
           <button className={secondaryButton} onClick={() => nav.action('note')}>
-            New document
+            New note
           </button>
           {!p && !w.state?.device && (
             <button className={secondaryButton} onClick={() => nav.action('link')}>
@@ -391,12 +448,28 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
         {!p && (
           <>
             <div className="my-6 flex flex-wrap gap-3 text-sm text-soft">
-              {(['notes', 'tasks', 'ongoing', 'artifacts'] as const).map((v, i) => (
+              {(['tasks', 'ongoing', 'artifacts'] as const).map((v, i) => (
                 <button key={v} className="link" onClick={() => nav.section(v)}>
-                  {['All notes', 'Tasks', 'Ongoing', 'Artifacts'][i]}
+                  {['Tasks', 'Ongoing', 'Artifacts'][i]}
                 </button>
               ))}
             </div>
+            <div className={section + ' flex items-center justify-between'}>
+              <h2>Notes</h2>
+              <button className="link text-xs" onClick={() => nav.section('notes')}>All notes</button>
+            </div>
+            {!about && (
+              <p className="mb-2 text-sm text-dim">
+                About me, the note every chat reads, appears here once you tell Breeze something about yourself.
+              </p>
+            )}
+            {topNotes(w.notes, about, 8).map((n) => (
+              <NoteRow key={n.id} n={n}>
+                <span className="ml-auto max-w-[40%] shrink-0 truncate text-xs text-dim">{w.folderTitle(n.project) || 'Library'}</span>
+                <span className="shrink-0 text-xs text-faint">{relativeTime(n.updated)}</span>
+              </NoteRow>
+            ))}
+            {!!nav.folders.length && <h2 className={section}>Folders</h2>}
             {nav.folders.filter((f) => !f.parent).map((f) => (
               <button className={link} key={f.id} onClick={() => nav.folder(f.name)}>
                 <FolderIcon color={f.color} />
@@ -440,29 +513,30 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
               ))}
           </>
         )}
-        <div className={section + ' flex items-center justify-between'}>
-          <h2>{p?.linked ? 'Breeze documents' : 'Documents'}</h2>
-          {p?.linked && libraryPath && (
-            <button className="link text-xs" onClick={() => void reveal(false)}>Show notes on disk</button>
-          )}
-        </div>
-        {notes
-          .filter((n) => !p || n.access !== 'always')
-          .map((n) => (
-            <button key={n.id} className={link} onClick={() => w.openNote(n.id)}>
-              <FileText size={16} className="shrink-0 text-faint" />
-              <span className="truncate">{n.title}</span>
-              <span className="ml-auto shrink-0 text-xs text-faint">{relativeTime(n.updated)}</span>
-            </button>
-          ))}
-        {p &&
-          apps?.map((a) => (
-            <button className={link} key={a.slug} onClick={() => w.openArtifact(a.slug)}>
-              <ArrowUpRight size={16} />
-              {a.title}
-            </button>
-          ))}
-        {!notes.length && !apps?.length && <p className="text-sm text-dim">Documents you or Breeze create here will appear together.</p>}
+        {p && (
+          <>
+            <div className={section + ' flex items-center justify-between'}>
+              <h2>{(p.linked ? 'Breeze notes' : 'Notes') + (apps?.length ? ' and artifacts' : '')}</h2>
+              {p.linked && libraryPath && (
+                <button className="link text-xs" onClick={() => void reveal(false)}>Show notes on disk</button>
+              )}
+            </div>
+            {notes.filter((n) => n.access !== 'always').map((n) => (
+              <button key={n.id} className={link} onClick={() => w.openNote(n.id)}>
+                <FileText size={16} className="shrink-0 text-faint" />
+                <span className="truncate">{n.title}</span>
+                <span className="ml-auto shrink-0 text-xs text-faint">{relativeTime(n.updated)}</span>
+              </button>
+            ))}
+            {apps?.map((a) => (
+              <button className={link} key={a.slug} onClick={() => w.openArtifact(a.slug)}>
+                <ArrowUpRight size={16} />
+                {a.title}
+              </button>
+            ))}
+            {!notes.length && !apps?.length && <p className="text-sm text-dim">Notes you or Breeze create here will appear together.</p>}
+          </>
+        )}
         {!!chats.length && (
           <>
             <h2 className={section}>Chats</h2>
@@ -566,7 +640,7 @@ export function FolderForm({
     link: 'Add existing folder',
     file: 'Keep together',
     rename: 'Name and color',
-    note: 'New document',
+    note: 'New note',
     decision: 'Add folder context',
   }[kind];
   return (
@@ -585,7 +659,7 @@ export function FolderForm({
         )}
         {kind === 'file' && (
           <>
-            <p className="text-dim">Keep this chat and the documents it created in one folder. Its history and attachments stay with it.</p>
+            <p className="text-dim">Keep this chat and the notes it created in one folder. Its history and attachments stay with it.</p>
             {!!nav.folders.length && (
               <select aria-label="Folder" className={inputClass} value={choice} onChange={(e) => setChoice(e.target.value)}>
                 <option value="">Create a folder</option>
@@ -683,13 +757,13 @@ export function FolderForm({
             <textarea
               autoFocus={!!initial}
               className={inputClass + ' min-h-40'}
-              aria-label="Document text"
+              aria-label="Note text"
               value={body}
               placeholder="Write in Markdown…"
               onChange={(e) => setBody(e.target.value)}
             />
             <p className="text-xs text-dim">
-              {kind === 'decision' ? 'Every chat in this folder will use this text.' : 'Chats here can find and edit this document.'}
+              {kind === 'decision' ? 'Every chat in this folder will use this text.' : 'Chats here can find and edit this note.'}
             </p>
           </>
         )}
