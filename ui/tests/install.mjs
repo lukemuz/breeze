@@ -43,7 +43,7 @@ if [ "$1" = models ]; then
   exit 0
 fi
 [ "$1" = acp ] || exit 1
-exec /usr/bin/node "$HOME/acp.cjs"
+exec "${process.execPath}" "$HOME/acp.cjs"
 `,
   { mode: 0o700 },
 );
