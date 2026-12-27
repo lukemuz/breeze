@@ -45,6 +45,9 @@ type Chat struct {
 	Told time.Time
 	// Trouble is why Breeze cannot continue there.
 	Trouble string
+	// CopyFiles is how many changed files wait in a task's separate copy.
+	CopyFiles int
+	Folder    string
 }
 
 type Report struct {
@@ -187,6 +190,17 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, chats []Chat, update
 		if c.Trouble != "" {
 			it.ID, it.Kind, it.Section, it.Detail = Key("trouble", c.ID, c.Trouble), "failure", "health", c.Trouble
 			add(it)
+		}
+		if c.CopyFiles > 0 {
+			word := "files"
+			if c.CopyFiles == 1 {
+				word = "file"
+			}
+			detail := fmt.Sprintf("%d changed %s waiting for review.", c.CopyFiles, word)
+			if c.Folder != "" {
+				detail = fmt.Sprintf("%d changed %s in %s waiting for review.", c.CopyFiles, word, c.Folder)
+			}
+			add(Item{ID: Key("copy", c.ID, c.Updated, c.CopyFiles), Kind: "copy", Section: "needs", Title: c.Title, Detail: detail, At: c.Updated, Chat: c.ID})
 		}
 	}
 	for _, u := range updates {

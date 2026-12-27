@@ -46,9 +46,10 @@ type chatTurn struct {
 	// reply between them returns if it fails.
 	hideAfter, hideThrough string
 	// outside is set once this turn has read text other people wrote.
-	outside    bool
-	remembered []memory.Change
-	saves      []chats.Saved
+	outside     bool
+	remembered  []memory.Change
+	saves       []chats.Saved
+	checkpoints []turnCheckpoint
 	// tools are the connected tools chosen for this turn.
 	tools []string
 
@@ -635,6 +636,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			history = withinLimit(history, limit)
 		}
 	}
+	e.finishCheckpoints(context.WithoutCancel(turnCtx), turn, sessionID)
 	e.mu.Lock()
 	saves := turn.saves
 	e.mu.Unlock()

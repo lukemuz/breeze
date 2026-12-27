@@ -123,6 +123,7 @@ type NotifySettings struct {
 // PublicSettings is the redacted view safe to expose over HTTP/UI.
 type PublicSettings struct {
 	AIBriefing          bool                   `json:"ai_briefing"`
+	BriefingProvider    ProviderKind           `json:"briefing_provider"`
 	Provider            ProviderKind           `json:"provider"`
 	OpenRouterModel     string                 `json:"openrouter_model"`
 	FavoriteModels      []string               `json:"favorite_models"`
@@ -179,8 +180,13 @@ func (s Settings) EffectiveOpenRouterKey() string {
 
 // Public strips secret material before sending to clients.
 func (s Settings) Public() PublicSettings {
+	bp := s.BriefingProvider
+	if bp.IsCLI() {
+		bp = ""
+	}
 	return PublicSettings{
-		AIBriefing:          s.BriefingProvider != "" && s.Provider == s.BriefingProvider,
+		AIBriefing:          bp != "",
+		BriefingProvider:    bp,
 		Provider:            s.Provider,
 		OpenRouterModel:     s.OpenRouterModel,
 		FavoriteModels:      append([]string{}, s.FavoriteModels...),

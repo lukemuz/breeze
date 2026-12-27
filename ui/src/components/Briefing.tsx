@@ -5,13 +5,14 @@ import { briefingSections, clockTime, daySummary, greeting, preview } from '../l
 import { useWorkspace } from '../lib/workspace';
 import { dayLabel, errorMessage } from '../lib/format';
 import { secondaryButton } from './Cards';
+import { Changes } from './Changes';
 import { Select } from './Fields';
 import { Markdown } from './Markdown';
 const stamp = (v: string) => new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 function Entry({ it, day, reload }: { it: BriefItem; day: string; reload: () => void }) {
   const w = useWorkspace();
   const [busy, setBusy] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(it.kind === 'copy');
   const act = async (action: string) => {
     setBusy(true);
     try {
@@ -27,11 +28,13 @@ function Entry({ it, day, reload }: { it: BriefItem; day: string; reload: () => 
     }
   };
   const task = it.kind === 'task';
+  const copy = it.kind === 'copy';
   const news = it.section === 'news';
   const needs = it.section === 'needs';
   const overdue = it.due && it.due < day;
-  const label = overdue ? 'Overdue' : it.kind === 'failure' ? (needs ? 'Stopped' : 'Check failed') : needs ? 'Blocked' : '';
+  const label = overdue ? 'Overdue' : copy ? 'Review changes' : it.kind === 'failure' ? (needs ? 'Stopped' : 'Check failed') : needs ? 'Blocked' : '';
   const richText = news || needs;
+  const thread = it.chat ? w.state?.threads?.find((t) => t.id === it.chat) : undefined;
   return (
     <article className="flex items-start gap-3 py-1">
       {task && (
@@ -44,7 +47,7 @@ function Entry({ it, day, reload }: { it: BriefItem; day: string; reload: () => 
           onChange={() => void act('done')}
         />
       )}
-      <details className="group/entry min-w-0 flex-1" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+      <details className="group/entry min-w-0 flex-1" open={expanded} onToggle={(e) => setExpanded(e.currentTarget.open)}>
         <summary className="flex cursor-pointer list-none items-start gap-2 py-3 hover:text-ink">
           {news && <span className="mt-2 mr-1 size-1.5 shrink-0 rounded-full bg-news" />}
           <span className="min-w-0 flex-1 break-words">
@@ -60,30 +63,37 @@ function Entry({ it, day, reload }: { it: BriefItem; day: string; reload: () => 
         </summary>
         <div className="space-y-3 pb-4 text-sm break-words text-soft">
           {it.detail && (
-            richText ? expanded && <Markdown content={it.detail} /> : <p className="whitespace-pre-wrap">{it.detail}</p>
+            richText ? (expanded || copy) && <Markdown content={it.detail} /> : <p className="whitespace-pre-wrap">{it.detail}</p>
           )}
           <p className="text-xs leading-relaxed text-dim">
             {it.due ? 'Due ' + dayLabel(it.due) : stamp(it.at)}
           </p>
-          <div className="flex flex-wrap items-center gap-3 text-xs link">
-            {it.note && <button onClick={() => w.openNote(it.note!)}>Open note</button>}
-            {it.chat && <button onClick={() => w.openChat(it.chat!)}>Open chat</button>}
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            {copy && it.chat && <Changes folder={thread?.folder || ''} session={it.chat} />}
+            {it.note && <button className="link" onClick={() => w.openNote(it.note!)}>Open note</button>}
+            {it.chat && <button className="link" onClick={() => w.openChat(it.chat!)}>Open chat</button>}
             {it.kind !== 'warning' && (it.review ? (
-              <button className={secondaryButton} disabled={busy} onClick={() => void act('restore')}>Restore</button>
+              <button className={secondaryButton + ' ml-auto'} disabled={busy} onClick={() => void act('restore')}>Restore</button>
             ) : (
-              <Select
-                aria-label={'Review ' + it.title}
-                size="small"
-                className="ml-auto"
-                value=""
-                disabled={busy}
-                onChange={(e) => void act(e.target.value)}
-              >
-                <option value="" disabled>Review…</option>
-                <option value="hour">In an hour</option>
-                <option value="tomorrow">Tomorrow 8am</option>
-                <option value="review">Mark reviewed</option>
-              </Select>
+              <div className="ml-auto flex items-center gap-2">
+                {!copy && (
+                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => void act('review')}>
+                    Reviewed
+                  </button>
+                )}
+                <Select
+                  aria-label={'Snooze ' + it.title}
+                  size="small"
+                  value=""
+                  disabled={busy}
+                  onChange={(e) => void act(e.target.value)}
+                >
+                  <option value="" disabled>Snooze…</option>
+                  <option value="hour">In an hour</option>
+                  <option value="tomorrow">Tomorrow 8am</option>
+                  {copy && <option value="review">Mark reviewed</option>}
+                </Select>
+              </div>
             ))}
           </div>
         </div>
@@ -157,7 +167,7 @@ function DailySummary({ report, fallback, reload }: {
       {enabled && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
           <span title="Based on shared tasks and chats with news">
-            {unavailable ? 'Local summary · Check ChatGPT access in Settings'
+            {unavailable ? 'Local summary · Check briefing provider in Settings'
               : writing ? 'Writing your briefing…'
               : failed || status === 'error' ? 'Couldn’t update the AI briefing'
               : summary?.generated_at && 'AI briefing · ' + clockTime(summary.generated_at)}

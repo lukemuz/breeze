@@ -191,8 +191,8 @@ func New(dataDir string) (*Engine, error) {
 			t.acted = t.acted || item.Status == approvals.StatusApproved
 		}
 		e.mu.Unlock()
-		if item.Status == approvals.StatusPending && item.SessionID != "" && !e.present() {
-			e.push(notify.Message{Title: "Breeze needs your OK", Body: item.Title, Urgent: true, Path: chatPath(item.SessionID)})
+		if item.Status == approvals.StatusPending && !e.present() {
+			e.push(notify.Message{Title: "Breeze needs your OK", Body: item.Title, Urgent: true, Path: approvalPath(item)})
 		}
 	})
 	e.notify = e.Notify.Send
@@ -208,6 +208,7 @@ func (e *Engine) Start(ctx context.Context) {
 	e.ctx = ctx
 	e.mu.Unlock()
 	e.endLostTasks(ctx)
+	e.cleanCopies(ctx)
 	go e.runFollows(ctx)
 	go e.runSummaries(ctx)
 }
@@ -273,6 +274,13 @@ func (e *Engine) present() bool {
 }
 
 func chatPath(session string) string { return "/?chat=" + url.QueryEscape(session) }
+
+func approvalPath(item approvals.Item) string {
+	if item.SessionID != "" {
+		return "/?chat=" + url.QueryEscape(item.SessionID) + "&approval=" + url.QueryEscape(item.ID)
+	}
+	return "/?view=today&approval=" + url.QueryEscape(item.ID)
+}
 
 // push notifies the user's devices in the background.
 func (e *Engine) push(m notify.Message) {

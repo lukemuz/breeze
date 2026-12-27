@@ -360,6 +360,9 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 	if !e.stillLinked(a.folder) {
 		return nil, errRoot
 	}
+	if a.write {
+		e.captureCheckpoint(ctx, base.ID)
+	}
 	id, err := a.agent.Run(ctx, agents.Turn{
 		Dir: dir, Write: a.write, Auto: func() bool { return e.Auto(ctx, base.ID) }, Look: look,
 		Resume: resume, Model: a.model.Model, Prompt: prompt.String(), Images: images, Tools: tools,

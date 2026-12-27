@@ -367,16 +367,24 @@ export default function App({ connection, setConnection }: { connection: Connect
     [refreshState, showToast],
   );
 
-  // Notifications lead to /?chat=<id> or /?view=today.
+  const [focusApproval, setFocusApproval] = useState('');
+  // Notifications lead to /?chat=<id>, /?chat=<id>&approval=<id>, or /?view=today.
   const openPath = useCallback(
     (path: string) => {
       const params = new URL(path, window.location.origin).searchParams;
+      const approval = params.get('approval') || '';
       const chat = params.get('chat');
-      if (chat) openChat(chat);
-      else if (params.get('view') === 'today') setTab('today');
+      setFocusApproval(approval);
+      if (params.get('view') === 'today') setTab('today');
+      else if (chat) openChat(chat);
+      else if (approval) setTab('today');
     },
     [openChat],
   );
+  useEffect(() => {
+    if (!focusApproval || tab !== 'chat') return;
+    document.getElementById('approval-' + focusApproval)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [focusApproval, tab, state?.approvals?.length]);
   useEffect(() => {
     if (window.location.search) {
       openPath(window.location.search);
@@ -1037,7 +1045,9 @@ export default function App({ connection, setConnection }: { connection: Connect
           )}
 
           {tab === 'folder' && <FolderPage nav={nav} open={openFile} save={saveFolder} />}
-          {tab === 'today' && <TodayView offline={offline} state={state} onResolve={resolveApproval} approvalBusy={approvalBusy} />}
+          {tab === 'today' && (
+            <TodayView offline={offline} state={state} focusApproval={focusApproval} onResolve={resolveApproval} approvalBusy={approvalBusy} />
+          )}
 
           {tab === 'ongoing' && (
             <OngoingView />

@@ -511,6 +511,7 @@ func (e *Engine) runBinding(session string) luft.ToolBinding {
 			if err := e.claim(ctx, session); err != nil {
 				return "", err
 			}
+			e.captureCheckpoint(ctx, session)
 			cmd := shell.Command{
 				Dir: f.root, Text: in.Command, Sandbox: sandbox, Timeout: time.Duration(in.Seconds) * time.Second,
 				Cache: filepath.Join(e.DataDir, "cache", "sandbox"), Hide: []string{e.DataDir},

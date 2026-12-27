@@ -226,3 +226,70 @@ func (e *Engine) copyReport(ctx context.Context, session string) string {
 	}
 	return fmt.Sprintf("\n\n%d changed files wait for your review in this task. The project does not have them yet.", n)
 }
+
+// copyChangedCount counts modified and untracked files in a task's copy
+// without reading full diffs.
+func (e *Engine) copyChangedCount(ctx context.Context, c chats.Chat) int {
+	if c.Task == nil || c.Task.Copy == "" {
+		return 0
+	}
+	dir := e.copyDir(c.ID)
+	if _, err := os.Stat(dir); err != nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	seen := map[string]bool{}
+	if out, err := git(ctx, dir, nil, "", "diff", "--name-only", "--no-renames", "-z", c.Task.Copy); err == nil {
+		for _, name := range zeroSplit(out) {
+			seen[name] = true
+		}
+	}
+	if out, err := git(ctx, dir, nil, "", "ls-files", "-o", "--exclude-standard", "-z"); err == nil {
+		for _, name := range zeroSplit(out) {
+			seen[name] = true
+		}
+	}
+	return len(seen)
+}
+
+// cleanCopies removes orphaned worktree directories left behind by archived,
+// deleted or interrupted tasks and prunes Git's worktree records.
+func (e *Engine) cleanCopies(ctx context.Context) {
+	copiesDir := filepath.Join(e.DataDir, "copies")
+	entries, err := os.ReadDir(copiesDir)
+	if err != nil {
+		return
+	}
+	list, err := e.Chats.List(ctx, false)
+	if err != nil {
+		return
+	}
+	keep := map[string]bool{}
+	for _, c := range list {
+		if c.Task != nil && c.Task.Copy != "" {
+			keep[c.ID] = true
+		}
+	}
+	removed := false
+	for _, entry := range entries {
+		if keep[entry.Name()] {
+			continue
+		}
+		if os.RemoveAll(filepath.Join(copiesDir, entry.Name())) == nil {
+			removed = true
+		}
+	}
+	if !removed {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	e.gitMu.Lock()
+	defer e.gitMu.Unlock()
+	for _, f := range e.linkedFolders() {
+		if ownsGit(f.root) {
+			_, _ = git(ctx, f.root, nil, "", "worktree", "prune")
+		}
+	}
+}

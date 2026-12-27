@@ -157,7 +157,7 @@ export interface MessageVersions {
 
 export interface SavedChange {
   id: string;
-  kind: 'note' | 'artifact' | 'file';
+  kind: 'note' | 'artifact' | 'file' | 'checkpoint';
   action: string;
   target: string;
   title: string;
@@ -354,6 +354,7 @@ interface ArtifactFull extends ArtifactMeta {
 
 export interface PublicSettings {
   ai_briefing: boolean;
+  briefing_provider?: '' | 'chatgpt' | 'openrouter' | 'local';
   provider: 'chatgpt' | 'openrouter' | 'local' | string;
   agents: Record<string, { on: boolean; model?: string }>;
   openrouter_model: string;

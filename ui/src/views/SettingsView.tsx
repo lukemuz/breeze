@@ -113,24 +113,34 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
             <ChatGPTSettings plan={state.chatgpt} selected={false} />
           </details>
         ))}
-      {s.provider && !isAgent(s.provider) && (
-        <label className="flex cursor-pointer items-start gap-3 border-t border-line pt-4 text-xs leading-relaxed text-dim">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={!!s.ai_briefing}
-            onChange={(e) => save({ ai_briefing: e.target.checked }, 'Today preferences saved')}
-          />
-          <span>
-            <strong className="block text-sm font-medium text-ink">Generate a daily briefing for Today</strong>
-            Use this provider for a short summary of shared tasks and chats with news. Breeze checks for changes from 8 am and when you open
-            Today. Model usage applies. Private notes and local mail and calendar details stay on this device.
-            {s.provider === 'chatgpt' && !state.chatgpt?.background && (
-              <span className="mt-1 block text-accent">This needs “Let Breeze use your plan while you’re away” above.</span>
-            )}
-          </span>
-        </label>
-      )}
+      <div className="space-y-2 border-t border-line pt-4 text-xs leading-relaxed text-dim">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="briefing-provider" className="text-sm font-medium text-ink">
+            Generate a daily briefing for Today
+          </label>
+          <Select
+            id="briefing-provider"
+            size="small"
+            value={s.briefing_provider ?? (s.ai_briefing && !isAgent(s.provider) ? s.provider : '')}
+            onChange={(e) => void save({ briefing_provider: e.target.value }, 'Today preferences saved')}
+          >
+            <option value="">Off</option>
+            <option value="local">Local ({s.local_model || 'server'})</option>
+            <option value="openrouter">OpenRouter{s.has_openrouter_api_key ? '' : ' (needs API key)'}</option>
+            <option value="chatgpt">ChatGPT plan{state.chatgpt?.active ? '' : ' (not connected)'}</option>
+          </Select>
+        </div>
+        <p>
+          Writes a short summary of shared tasks and chats with news from 8 am and when you open Today, even when your default chat model is an
+          installed agent. Private notes stay on this device.
+        </p>
+        {s.briefing_provider === 'chatgpt' && !state.chatgpt?.background && (
+          <p className="text-accent">This needs “Let Breeze use your plan while you’re away” above.</p>
+        )}
+        {s.briefing_provider === 'openrouter' && !s.has_openrouter_api_key && (
+          <p className="text-accent">Add an OpenRouter API key above to use it for Today’s briefing.</p>
+        )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {s.provider === 'openrouter' && (
           <>

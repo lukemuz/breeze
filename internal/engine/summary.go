@@ -56,7 +56,7 @@ func (e *Engine) summaryInput(rep briefing.Report) string {
 	if len(facts) == 0 {
 		return ""
 	}
-	priority := map[string]int{"decision": 0, "blocked": 1, "task": 2, "update": 3, "failure": 4, "delay": 5}
+	priority := map[string]int{"decision": 0, "copy": 1, "blocked": 1, "task": 2, "update": 3, "failure": 4, "delay": 5}
 	sort.Slice(facts, func(i, j int) bool {
 		a, b := facts[i], facts[j]
 		if a.Kind != b.Kind {
@@ -84,11 +84,12 @@ type summaryRequest struct {
 
 func (e *Engine) summaryRequest(rep briefing.Report) (summaryRequest, Summary) {
 	cfg := e.Settings.Get()
-	if cfg.Provider == "" || cfg.Provider != cfg.BriefingProvider {
+	bp := cfg.BriefingProvider
+	if bp == "" || bp.IsCLI() {
 		return summaryRequest{}, Summary{Status: "off"}
 	}
 	var revision string
-	switch cfg.Provider {
+	switch bp {
 	case config.ProviderChatGPT:
 		plan := e.ChatGPT.State()
 		if plan.Active == "" || !plan.Background || plan.Model == "" {
@@ -96,15 +97,24 @@ func (e *Engine) summaryRequest(rep briefing.Report) (summaryRequest, Summary) {
 		}
 		revision = plan.Revision
 	case config.ProviderLocal:
+		if cfg.LocalBaseURL == "" || cfg.LocalModel == "" {
+			return summaryRequest{}, Summary{Status: "unavailable"}
+		}
 		revision = briefing.Key(cfg.LocalBaseURL, cfg.LocalModel)
 	case config.ProviderOpenRouter:
+		if cfg.EffectiveOpenRouterKey() == "" || cfg.OpenRouterModel == "" {
+			return summaryRequest{}, Summary{Status: "unavailable"}
+		}
 		revision = cfg.OpenRouterModel
+	default:
+		return summaryRequest{}, Summary{Status: "off"}
 	}
 	input := e.summaryInput(rep)
 	if input == "" {
 		return summaryRequest{}, Summary{Status: "empty"}
 	}
-	req := summaryRequest{cfg, briefing.Key(cfg.Provider, revision, input), input}
+	cfg.Provider = bp
+	req := summaryRequest{cfg, briefing.Key(bp, revision, input), input}
 	return req, Summary{Status: "pending"}
 }
 
@@ -194,7 +204,7 @@ func (e *Engine) runSummaries(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		cfg := e.Settings.Get()
-		if cfg.BriefingProvider != "" && cfg.BriefingProvider == cfg.Provider && time.Now().Hour() >= 8 {
+		if cfg.BriefingProvider != "" && !cfg.BriefingProvider.IsCLI() && time.Now().Hour() >= 8 {
 			e.GenerateSummary(ctx, false)
 		}
 		select {
