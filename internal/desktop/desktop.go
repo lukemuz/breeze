@@ -67,6 +67,21 @@ func (h *Host) Local(r *http.Request) bool {
 		(r.Header.Get("Origin") == "" || r.Header.Get("Origin") == "http://"+h.Address)
 }
 
+// Direct reports that a request comes from a browser on this computer, and not
+// through a proxy or from a page on another site.
+func Direct(r *http.Request) bool {
+	host := func(address string) string {
+		if h, _, err := net.SplitHostPort(address); err == nil {
+			return h
+		}
+		return address
+	}
+	own := host(r.Host)
+	origin := r.Header.Get("Origin")
+	return net.ParseIP(host(r.RemoteAddr)).IsLoopback() && (own == "localhost" || net.ParseIP(own).IsLoopback()) &&
+		r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("Forwarded") == "" && (origin == "" || origin == "http://"+r.Host)
+}
+
 type activation struct{ Proof, Ticket string }
 
 // Reopening the app should never start another scheduler. Only a second

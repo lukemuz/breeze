@@ -38,7 +38,7 @@ export const providerName = (id: string) =>
   isAgent(id) ? 'Installed agent' : ({ chatgpt: 'ChatGPT plan', local: 'On your computer', openrouter: 'OpenRouter' })[id] ?? id;
 
 export function priceLabel(m: ModelOption): string {
-  if (isAgent(m.provider)) return m.model === 'default' ? 'Its own default model' : modelName(m);
+  if (isAgent(m.provider)) return m.model === 'default' ? 'Its own default model' : AGENTS[m.provider];
   if (m.provider === 'chatgpt') return 'Included in your plan';
   if (m.provider === 'local') return 'Free';
   if (!m.input_price && !m.output_price) return m.model.endsWith(':free') ? 'Free' : '';

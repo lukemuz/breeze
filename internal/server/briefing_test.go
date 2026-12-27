@@ -55,7 +55,8 @@ func TestMondayBriefing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, c := range map[string]chats.Options{
-		"chat-news":    {Unread: true, Follow: &chats.Follow{What: "Watch", Next: now.Add(time.Hour)}},
+		"chat-news":    {Unread: true, Follow: &chats.Follow{What: "Watch", Next: now.Add(time.Hour), Log: []chats.Check{{At: now, Note: "Price dropped", Told: true}}}},
+		"chat-unread":  {Unread: true},
 		"chat-trouble": {Follow: &chats.Follow{What: "Watch", Log: []chats.Check{{At: now, Trouble: "The site is down"}}}},
 		"chat-quiet":   {Follow: &chats.Follow{What: "Watch", Log: []chats.Check{{At: now, Trouble: "down"}, {At: now, Note: "same"}}}},
 	} {
@@ -77,21 +78,28 @@ func TestMondayBriefing(t *testing.T) {
 		return out
 	}
 	items := read()
-	for kind, count := range map[string]int{"task": 1, "decision": 1, "failure": 1, "update": 1, "warning": 0} {
+	for kind, count := range map[string]int{"task": 1, "decision": 1, "failure": 1, "update": 2, "warning": 0} {
 		if len(items[kind]) != count {
 			t.Fatalf("want %d %s, got %+v", count, kind, items)
 		}
 	}
-	if items["update"][0].Chat != "chat-news" || items["failure"][0].Chat != "chat-trouble" || items["decision"][0].Chat != "chat-news" {
+	if items["failure"][0].Chat != "chat-trouble" || items["decision"][0].Chat != "chat-news" {
 		t.Fatal(items)
 	}
 	call("/api/briefing/"+items["task"][0].ID, `{"action":"hour"}`, 200, nil)
 	call("/api/briefing/"+items["decision"][0].ID, `{"action":"review"}`, 409, nil)
-	call("/api/briefing/"+items["update"][0].ID, `{"action":"review"}`, 200, nil)
+	for _, u := range items["update"] {
+		call("/api/briefing/"+u.ID, `{"action":"review"}`, 200, nil)
+	}
 	restart()
 	items = read()
-	if len(items["update"]) != 1 || items["task"][0].Review != "snoozed" || items["update"][0].Review != "reviewed" {
+	if len(items["update"]) != 1 || items["update"][0].Chat != "chat-news" || items["task"][0].Review != "snoozed" || items["update"][0].Review != "reviewed" {
 		t.Fatal(items)
+	}
+	for _, id := range []string{"chat-news", "chat-unread"} {
+		if c, err := e.Chats.Get(t.Context(), id); err != nil || c.Unread {
+			t.Fatalf("review should clear unread on %s: err=%v unread=%v", id, err, c.Unread)
+		}
 	}
 	var res struct {
 		Settings struct {

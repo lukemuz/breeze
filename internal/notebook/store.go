@@ -1,22 +1,26 @@
-// Package notebook stores portable Markdown. The first line holds Breeze's
-// metadata as an invisible Markdown comment. The body remains user-owned.
+// Package notebook stores notes as plain Markdown files that belong to the user.
+// What only Breeze needs to know about them is in a private index.
 package notebook
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lukemuz/breeze/internal/localfile"
+	"github.com/lukemuz/breeze/internal/shelf"
 )
 
 var ErrConflict = errors.New("this note changed elsewhere. Keep your draft and compare it with the saved version")
@@ -47,7 +51,9 @@ func (m Metadata) InChat() bool {
 
 type Note struct {
 	Metadata
-	ID       string    `json:"id"`
+	ID string `json:"id"`
+	// File is its name in the folder.
+	File     string    `json:"file,omitempty"`
 	Body     string    `json:"body"`
 	Revision string    `json:"revision"`
 	Updated  time.Time `json:"updated"`
@@ -60,18 +66,101 @@ type Task struct {
 	Due  string `json:"due,omitempty"`
 }
 type Store struct {
-	mu           sync.RWMutex
-	dir, history string
+	mu      sync.Mutex
+	files   *shelf.Shelf
+	path    string
+	index   map[string]entry
+	history string
 }
 
-func Open(dataDir string) (*Store, error) {
-	s := &Store{dir: filepath.Join(dataDir, "notebook"), history: filepath.Join(dataDir, "history", "notes")}
-	for _, dir := range []string{s.dir, s.history} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
+// entry is what Breeze knows about one note besides its text.
+type entry struct {
+	Metadata
+	File string `json:"file"`
+	// Sum is the text's checksum when Breeze last saw it.
+	Sum string `json:"sum"`
+}
+
+const extension = ".md"
+
+func Open(dataDir string, files *shelf.Shelf) (*Store, error) {
+	s := &Store{
+		files: files, path: filepath.Join(dataDir, "notes.json"), index: map[string]entry{},
+		history: filepath.Join(dataDir, "history", "notes"),
+	}
+	if err := os.MkdirAll(s.history, 0700); err != nil {
+		return nil, err
+	}
+	err := localfile.Read(s.path, &s.index)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := s.adopt(filepath.Join(dataDir, "notebook")); err != nil {
 			return nil, err
 		}
+		return s, s.keep()
+	}
+	if err != nil || s.index == nil {
+		return nil, errors.New("cannot read notes.json")
 	}
 	return s, nil
+}
+
+func (s *Store) keep() error { return localfile.Save(s.path, s.index) }
+
+// adopt copies the notes of earlier versions, which kept them in Breeze's
+// private storage under their IDs. The originals stay where they are.
+func (s *Store) adopt(old string) error {
+	entries, err := os.ReadDir(old)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	dirs := []string{old}
+	for _, d := range entries {
+		if d.IsDir() && strings.HasPrefix(d.Name(), "folder-") {
+			dirs = append(dirs, filepath.Join(old, d.Name()))
+		}
+	}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		for _, f := range entries {
+			id, ok := strings.CutSuffix(f.Name(), extension)
+			if !ok || !validID.MatchString(id) || !f.Type().IsRegular() {
+				continue
+			}
+			n, err := read(filepath.Join(dir, f.Name()), id)
+			if err != nil {
+				log.Printf("breeze: left %s in %s: %v", f.Name(), dir, err)
+				continue
+			}
+			to, err := s.files.Ensure(n.Project)
+			if err != nil {
+				return err
+			}
+			name := s.files.Same(n.Project, n.Title, extension, []byte(n.Body), func(file string) bool { return s.named(n.Project, file) != "" }) + extension
+			if name == extension {
+				name = shelf.Free(to, n.Title, "", extension) + extension
+				if err := shelf.Write(filepath.Join(to, name), []byte(n.Body)); err != nil {
+					return err
+				}
+			}
+			if err := os.Chtimes(filepath.Join(to, name), n.Updated, n.Updated); err != nil {
+				return err
+			}
+			s.index[id] = entry{n.Metadata, name, shelf.Sum([]byte(n.Body))}
+		}
+	}
+	return nil
+}
+
+func (s *Store) named(folder, file string) string {
+	for id, e := range s.index {
+		if e.Project == folder && e.File == file {
+			return id
+		}
+	}
+	return ""
 }
 
 // ParseTasks extracts Markdown checkboxes and optional @YYYY-MM-DD due dates.
@@ -135,25 +224,36 @@ func tasks(body string) []Task {
 	return out
 }
 
-func read(path, id string) (Note, error) {
+// text reads a file the way every note is read.
+func text(path string, limit int64) (string, time.Time, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Note{}, ErrMissing
+		return "", time.Time{}, ErrMissing
 	}
 	if err != nil {
-		return Note{}, err
+		return "", time.Time{}, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxSize+4096 {
-		return Note{}, fmt.Errorf("unreadable note %s", id)
+	name := filepath.Base(path)
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return "", time.Time{}, fmt.Errorf("unreadable note %s", name)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return Note{}, err
+		return "", time.Time{}, err
 	}
 	if !utf8.Valid(raw) {
-		return Note{}, fmt.Errorf("invalid encoding in %s", id)
+		return "", time.Time{}, fmt.Errorf("invalid encoding in %s", name)
 	}
-	n := Note{ID: id, Updated: info.ModTime().UTC(), Body: string(raw), Revision: fmt.Sprintf("%x", sha256.Sum256(raw))}
+	return string(raw), info.ModTime().UTC(), nil
+}
+
+// read loads a saved version, which starts with its metadata as a comment.
+func read(path, id string) (Note, error) {
+	raw, at, err := text(path, maxSize+4096)
+	if err != nil {
+		return Note{}, err
+	}
+	n := Note{ID: id, Updated: at, Body: raw, Revision: shelf.Sum([]byte(raw))}
 	n.Title = id
 	n.Access = "private"
 	if strings.HasPrefix(n.Body, marker) {
@@ -168,87 +268,168 @@ func read(path, id string) (Note, error) {
 	return n, nil
 }
 
-// The membership key is independent of the display title. Never use the
-// supplied name as a path. A linked directory stays entirely untouched.
-func (s *Store) Folder(name string) string {
-	if name == "" {
-		return s.dir
-	}
-	slug := strings.Trim(regexp.MustCompile("[^a-z0-9]+").ReplaceAllString(strings.ToLower(name), "-"), "-")
-	hash := sha256.Sum256([]byte(name))
-	return filepath.Join(s.dir, fmt.Sprintf("folder-%s-%x", slug[:min(40, len(slug))], hash[:8]))
+// whole is a note with its metadata, as versions are saved. Its checksum is the
+// note's revision, so a change to either is a change to the note.
+func whole(n Note) ([]byte, error) {
+	meta, err := json.Marshal(n.Metadata)
+	return []byte(marker + string(meta) + " -->\n" + n.Body), err
 }
 
-func (s *Store) EnsureFolder(name string) (string, error) {
-	dir := s.Folder(name)
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+// Folder is where the notes of a folder are. It may not exist yet.
+func (s *Store) Folder(name string) string { return s.files.Dir(name) }
+
+func (s *Store) EnsureFolder(name string) (string, error) { return s.files.Ensure(name) }
+
+// Folders lists the folders that exist on disk.
+func (s *Store) Folders() []string { return s.files.Folders() }
+
+func (s *Store) load(id string) (Note, error) {
+	e := s.index[id]
+	body, at, err := text(filepath.Join(s.files.Dir(e.Project), e.File), maxSize)
+	if err != nil {
+		return Note{}, err
+	}
+	n := Note{Metadata: e.Metadata, ID: id, File: e.File, Body: body, Updated: at, Tasks: tasks(body)}
+	raw, err := whole(n)
+	n.Revision = shelf.Sum(raw)
+	return n, err
+}
+
+func newID(title string) (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return "", ErrMissing
+	slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(title), "-")
+	slug = strings.Trim(slug[:min(len(slug), 55)], "-")
+	if slug == "" {
+		slug = "note"
 	}
-	return dir, nil
+	return slug + "-" + hex.EncodeToString(b[:]), nil
 }
 
-func (s *Store) dirs() ([]string, error) {
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return nil, err
+// catchUp matches the index to the files, which people may add, edit, move,
+// rename and delete in any app. The index keeps notes whose file is gone, in
+// case it comes back.
+func (s *Store) catchUp() error {
+	type place struct{ folder, file string }
+	known := map[place]string{}
+	gone := map[string]bool{}
+	for id, e := range s.index {
+		known[place{e.Project, e.File}] = id
+		gone[id] = true
 	}
-	dirs := []string{s.dir}
-	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), "folder-") {
-			dirs = append(dirs, filepath.Join(s.dir, entry.Name()))
+	var loose []place
+	for _, folder := range append([]string{""}, s.files.Folders()...) {
+		for _, file := range s.files.Files(folder, extension) {
+			if id := known[place{folder, file}]; id != "" {
+				delete(gone, id)
+			} else {
+				loose = append(loose, place{folder, file})
+			}
 		}
 	}
-	return dirs, nil
-}
-func (s *Store) locate(id string) (Note, string, error) {
-	if !validID.MatchString(id) {
-		return Note{}, "", ErrMissing
-	}
-	dirs, err := s.dirs()
-	if err != nil {
-		return Note{}, "", err
-	}
-	for _, dir := range dirs {
-		path := filepath.Join(dir, id+".md")
-		n, err := read(path, id)
-		if !errors.Is(err, ErrMissing) {
-			return n, path, err
+	// A new file is there for chats to use. While a private note is missing,
+	// a new file may be that note after an edit, so it stays private too.
+	access := "general"
+	var missing []string
+	for id := range gone {
+		missing = append(missing, id)
+		if e := s.index[id]; !e.InChat() && !e.Archived {
+			access = "private"
 		}
 	}
-	return Note{}, "", ErrMissing
+	sort.Strings(missing)
+	changed := false
+	renamed := map[string]string{}
+	for _, p := range loose {
+		if to := renamed[p.folder]; to != "" {
+			p.folder = to
+		}
+		body, _, err := text(filepath.Join(s.files.Dir(p.folder), p.file), maxSize)
+		if err != nil {
+			continue
+		}
+		sum, title := shelf.Sum([]byte(body)), strings.TrimSuffix(p.file, extension)
+		at := slices.IndexFunc(missing, func(id string) bool { return s.index[id].Sum == sum })
+		if at < 0 {
+			id, err := newID(title)
+			if err != nil {
+				return err
+			}
+			s.index[id] = entry{Metadata{Title: title, Project: p.folder, Access: access}, p.file, sum}
+		} else {
+			id := missing[at]
+			missing = slices.Delete(missing, at, at+1)
+			e := s.index[id]
+			if e.Project != p.folder && s.files.Moved(e.Project, p.folder) {
+				renamed[p.folder] = e.Project
+				p.folder = e.Project
+			}
+			if e.File != p.file {
+				e.Title = title
+			}
+			e.Project, e.File = p.folder, p.file
+			s.index[id] = e
+		}
+		changed = true
+	}
+	if changed {
+		return s.keep()
+	}
+	return nil
 }
-func (s *Store) get(id string) (Note, error) { n, _, err := s.locate(id); return n, err }
-func (s *Store) Get(id string) (Note, error) { s.mu.RLock(); defer s.mu.RUnlock(); return s.get(id) }
+
+func (s *Store) get(id string) (Note, error) {
+	if _, ok := s.index[id]; !ok || !validID.MatchString(id) {
+		return Note{}, ErrMissing
+	}
+	n, err := s.load(id)
+	if errors.Is(err, ErrMissing) {
+		if err := s.catchUp(); err != nil {
+			return Note{}, err
+		}
+		n, err = s.load(id)
+	}
+	return n, err
+}
+func (s *Store) Get(id string) (Note, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.get(id) }
 
 func (s *Store) List() ([]Note, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	dirs, err := s.dirs()
-	if err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.catchUp(); err != nil {
 		return nil, err
 	}
 	out := []Note{}
-	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
+	changed := false
+	for id, e := range s.index {
+		n, err := s.load(id)
+		if errors.Is(err, ErrMissing) {
+			continue
+		}
 		if err != nil {
+			// One file that is not text must not hide all the others.
+			log.Printf("breeze: skipped a note: %v", err)
+			continue
+		}
+		if sum := shelf.Sum([]byte(n.Body)); sum != e.Sum {
+			e.Sum, changed = sum, true
+			s.index[id] = e
+		}
+		out = append(out, n)
+	}
+	if changed {
+		if err := s.keep(); err != nil {
 			return nil, err
 		}
-		for _, entry := range entries {
-			id, ok := strings.CutSuffix(entry.Name(), ".md")
-			if !ok || !validID.MatchString(id) || !entry.Type().IsRegular() {
-				continue
-			}
-			n, err := read(filepath.Join(dir, entry.Name()), id)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, n)
-		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Updated.Equal(out[j].Updated) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].Updated.After(out[j].Updated)
+	})
 	return out, nil
 }
 
@@ -273,25 +454,16 @@ func (s *Store) save(n Note) (Note, error) {
 	if n.Origin != "assistant" {
 		n.Origin = ""
 	}
-	var from string
+	var old Note
 	if n.ID == "" {
-		var b [8]byte
-		if _, err := rand.Read(b[:]); err != nil {
+		id, err := newID(n.Title)
+		if err != nil {
 			return Note{}, err
 		}
-		slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(n.Title), "-")
-		slug = strings.Trim(slug[:min(len(slug), 55)], "-")
-		if slug == "" {
-			slug = "note"
-		}
-		n.ID = slug + "-" + hex.EncodeToString(b[:])
-		if _, err := s.get(n.ID); !errors.Is(err, ErrMissing) {
-			return Note{}, ErrConflict
-		}
+		n.ID = id
 	} else {
-		old, path, err := s.locate(n.ID)
-		from = path
-		if err != nil {
+		var err error
+		if old, err = s.get(n.ID); err != nil {
 			return Note{}, err
 		}
 		if old.Revision != n.Revision {
@@ -306,54 +478,56 @@ func (s *Store) save(n Note) (Note, error) {
 		if err = os.MkdirAll(dir, 0700); err != nil {
 			return Note{}, err
 		}
-		prev := filepath.Join(dir, fmt.Sprintf("%019d-%s.md", time.Now().UnixNano(), old.Revision[:16]))
-		if err = write(prev, old); err != nil {
+		raw, err := whole(old)
+		if err != nil {
+			return Note{}, err
+		}
+		if err = shelf.Write(filepath.Join(dir, fmt.Sprintf("%019d-%s.md", time.Now().UnixNano(), old.Revision[:16])), raw); err != nil {
 			return Note{}, err
 		}
 	}
-	dir, err := s.EnsureFolder(n.Project)
+	dir, err := s.files.Ensure(n.Project)
 	if err != nil {
 		return Note{}, err
 	}
-	to := filepath.Join(dir, n.ID+".md")
-	if from != "" && from != to {
-		if _, err := os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
-			return Note{}, ErrConflict
+	e := entry{n.Metadata, old.File, shelf.Sum([]byte(old.Body))}
+	if n.Title != old.Title || n.Project != old.Project || old.File == "" {
+		current := ""
+		if n.Project == old.Project {
+			current = strings.TrimSuffix(old.File, extension)
 		}
+		e.File = shelf.Free(dir, n.Title, current, extension) + extension
+	}
+	to := filepath.Join(dir, e.File)
+	// Move first, then change the text. If Breeze stops in between, the file
+	// is still recognized by what it says.
+	if from := filepath.Join(s.files.Dir(old.Project), old.File); old.File != "" && from != to {
 		if err := os.Rename(from, to); err != nil {
 			return Note{}, err
 		}
 	}
-	if err := write(to, n); err != nil {
-		return Note{}, err
+	if old.File != "" {
+		s.index[n.ID] = e
+		if err := s.keep(); err != nil {
+			return Note{}, err
+		}
 	}
-	return s.get(n.ID)
+	if old.File == "" || n.Body != old.Body {
+		if err := shelf.Write(to, []byte(n.Body)); err != nil {
+			return Note{}, err
+		}
+		e.Sum = shelf.Sum([]byte(n.Body))
+		s.index[n.ID] = e
+		if err := s.keep(); err != nil {
+			return Note{}, err
+		}
+	}
+	return s.load(n.ID)
 }
-func write(path string, n Note) error {
-	meta, err := json.Marshal(n.Metadata)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".note-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.WriteString(marker + string(meta) + " -->\n" + n.Body)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cl := f.Close(); err == nil {
-		err = cl
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
-}
+
 func (s *Store) History(id string) ([]string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.get(id); err != nil {
 		return nil, err
 	}
@@ -371,8 +545,8 @@ func (s *Store) History(id string) ([]string, error) {
 	return out, nil
 }
 func (s *Store) Version(id, v string) (Note, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !validID.MatchString(id) || !validVersion.MatchString(v) {
 		return Note{}, ErrMissing
 	}

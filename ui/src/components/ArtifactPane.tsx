@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Code2, Download, MoreHorizontal, Pin, PinOff, RefreshCw, Trash2 } from 'lucide-react';
 import type { ArtifactMeta, ArtifactVersion } from '../lib/api';
 import { standalone } from '../lib/artifact';
@@ -17,6 +18,7 @@ export function ArtifactPane({
   rev,
   before,
   after,
+  bar,
   onRefresh,
   onChanged,
 }: {
@@ -24,6 +26,8 @@ export function ArtifactPane({
   rev: number;
   before?: ReactNode;
   after?: ReactNode;
+  /** Where the title and actions go, if not above the page. */
+  bar?: HTMLElement | null;
   /** Asks Breeze to bring it up to date. */
   onRefresh: () => void;
   /** Called after a change made here. */
@@ -81,11 +85,12 @@ export function ArtifactPane({
     </button>
   );
 
-  return (
-    <>
-      <header className="flex shrink-0 items-center gap-1 border-b border-line px-1 lg:h-11 lg:px-2">
+  const head = (
+      <header className={bar ? 'flex min-w-0 flex-1 items-center gap-1' : 'flex shrink-0 items-center gap-1 border-b border-line px-1 lg:h-11 lg:px-2'}>
         {before}
-        <h2 className={'min-w-0 flex-1 truncate text-sm font-medium text-ink ' + (before ? '' : 'pl-2')}>{title}</h2>
+        <h2 className={bar ? 'min-w-0 flex-1 truncate text-sm font-medium text-strong' : 'min-w-0 flex-1 truncate text-sm font-medium text-ink ' + (before ? '' : 'pl-2')}>
+          {title}
+        </h2>
         {code === undefined && last > 0 && (
           <span role="group" aria-label="Versions" className="flex shrink-0 items-center text-xs text-dim">
             {step(-1, 'Previous version', ChevronLeft)}
@@ -142,6 +147,11 @@ export function ArtifactPane({
         </Menu>
         {after}
       </header>
+  );
+
+  return (
+    <>
+      {bar === undefined ? head : bar && createPortal(head, bar)}
       {code !== undefined ? (
         <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
           <div className="flex flex-wrap justify-end gap-2">

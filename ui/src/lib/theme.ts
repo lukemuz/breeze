@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
+import { changed, look, LOOK, type Look } from './look';
 
 export type Theme = 'system' | 'light' | 'dark';
 
 const KEY = 'breeze.theme';
-const changed = new EventTarget();
 const light = window.matchMedia('(prefers-color-scheme: light)');
 
 function theme(): Theme {
@@ -20,8 +20,11 @@ function shownTheme(): 'light' | 'dark' {
 /** Applies the setting. index.html does the same before the first paint. */
 function apply() {
   const root = document.documentElement;
-  if (theme() === 'system') delete root.dataset.theme;
-  else root.dataset.theme = theme();
+  const chosen = theme();
+  if (chosen === 'system') delete root.dataset.theme;
+  else root.dataset.theme = chosen;
+  if (look() === 'classic') delete root.dataset.look;
+  else root.dataset.look = 'studio';
   const bar = getComputedStyle(document.body).backgroundColor;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bar);
   changed.dispatchEvent(new Event('change'));
@@ -33,10 +36,15 @@ export function setTheme(next: Theme) {
   apply();
 }
 
+export function setLook(next: Look) {
+  localStorage.setItem(LOOK, next);
+  apply();
+}
+
 /** Follows the device and other open tabs. */
 export function watchTheme() {
   light.addEventListener('change', apply);
-  window.addEventListener('storage', (e) => e.key === KEY && apply());
+  window.addEventListener('storage', (e) => (e.key === KEY || e.key === LOOK) && apply());
   apply();
 }
 

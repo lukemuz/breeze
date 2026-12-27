@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
+  Columns2,
   ChevronDown,
-  FolderPlus,
+  Maximize2,
   Menu as Bars,
   MessageSquare,
+  PanelLeft,
   SquarePen,
   ArrowLeft,
   PanelRight,
   FileText,
+  X,
 } from 'lucide-react';
 import { BackgroundWork } from './components/BackgroundWork';
 import { createReply } from './lib/reply';
@@ -37,6 +40,7 @@ import { NotesView } from './views/NotesView';
 import { WorkspaceContext, useNotebook } from './lib/workspace';
 
 import { FolderIcon } from './components/FolderIcon';
+import { FolderPick } from './components/FolderPick';
 import { FolderForm, FolderPage, folderTrail, type FolderNav, type FileView, type FolderAction } from './components/Folders';
 import { Document, FilePreview } from './components/Document';
 import { Using, useWork } from './components/Using';
@@ -44,6 +48,14 @@ import { useDraft } from './lib/useDraft';
 import { prefix } from './lib/drafts';
 import { inChat, ownChats } from './lib/notes';
 import type { Lasting, Project, Work } from './lib/api';
+import { FolderView } from './calm/FolderView';
+import { DirIcon, DocIcon } from './calm/Icons';
+import { Side } from './calm/Side';
+import { Start } from './calm/Start';
+import { ArtifactPane, paneIcon } from './components/ArtifactPane';
+import { ChangesPane } from './components/Changes';
+import type { Source, Start as Point } from './lib/start';
+import { useCalm } from './lib/look';
 type Tab = 'tasks' | 'folder' | 'notes' | 'chat' | 'today' | 'ongoing' | 'artifacts' | 'settings';
 
 const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove', 'focus'] as const;
@@ -52,17 +64,27 @@ export default function App({ connection, setConnection }: { connection: Connect
   const client = useMemo(() => new BreezeClient(connection.url, connection.token), [connection]);
 
   const wide = useWide();
+  const calm = useCalm();
+  const [side, setSide] = useState(() => isWide());
+  useEffect(() => setSide(wide), [wide]);
+  const [details, setDetails] = useState(false);
+  const [pickingModel, setPickingModel] = useState(false);
+  const [bar, setBar] = useState<HTMLElement | null>(null);
+  // The calm screens start fresh, unless a link leads to a chat.
+  const [settled, settle] = useState(!calm);
+  const [begun, setBegun] = useState<{ chat: string; text: string }>();
   const [tab, setTab] = useState<Tab>('chat');
   const storage = prefix(connection.url);
   const LAST_CHAT = storage + 'chat';
   const [folders, setFolders] = useState<Project[]>([]);
   const [browsing, browse] = useState('');
-  const [form, setForm] = useState<{ kind: FolderAction; initial?: string; source?: string }>();
+  const [form, setForm] = useState<{ kind: FolderAction; initial?: string; source?: string; move?: boolean }>();
   const [target, setTarget] = useState(
     () => localStorage.getItem(storage + 'target.' + (localStorage.getItem(LAST_CHAT) || MAIN_SESSION)) || '',
   );
   const [file, setFile] = useState<FileView>();
   const [shown, show] = useState(() => isWide() && !!target);
+  const [changesOpen, setChangesOpen] = useState(false);
   const [alongside, split] = useState(false);
   const [selection, setSelection] = useState({ id: '' });
 
@@ -130,6 +152,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       setDrawer(false);
       setPanel(null);
       setFile(undefined);
+      setChangesOpen(false);
       setTarget(localStorage.getItem(storage + 'target.' + id) || '');
       show(false);
       setSession(id);
@@ -143,6 +166,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     if (state?.session_id === session && state.threads && !state.threads.some((t) => t.id === session)) openChat(MAIN_SESSION);
   }, [state, session]);
   const schedule = useRef<() => void>(() => {});
+  const showing = useRef<(what: string) => void>(() => {});
   const refreshState = useCallback(() => schedule.current(), []);
   const drafts = useDraft(client, session, refreshState, showToast);
   // Clearing the external store before React commits the saved reply can
@@ -267,8 +291,13 @@ export default function App({ connection, setConnection }: { connection: Connect
           if (msg.detail && msg.session_id === session) {
             const slug = msg.detail;
             setPanel((p) => ({ chat: session, slug, shown: isWide() || (p?.shown === true && p.chat === session) }));
+            split(true);
           } else if (msg.text) showToast(`Updated ${msg.text}`);
           refreshState();
+          break;
+        case 'show':
+          // Only where the user asked for it.
+          if (msg.detail && msg.session_id === session) showing.current(msg.detail);
           break;
         case 'state_changed':
           refreshState();
@@ -387,6 +416,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       const approval = params.get('approval') || '';
       const chat = params.get('chat');
       setFocusApproval(approval);
+      if (chat || approval || params.get('view')) settle(true);
       if (params.get('view') === 'today') setTab('today');
       else if (chat) openChat(chat);
       else if (approval) setTab('today');
@@ -477,17 +507,27 @@ export default function App({ connection, setConnection }: { connection: Connect
   const current = tab === 'folder' ? browsing : tab === 'chat' ? folder : '';
   const project = folders.find((p) => p.name === current);
   const worksIn = thread?.place || (folders.some((p) => p.name === folder && p.linked) ? folder : '');
-  const note = book.notes.find((n) => n.id === target && n.project === folder);
+  useEffect(() => {
+    if (!worksIn) setChangesOpen(false);
+  }, [worksIn]);
+  const note = book.notes.find((n) => n.id === target && (!folder || n.project === folder));
   const focus = note && inChat(note) ? note : undefined;
-  const liveFile = file && (file.folder === folder || file.folder === worksIn) ? file : undefined;
-  const workShown = shown && !!(note || liveFile);
+  const liveFile = file && (!folder || file.folder === folder || file.folder === worksIn) ? file : undefined;
+  const artifacts = state?.artifacts ?? [];
+  const inPanel = panel?.chat === session ? artifacts.find((a) => a.slug === panel.slug) : undefined;
+  const panelShown = !!inPanel && !!panel?.shown;
+  // In the calm screens a page takes the place of a note, above the message line.
+  const pageShown = calm && panelShown;
+  const changesShown = changesOpen && !!worksIn && wide;
+  const workShown = !pageShown && !changesShown && shown && !!(note || liveFile);
   // A note that covers the chat is a screen of its own.
-  const beside = wide && alongside;
-  const screen = tab !== 'chat' ? tab : workShown && !beside ? 'note' : 'chat';
+  const beside = wide && (alongside || changesShown);
+  const screen = tab !== 'chat' ? tab : (workShown || pageShown || changesShown) && !beside ? 'note' : 'chat';
   const goTo = (to: Tab | 'note') => {
     if (to === 'chat' && cameFrom.current && cameFrom.current !== session) return openChat(cameFrom.current);
     setTab(to === 'note' ? 'chat' : to);
     if (!beside) show(to === 'note');
+    if (calm && to === 'chat' && !beside) setPanel((p) => p && { ...p, shown: false });
   };
   // The browser's Back button returns to the chat. One history entry on top of
   // the chat's own is reused for every other screen.
@@ -510,7 +550,7 @@ export default function App({ connection, setConnection }: { connection: Connect
   // A task's report arrives in the chat that started it, so that one counts.
   const unread = ownChats(threads, session).filter((t) => t.unread).length;
   // A chat counts as read once it is on screen and someone is there.
-  const reading = tab === 'chat' && state?.session_id === session && !!threads.find((t) => t.id === session)?.unread;
+  const reading = settled && tab === 'chat' && state?.session_id === session && !!threads.find((t) => t.id === session)?.unread;
   useEffect(() => {
     if (!reading || document.hidden || Date.now() - here > 120000) return;
     client.follow(session, 'read').then(refreshState, () => {});
@@ -518,9 +558,34 @@ export default function App({ connection, setConnection }: { connection: Connect
   useEffect(() => {
     if (state) void navigator.setAppBadge?.(unread).catch(() => {});
   }, [unread, !state]);
+  const left = useRef('');
+  useEffect(() => {
+    if (!state || state.session_id !== session) return;
+    if (!settled) settle(true);
+    // Work that is still going on stays on screen, and so does a message
+    // that was not sent yet.
+    if (!calm || !thread || thread.busy || drafts.has(session) || left.current === session) return;
+    if (thread.empty ? ownEmpty().includes(session) : settled) return;
+    left.current = session;
+    void newChat(thread.empty ? thread.folder : '');
+  }, [settled, state, session, calm]);
+  // Every device starts in an empty chat of its own. If they shared one, a
+  // message from the phone would take over the start screen on the computer.
+  const ownEmpty = (): string[] => {
+    try {
+      return JSON.parse(localStorage.getItem(storage + 'fresh') || '[]');
+    } catch {
+      return [];
+    }
+  };
   const newChat = async (where = '') => {
     const unused = threads.find(
-      (t) => t.empty && (t.folder || '') === where && !drafts.has(t.id) && !localStorage.getItem(storage + 'target.' + t.id),
+      (t) =>
+        t.empty &&
+        (t.folder || '') === where &&
+        !drafts.has(t.id) &&
+        !localStorage.getItem(storage + 'target.' + t.id) &&
+        (!calm || ownEmpty().includes(t.id)),
     );
     if (unused) {
       openChat(unused.id);
@@ -528,6 +593,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     }
     try {
       const { thread } = await client.createThread('', [], where);
+      if (calm) localStorage.setItem(storage + 'fresh', JSON.stringify([thread.id, ...ownEmpty()].slice(0, 40)));
       openChat(thread.id);
       return thread.id;
     } catch (err) {
@@ -542,6 +608,10 @@ export default function App({ connection, setConnection }: { connection: Connect
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
+      if (calm && key === 'b' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        return setSide(!side);
+      }
       // On a Mac, Ctrl+N moves the cursor down a line.
       const held = /Mac|iP/.test(navigator.platform) ? e.metaKey : e.ctrlKey;
       if (!held || e.altKey || key !== (e.shiftKey ? 'o' : 'n') || document.querySelector('dialog[open]')) return;
@@ -596,8 +666,11 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
 
   const openArtifact = (slug: string) => {
-    if (tab === 'chat') {
+    setChangesOpen(false);
+    if (calm || tab === 'chat') {
       clearTarget();
+      if (calm) split(false);
+      setTab('chat');
       return setPanel({ chat: session, slug, shown: true });
     }
     setLibraryArtifact(slug);
@@ -631,23 +704,21 @@ export default function App({ connection, setConnection }: { connection: Connect
 
   const pendingApprovals = (state?.approvals ?? []).filter((a) => a.status === 'pending');
   const chatApprovals = pendingApprovals.filter((a) => !a.session_id || a.session_id === session);
-  const artifacts = state?.artifacts ?? [];
-  const inPanel = panel?.chat === session ? artifacts.find((a) => a.slug === panel.slug) : undefined;
-  const panelShown = !!inPanel && !!panel?.shown;
   const attention = pendingApprovals.length;
 
   const clearTarget = () => {
     setTarget('');
     setFile(undefined);
+    setChangesOpen(false);
     show(false);
     localStorage.removeItem(storage + 'target.' + session);
   };
-  // An empty chat stays the same chat, so it keeps its draft, files and model.
-  const unfile = async () => {
+  // It stays the same chat, so it keeps its messages, draft, files and model.
+  const moveChat = async (to: string) => {
     setSwitching(true);
-    if ((await attempt(() => client.fileChat(session, ''))) && activeSession.current === session) {
-      if (target || file) clearTarget();
-      await loadState();
+    if ((await attempt(() => client.fileChat(session, to))) && activeSession.current === session) {
+      if (target || file || changesOpen) clearTarget();
+      await Promise.all([loadState(), book.reload()]);
       compose((n) => n + 1);
     }
     setSwitching(false);
@@ -662,6 +733,10 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
   const workingChat = async (where: string) => {
     if ((folder === where || worksIn === where) && thread) return session;
+    // A non-empty general chat inspects notes and linked files without abandoning its conversation.
+    if (!folder && thread && !thread.empty) return session;
+    // What someone opens should not land them in an earlier conversation.
+    if (calm) return newChat(where);
     const last = localStorage.getItem(storage + 'folder.' + where);
     return (
       threads.find((t) => t.id === last && (t.folder || '') === where)?.id ??
@@ -708,6 +783,7 @@ export default function App({ connection, setConnection }: { connection: Connect
         return;
       }
       browse(name);
+      setDetails(false);
       setTab('folder');
     },
     workIn: async (folder, path) => {
@@ -731,12 +807,36 @@ export default function App({ connection, setConnection }: { connection: Connect
   };
   const folderDone = async (p: Project, kind: FolderAction) => {
     setFolders((old) => [...old.filter((x) => x.id !== p.id), p]);
-    if (kind === 'file') {
-      await client.fileChat(session, p.name);
-      await book.reload();
-      refreshState();
-    } else nav.folder(p.name);
+    if (form?.move) await moveChat(p.name);
+    else nav.folder(p.name);
   };
+  showing.current = (what) => {
+    try {
+      const { kind, id, folder: targetFolder } = JSON.parse(what) as { kind: string; id: string; folder?: string };
+      if (kind === 'artifact') openArtifact(id);
+      else if (kind === 'note') void openNote(id);
+      else if (kind === 'folder') nav.folder(id);
+      else if (kind === 'file' && targetFolder && id) {
+        void client.preview(targetFolder, id).then(
+          (data) => void openFile({ folder: targetFolder, path: id, data }),
+          (e) => showToast(errorMessage(e, 'Cannot open file')),
+        );
+      }
+    } catch {
+      // Ignore what this version does not know.
+    }
+  };
+  const begin = async (point: Point) => {
+    if (point.chat) return openChat(point.chat);
+    const chat = point.folder !== undefined && point.folder !== folder ? await newChat(point.folder) : session;
+    if (chat) setBegun({ chat, text: point.draft ?? '' });
+  };
+  useEffect(() => {
+    if (!begun || begun.chat !== session) return;
+    drafts.update({ text: begun.text });
+    setBegun(undefined);
+    compose((n) => n + 1);
+  }, [begun, session]);
   const desktop = state?.desktop;
   const recent = threads.find((t) => t.id === desktop?.session);
   const recentNote = book.notes.find((n) => n.id === desktop?.note && n.project === (recent?.folder || ''));
@@ -759,23 +859,130 @@ export default function App({ connection, setConnection }: { connection: Connect
         ? note?.title || liveFile?.path
         : chatTitle(thread)
       : tab === 'folder'
-        ? project?.title || 'Library'
+        ? project?.title || (calm ? state?.companion_name || 'Breeze' : 'Library')
         : tab[0].toUpperCase() + tab.slice(1);
+  const back = () => {
+    if (tab === 'folder' && details) return setDetails(false);
+    goTo('chat');
+  };
+  // Everything the open chat uses, by where it is on the computer.
+  const filed = folders.find((p) => p.name === folder);
+  const working = folders.find((p) => p.name === worksIn);
+  const at = (name: string) => folders.find((p) => p.name === name)?.notes_path ?? state?.files_path ?? '';
+  const sources: Source[] = [];
+  if (working)
+    sources.push({
+      is: 'folder:' + working.name,
+      name: working.title,
+      path: working.path ?? working.title,
+      folder: true,
+      open: () => nav.folder(working.name),
+      drop: thread?.place && !busy ? () => void attempt(() => client.leaveFolder(session)) : undefined,
+    });
+  if (filed && filed !== working)
+    sources.push({
+      is: 'folder:' + filed.name,
+      name: filed.title,
+      path: filed.path ?? filed.title,
+      folder: true,
+      open: () => nav.folder(filed.name),
+      drop: thread?.empty && !busy ? () => void moveChat('') : undefined,
+    });
+  if (liveFile)
+    sources.push({
+      is: 'file:' + liveFile.folder + '/' + liveFile.path,
+      within: liveFile,
+      name: liveFile.path.split('/').at(-1)!,
+      path: [folders.find((p) => p.name === liveFile.folder)?.path, ...liveFile.path.split('/').slice(0, -1)].filter(Boolean).join('/'),
+      open: () => {
+        setTab('chat');
+        show(true);
+      },
+      drop: () => clearTarget(),
+    });
+  if (inPanel)
+    sources.push({
+      is: 'page:' + inPanel.slug,
+      name: inPanel.file ?? inPanel.title,
+      path: at(inPanel.folder || ''),
+      open: () => openArtifact(inPanel.slug),
+      drop: () => setPanel(null),
+    });
+  for (const n of work.live) {
+    const chosen = state?.chat_notes?.some((x) => x.id === n.id);
+    sources.push({
+      is: 'note:' + n.id,
+      always: n.access === 'always' && n.id !== focus?.id && !chosen,
+      name: n.file ?? n.title,
+      path: at(n.project),
+      open: () => void openNote(n.id),
+      drop:
+        n.id === focus?.id
+          ? () => clearTarget()
+          : chosen && !busy
+            ? () => void attempt(() => client.setChatNotes(session, (state?.chat_notes ?? []).filter((x) => x.id !== n.id).map((x) => x.id)))
+            : undefined,
+    });
+  }
+  const home = tab === 'chat' && !workShown && !pageShown && !changesShown && !busy && (!settled || !!thread?.empty);
   const formFolder = tab === 'folder' ? browsing : folder;
-  const targetView = workShown ? (
-    <div className="h-full min-w-0 flex-1 overflow-auto">
-      {note ? (
-        <Document
-          key={note.id}
-          note={note}
-          manage={() => {
-            setSelection({ id: note.id });
-            setTab('notes');
-          }}
-        />
-      ) : (
-        liveFile && <FilePreview file={liveFile} update={setFile} />
+  // Active document/file/page pill for the docked workspace strip.
+  const activeDoc = sources.find((s) => !s.folder && !s.always);
+  const hasPortal = !!(calm && !beside && (workShown || pageShown));
+  const paneBar = hasPortal ? bar : undefined;
+  const targetView = changesShown ? (
+    <ChangesPane key={session + ':' + worksIn} folder={worksIn} session={session} onClose={() => setChangesOpen(false)} />
+  ) : pageShown ? (
+    <div className={beside ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'm-3 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-sm sm:m-4'}>
+      <ArtifactPane
+        key={inPanel.slug}
+        bar={paneBar}
+        artifact={inPanel}
+        rev={artifactRevs[inPanel.slug] ?? 0}
+        onRefresh={() => refreshArtifact(inPanel.slug)}
+        onChanged={() => artifactEdited(inPanel.slug)}
+        after={beside &&
+          <button
+            type="button"
+            aria-label="Close page"
+            title="Close"
+            className={paneIcon}
+            onClick={() => setPanel(thread?.empty ? null : { ...panel!, shown: false })}
+          >
+            <X size={18} />
+          </button>
+        }
+      />
+    </div>
+  ) : workShown ? (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {beside && (
+        <div className="flex h-11 shrink-0 items-center justify-end border-b border-line px-3">
+          <button type="button" aria-label="Close pane" title="Close" className={paneIcon} onClick={clearTarget}>
+            <X size={18} />
+          </button>
+        </div>
       )}
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+        {note ? (
+          <Document
+            key={note.id}
+            note={note}
+            bar={paneBar}
+            onArchived={clearTarget}
+            manage={
+              calm
+                ? undefined
+                : () => {
+                    setSelection({ id: note.id });
+                    setTab('notes');
+                  }
+            }
+          />
+        ) : (
+          liveFile && <FilePreview file={liveFile} update={setFile} bar={paneBar} />
+        )}
+      </div>
     </div>
   ) : undefined;
   const chats = {
@@ -813,12 +1020,112 @@ export default function App({ connection, setConnection }: { connection: Connect
       <FirstRun />
       <div className="flex h-full w-full bg-page text-ink">
         <div className="status-strip" />
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-bar pt-safe lg:flex xl:w-64">
-          <ChatList {...chats} />
-        </aside>
-        <ChatDrawer open={drawer} onClose={() => setDrawer(false)} {...chats} />
-        <div className="flex min-w-0 flex-1 flex-col pt-safe">
-          <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-line px-2 text-sm lg:gap-3 lg:px-5">
+        {calm ? (
+          side && (
+            <Side
+              screen={screen}
+              fresh={home}
+              onFresh={() => void startChat('')}
+              sources={sources}
+              current={
+                tab !== 'chat'
+                  ? undefined
+                  : pageShown
+                    ? 'page:' + inPanel.slug
+                    : workShown
+                      ? note
+                        ? 'note:' + note.id
+                        : 'file:' + liveFile!.folder + '/' + liveFile!.path
+                      : undefined
+              }
+              openFile={openFile}
+              chats={chats}
+              over={!wide}
+              close={() => setSide(false)}
+            />
+          )
+        ) : (
+          <>
+            <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-bar pt-safe lg:flex xl:w-64">
+              <ChatList {...chats} />
+            </aside>
+            <ChatDrawer open={drawer} onClose={() => setDrawer(false)} {...chats} />
+          </>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col pt-safe" inert={calm && side && !wide}>
+          {calm && (
+            <header
+              className={
+                'flex h-13 shrink-0 items-center gap-2 px-2.5 lg:px-4 ' +
+                (home ? '' : 'border-b border-line')
+              }
+            >
+              <button
+                type="button"
+                aria-label="Show sidebar"
+                className="relative grid size-10 shrink-0 place-items-center rounded-lg text-dim hover:bg-hover hover:text-ink lg:hidden"
+                onClick={() => setSide(true)}
+              >
+                <Bars size={18} />
+                {(attention > 0 || busyElsewhere) && <span className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
+              </button>
+              {!side && wide && (
+                <button
+                  type="button"
+                  aria-label="Show sidebar"
+                  title="Show sidebar (Ctrl B)"
+                  className="hidden size-8 shrink-0 place-items-center rounded-lg text-dim hover:bg-hover hover:text-ink lg:grid"
+                  onClick={() => setSide(true)}
+                >
+                  <PanelLeft size={17} />
+                </button>
+              )}
+              {screen !== 'chat' && (
+                <button
+                  type="button"
+                  aria-label={tab === 'folder' && details ? 'Back to folder' : thread?.empty ? 'Back to start' : 'Back to chat'}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-dim hover:bg-hover hover:text-ink"
+                  onClick={back}
+                >
+                  <ArrowLeft size={15} />
+                  <span>Back</span>
+                </button>
+              )}
+              <div ref={setBar} className="flex min-w-0 flex-1 items-center gap-2">
+                {!hasPortal && !home && (
+                  <span className="min-w-0 truncate text-sm font-medium text-strong">
+                    {tab === 'chat' ? chatTitle(thread) : activeTitle}
+                  </span>
+                )}
+              </div>
+              {tab === 'chat' && (workShown || pageShown) && wide && (
+                <button
+                  type="button"
+                  className="grid size-8 shrink-0 place-items-center rounded-lg text-dim hover:bg-hover hover:text-ink"
+                  aria-pressed={alongside}
+                  aria-label={alongside ? 'Expand pane' : 'Show chat beside it'}
+                  title={alongside ? 'Expand pane' : 'Show chat beside it'}
+                  onClick={() => split(!alongside)}
+                >
+                  {alongside ? <Maximize2 size={16} /> : <Columns2 size={16} />}
+                </button>
+              )}
+              <div className="hidden items-center gap-1.5 lg:flex">
+                <QuickNote />
+                <BackgroundWork threads={threads} />
+              </div>
+              <button
+                type="button"
+                aria-label="New chat"
+                title="New chat"
+                className="grid size-10 shrink-0 place-items-center rounded-lg text-dim hover:bg-hover hover:text-ink lg:hidden"
+                onClick={() => void startChat('')}
+              >
+                <SquarePen size={17} />
+              </button>
+            </header>
+          )}
+          {!calm && <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-line px-2 text-sm lg:gap-3 lg:px-5">
             <button aria-label="Show chats" className="relative p-3 text-dim lg:hidden" onClick={() => setDrawer(true)}>
               <Bars size={18} />
               {(attention > 0 || busyElsewhere) && <span className="absolute top-2 right-2 size-2 rounded-full bg-primary" />}
@@ -858,17 +1165,6 @@ export default function App({ connection, setConnection }: { connection: Connect
                 </span>
               )}
             </button>
-            {tab === 'chat' && !folder && !thread?.empty && thread && (
-              <button
-                aria-label="Keep together"
-                className="flex shrink-0 items-center gap-1.5 p-2 text-xs text-dim hover:text-ink"
-                disabled={busy}
-                onClick={() => nav.action('file')}
-              >
-                <FolderPlus size={16} />
-                <span className="hidden sm:inline">Keep together</span>
-              </button>
-            )}
             {tab === 'chat' && (note || liveFile) && (
               <>
                 {workShown && wide && (
@@ -900,7 +1196,7 @@ export default function App({ connection, setConnection }: { connection: Connect
             <button aria-label="New chat" title="New chat" className="p-3 text-dim lg:hidden" onClick={() => void startChat()}>
               <SquarePen size={18} />
             </button>
-          </header>
+          </header>}
           <ConversationSearch
             openThread={openChat}
             folders={folders}
@@ -948,14 +1244,14 @@ export default function App({ connection, setConnection }: { connection: Connect
           </div>
           {tab === 'chat' && (
             <div className="flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col" inert={panelShown && !wide}>
+              <div className="flex min-w-0 flex-1 flex-col" inert={panelShown && !wide && !calm}>
                 <ChatHeader
                   chat={session}
                   parent={threads.find((t) => t.id === thread?.parent)}
                   follow={state?.session_id === session ? state.chat_follow : undefined}
                   asking={chatApprovals.length > 0}
                 />
-                {!wide && suggest && recent && (
+                {!calm && !wide && suggest && recent && (
                   <button
                     className="truncate border-b border-line px-4 py-2 text-left text-xs text-dim"
                     onClick={() => (recentNote ? place(recent.id, recentNote.id) : openChat(recent.id))}
@@ -970,22 +1266,147 @@ export default function App({ connection, setConnection }: { connection: Connect
                   ready={ready}
                   folder={folder}
                   composerRef={messageBox}
+                  calm={calm}
+                  pickingModel={pickingModel}
+                  setPickingModel={setPickingModel}
+                  start={(unconfigured, composer) => (
+                    <Start
+                      unconfigured={unconfigured}
+                      folder={settled ? folder : ''}
+                      session={session}
+                      revs={artifactRevs}
+                      hasDraft={drafts.has}
+                      resume={
+                        !wide && suggest && recent
+                          ? {
+                              title: recentNote?.title || chatTitle(recent),
+                              open: () => (recentNote ? place(recent.id, recentNote.id) : openChat(recent.id)),
+                            }
+                          : undefined
+                      }
+                      begin={(point) => void begin(point)}
+                      today={() => setTab('today')}
+                      onResolve={resolveApproval}
+                      approvalBusy={approvalBusy}
+                      composer={composer}
+                    />
+                  )}
                   workView={targetView}
-                  hasTarget={!!target || !!liveFile}
+                  hasTarget={!!target || !!liveFile || changesShown}
                   alongside={beside}
                   place={worksIn}
-                  pickedUp={!!thread?.place}
+                  onOpenChanges={
+                    wide && worksIn
+                      ? () => {
+                          setPanel(null);
+                          clearTarget();
+                          setChangesOpen(true);
+                          split(true);
+                        }
+                      : undefined
+                  }
+                  onPickFolder={(to) => (to !== folder || thread?.place) && void moveChat(to)}
+                  folderPick={
+                    <FolderPick
+                      folder={worksIn || folder}
+                      disabled={!ready || busy}
+                      move={(to) => (to !== folder || thread?.place) && void moveChat(to)}
+                      add={(kind) => setForm({ kind, move: true })}
+                    />
+                  }
+                  hasStudioContext={!!(working || filed || activeDoc || (target && !focus))}
                   contextBar={
                     <>
                       {target && !focus && (
-                        <div className="flex justify-between text-xs text-dim">
+                        <div className="flex w-full justify-between text-xs text-dim">
                           <span>{note ? 'Private preview · Chat excludes this note' : 'The selected note is unavailable.'}</span>
                           <button className="link" onClick={clearTarget}>
                             Close
                           </button>
                         </div>
                       )}
-                      <Using
+                      {calm ? (
+                        <>
+                          {working && (
+                            <span
+                              className="inline-flex h-7 max-w-44 items-center gap-1 rounded-lg border border-line bg-surface pl-2 pr-1 text-xs font-medium text-ink"
+                              title={working.path || working.title}
+                            >
+                              <button
+                                type="button"
+                                className="flex min-w-0 items-center gap-1.5 hover:text-strong"
+                                onClick={() => nav.folder(working.name)}
+                              >
+                                <DirIcon />
+                                <span className="truncate">{working.title}</span>
+                              </button>
+                              {thread?.place && !busy && (
+                                <button
+                                  type="button"
+                                  aria-label={'Stop using ' + working.title}
+                                  title={'Leave ' + working.title}
+                                  className="grid size-5 shrink-0 place-items-center rounded text-faint hover:bg-hover hover:text-ink"
+                                  onClick={() => void attempt(() => client.leaveFolder(session))}
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
+                            </span>
+                          )}
+                          {filed && filed !== working && (
+                            <span
+                              className="inline-flex h-7 max-w-44 items-center gap-1 rounded-lg border border-line bg-surface pl-2 pr-1 text-xs font-medium text-soft"
+                              title={filed.path || filed.title}
+                            >
+                              <button
+                                type="button"
+                                className="flex min-w-0 items-center gap-1.5 hover:text-strong"
+                                onClick={() => nav.folder(filed.name)}
+                              >
+                                <DirIcon />
+                                <span className="truncate">{filed.title}</span>
+                              </button>
+                              {thread?.empty && !busy && (
+                                <button
+                                  type="button"
+                                  aria-label={'Stop using ' + filed.title}
+                                  title={'Leave ' + filed.title}
+                                  className="grid size-5 shrink-0 place-items-center rounded text-faint hover:bg-hover hover:text-ink"
+                                  onClick={() => void moveChat('')}
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
+                            </span>
+                          )}
+                          {activeDoc && (
+                            <span
+                              className="inline-flex h-7 max-w-52 items-center gap-1 rounded-lg border border-line bg-surface pl-2 pr-1 text-xs text-soft"
+                              title={activeDoc.path ? activeDoc.path + '/' + activeDoc.name : activeDoc.name}
+                            >
+                              <button
+                                type="button"
+                                className="flex min-w-0 items-center gap-1.5 hover:text-strong"
+                                onClick={activeDoc.open}
+                              >
+                                <DocIcon name={activeDoc.name} page={activeDoc.is.startsWith('page:')} />
+                                <span className="truncate">{activeDoc.name}</span>
+                              </button>
+                              {activeDoc.drop && (
+                                <button
+                                  type="button"
+                                  aria-label={'Stop using ' + activeDoc.name}
+                                  title={'Close ' + activeDoc.name}
+                                  className="grid size-5 shrink-0 place-items-center rounded text-faint hover:bg-hover hover:text-ink"
+                                  onClick={activeDoc.drop}
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
+                            </span>
+                          )}
+                        </>
+                      ) : <Using
                         fresh={async () => {
                           const id = await newChat(folder);
                           if (id && (focus || liveFile)) place(id, focus?.id, liveFile);
@@ -998,10 +1419,10 @@ export default function App({ connection, setConnection }: { connection: Connect
                         show={() => show(true)}
                         clear={clearTarget}
                         artifact={inPanel?.title}
-                      />
+                      />}
                     </>
                   }
-                  messages={state?.session_id === session ? state.messages : []}
+                  messages={settled && state?.session_id === session ? state.messages : []}
                   waiting={state?.session_id === session ? (state.waiting ?? []) : []}
                   onSendWaiting={() => void redo(() => client.sendWaiting(session))}
                   onTakeBack={async (m) => {
@@ -1026,8 +1447,10 @@ export default function App({ connection, setConnection }: { connection: Connect
                     const ok = await sendChat(text, session, tools, attachments, inPanel?.slug, now);
                     if (ok && activeSession.current === session) {
                       cameFrom.current = '';
-                      if (!wide) show(false);
-                      else if (workShown) split(true);
+                      if (!wide) {
+                        show(false);
+                        if (calm) setPanel((p) => p && { ...p, shown: false });
+                      } else if (workShown || pageShown) split(true);
                     }
                     return ok;
                   }}
@@ -1052,12 +1475,11 @@ export default function App({ connection, setConnection }: { connection: Connect
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
                   onResolveApproval={resolveApproval}
                   onNewChat={() => void startChat()}
-                  onUnfile={() => void unfile()}
                   onLibrary={() => nav.folder('')}
                   onOpenToday={() => setTab('today')}
                 />
               </div>
-              {panelShown && (
+              {panelShown && !calm && (
                 <ArtifactPanel
                   artifact={inPanel}
                   rev={artifactRevs[inPanel.slug] ?? 0}
@@ -1069,9 +1491,21 @@ export default function App({ connection, setConnection }: { connection: Connect
             </div>
           )}
 
-          {tab === 'folder' && <FolderPage nav={nav} open={openFile} save={saveFolder} />}
+          {tab === 'folder' &&
+            (calm && !details ? (
+              <FolderView nav={nav} open={(f) => void openFile(f)} save={(p) => void saveFolder(p)} details={() => setDetails(true)} />
+            ) : (
+              <FolderPage nav={nav} open={openFile} save={saveFolder} />
+            ))}
           {tab === 'today' && (
-            <TodayView offline={offline} state={state} focusApproval={focusApproval} onResolve={resolveApproval} approvalBusy={approvalBusy} />
+            <TodayView
+              offline={offline}
+              state={state}
+              focusApproval={focusApproval}
+              onResolve={resolveApproval}
+              onOpenOngoing={() => setTab('ongoing')}
+              approvalBusy={approvalBusy}
+            />
           )}
 
           {tab === 'ongoing' && (

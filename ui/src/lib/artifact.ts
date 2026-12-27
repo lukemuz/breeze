@@ -64,10 +64,17 @@ const BRIDGE = `(function(){
 
 const HEAD_INJECT = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}"><script>${BRIDGE}</script>`;
 
+// The scrollbar takes the color of the page, so that it is no strip beside it.
+const SCROLLBAR = `<script>addEventListener('load', function() {
+  var root = document.documentElement, clear = 'rgba(0, 0, 0, 0)';
+  var color = [root, document.body].map(function(el) { return el && getComputedStyle(el).backgroundColor; }).find(function(c) { return c && c !== clear; });
+  if (color) root.style.scrollbarColor = '#8886 ' + color;
+});</script>`;
+
 // The generated document can contain scripts before a head tag. Put the
 // policy and bridge ahead of every user-controlled byte.
-export function buildSrcdoc(html: string, theme: 'light' | 'dark'): string {
-  return `<!doctype html><html data-theme="${theme}">` + HEAD_INJECT + `<style>:root{color-scheme:${theme}}</style>` + html;
+export function buildSrcdoc(html: string, theme: 'light' | 'dark', still = false): string {
+  return `<!doctype html><html data-theme="${theme}">` + HEAD_INJECT + `<style>:root{color-scheme:${theme};${still ? 'overflow:hidden' : 'scrollbar-width:thin'}}</style>` + (still ? '' : SCROLLBAR) + html;
 }
 
 /** What an artifact's page needs to work without Breeze. Its data stays in the browser. */

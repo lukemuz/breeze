@@ -188,8 +188,9 @@ func (e *Engine) taskDone(id, answer string, failed error) {
 		return
 	}
 	outcome := "finished"
+	canceled := errors.Is(failed, context.Canceled)
 	switch {
-	case errors.Is(failed, context.Canceled):
+	case canceled:
 		outcome, answer = "stopped", "It was stopped before it finished. Open it to continue."
 	case failed != nil:
 		outcome, answer = "ran into a problem", modelProblem(failed)
@@ -199,7 +200,9 @@ func (e *Engine) taskDone(id, answer string, failed error) {
 	report := luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: jobReportMark + heading + ", " + id + "]\n\n" + answer}}}
 	if err := e.appendToChat(ctx, parent, report); err != nil {
 		log.Printf("breezed: could not report a finished task: %v", err)
-		e.tell(id, answer)
+		if !canceled {
+			e.tell(id, answer)
+		}
 		return
 	}
 	waiting := false
@@ -208,7 +211,9 @@ func (e *Engine) taskDone(id, answer string, failed error) {
 			f.Next = time.Now().UTC()
 		}
 	})
-	if !waiting {
+	if canceled {
+		e.Changed()
+	} else if !waiting {
 		e.tell(parent, heading+"\n"+answer)
 	}
 }

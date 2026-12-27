@@ -32,7 +32,7 @@ var known = []Agent{
 
 // Installed lists the agents on this computer's PATH.
 func Installed() []Agent {
-	var out []Agent
+	out := []Agent{} // The screens read a list, also when it is empty.
 	for _, a := range known {
 		if path, err := exec.LookPath(string(a.Kind)); err == nil {
 			a.path = path

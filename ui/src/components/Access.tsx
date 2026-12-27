@@ -1,4 +1,4 @@
-import { FolderGit2, X } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { permissionLabel } from '../lib/chat';
 import { errorMessage } from '../lib/format';
 import { isAgent } from '../lib/models';
@@ -6,13 +6,14 @@ import { useWorkspace } from '../lib/workspace';
 import { Changes } from './Changes';
 import { Menu } from './Menu';
 
-/** The folder this chat works in now, and whether it asks before it changes files or runs commands there. */
-export function Access({ folder, pickedUp, provider, disabled }: {
+/** Whether this chat asks before it changes files or runs commands in the folder it works in. */
+export function Access({ folder, provider, disabled, bare, onOpenChanges }: {
   folder: string;
-  /** The chat went there itself, so the user can end that. */
-  pickedUp: boolean;
+  /** Words instead of a form field, for the calm screens. */
+  bare?: boolean;
   provider?: string;
   disabled: boolean;
+  onOpenChanges?: () => void;
 }) {
   const w = useWorkspace();
   const session = w.state?.session_id ?? '';
@@ -29,24 +30,40 @@ export function Access({ folder, pickedUp, provider, disabled }: {
     }
     w.refresh();
   };
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-2 pl-2 text-xs text-dim">
-      <FolderGit2 size={14} className="shrink-0 text-faint" />
-      <span className="truncate" aria-label="Works in">
-        {w.folderTitle(folder)}
-      </span>
-      {pickedUp && (
-        <button
-          type="button"
-          aria-label={'Stop working in ' + w.folderTitle(folder)}
-          title={'Stop working in ' + w.folderTitle(folder)}
-          className="-ml-1.5 shrink-0 rounded-lg p-1.5 text-faint hover:bg-hover hover:text-ink disabled:opacity-40"
-          disabled={disabled || w.state?.chat_busy}
-          onClick={() => void attempt(w.client.leaveFolder(session))}
+  const setAuto = (on: boolean) => void attempt(w.client.setAuto(session, on));
+  if (bare)
+    return (
+      <>
+        <Menu
+          label="Permission to change files and run commands"
+          title={
+            isAgent(provider)
+              ? 'The agent decides which steps are safe and still asks about the others.'
+              : 'Commands run in a sandbox limited to this folder. Anything outside it always asks.'
+          }
+          className={
+            'inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition hover:border-edge ' +
+            (auto
+              ? 'border-primary/35 bg-primary/10 text-accent'
+              : 'border-line bg-surface text-dim hover:text-ink')
+          }
+          disabled={disabled}
+          items={[
+            { label: provider === 'agy' ? 'Ask before commands' : 'Ask me first', icon: auto ? undefined : Check, onSelect: () => setAuto(false) },
+            // A phone can take this permission away, but not give it.
+            { label: 'Approve for me', icon: auto ? Check : undefined, disabled: !!w.state?.device && !auto, onSelect: () => setAuto(true) },
+            ...(auto ? [] : allowed.map((a) => ({ label: 'Ask again: ' + a.label, onSelect: () => void attempt(w.client.askAgain(session, a.id)) }))),
+          ]}
         >
-          <X size={13} />
-        </button>
-      )}
+          <span>{auto ? 'Approve for me' : provider === 'agy' ? 'Ask before commands' : 'Ask first'}</span>
+          {!auto && allowed.length > 0 && <span className="text-[11px] text-faint">· {allowed.length}</span>}
+          <ChevronDown size={12} className="shrink-0 opacity-70" />
+        </Menu>
+        {session && <Changes key={session + ':' + folder} folder={folder} session={session} onOpen={onOpenChanges} />}
+      </>
+    );
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-xs text-dim">
       {allowed.length > 0 && !auto && (
         <Menu
           label="Always allowed in this chat"
@@ -66,7 +83,7 @@ export function Access({ folder, pickedUp, provider, disabled }: {
         className={'shrink-0 cursor-pointer rounded-lg bg-page px-2 py-1 hover:text-ink ' + (auto ? 'text-accent' : '')}
         disabled={disabled}
         value={auto ? 'auto' : 'ask'}
-        onChange={(e) => void attempt(w.client.setAuto(session, e.target.value === 'auto'))}
+        onChange={(e) => setAuto(e.target.value === 'auto')}
       >
         {/* Antigravity edits files in its project without asking. */}
         <option value="ask">{provider === 'agy' ? 'Ask before commands' : 'Ask me first'}</option>
@@ -75,7 +92,7 @@ export function Access({ folder, pickedUp, provider, disabled }: {
           Approve for me
         </option>
       </select>
-      {session && <Changes key={session + ':' + folder} folder={folder} session={session} />}
+      {session && <Changes key={session + ':' + folder} folder={folder} session={session} onOpen={onOpenChanges} />}
     </div>
   );
 }

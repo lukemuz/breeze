@@ -13,7 +13,7 @@ export default defineConfig({
       enforce: 'post',
       generateBundle(_, bundle) {
         const assets = Object.keys(bundle)
-          .filter((name) => name.startsWith('assets/') && /\.(js|css)$/.test(name))
+          .filter((name) => name.startsWith('assets/') && /(\.(js|css)|-latin-(opsz|wght)-normal-[^/]*\.woff2)$/.test(name))
           .map((name) => '/' + name);
         const source = 'const assets = ' + JSON.stringify(assets) + ';\n' + readFileSync('sw.js', 'utf8');
         this.emitFile({ type: 'asset', fileName: 'sw.js', source });

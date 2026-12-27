@@ -60,7 +60,7 @@ export function ReplyActions({
     }
   };
   return (
-    <div className="-ml-2.5 mt-1 flex flex-wrap items-center text-xs text-faint sm:-ml-2">
+    <div className="reply-actions -ml-2.5 mt-1 flex flex-wrap items-center text-xs text-faint sm:-ml-2">
       <button type="button" className={iconAction} aria-label="Copy reply" title="Copy" onClick={() => void copy()}>
         {copied ? <Check size={15} className="text-good" /> : <Copy size={15} />}
       </button>

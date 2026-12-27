@@ -19,7 +19,7 @@ export function ConversationSearch({
   activeFolder?: string;
   openFile?: (folder: string, path: string) => void;
 }) {
-  const { client, notes, openNote, folderTitle } = useWorkspace();
+  const { client, state, notes, openNote, openArtifact, folderTitle } = useWorkspace();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const match = useRef<HTMLDivElement>(null);
@@ -38,6 +38,7 @@ export function ConversationSearch({
     ...matchedFiles,
     ...folders.map((f) => ({ title: folderTitle(f.name), label: 'Folder', open: () => openFolder(f.name) })),
     ...notes.map((n) => ({ title: n.title, label: folderTitle(n.project) || 'Note', open: () => openNote(n.id) })),
+    ...(state?.artifacts ?? []).map((a) => ({ title: a.title, label: 'Page', open: () => openArtifact(a.slug) })),
   ]
     .filter((r) => r.title.toLowerCase().includes(q))
     .slice(0, 9);
@@ -169,7 +170,7 @@ export function ConversationSearch({
                 type="search"
                 ref={input}
                 aria-label="Search messages"
-                placeholder="Search folders, notes and conversations…"
+                placeholder="Search chats, files, notes and pages…"
                 value={query}
                 className="min-w-0 flex-1 bg-transparent text-base outline-none"
                 onChange={(e) => {

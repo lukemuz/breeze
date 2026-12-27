@@ -89,8 +89,10 @@ func activityFor(tool string, input json.RawMessage) string {
 		return "Reading a web page…"
 	case tool == "conversation_search":
 		return "Searching past chats…"
+	case tool == showTool:
+		return "Opening it…"
 	case tool == "artifact_write" || tool == "artifact_edit":
-		return "Working on the artifact…"
+		return "Making the page…"
 	case tool == saveTool || tool == "artifact_data_write":
 		return "Saving…"
 	case strings.HasPrefix(tool, "notebook_") || strings.HasPrefix(tool, "project_"):
@@ -470,7 +472,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	for i, m := range base.path {
 		history[i] = m.Message
 	}
-	now += undoneNotice(base.path) + e.openArtifact(req.Artifact) + e.placeNotice(turn, base.path)
+	now += undoneNotice(base.path) + e.openArtifact(req.Artifact) + e.placeNotice(turn, stored.Moved, base.path)
 	prior := condensedIn(base.path, base.Condensed)
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
@@ -1037,7 +1039,10 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					label = "Read project"
 				case "project_search":
 					label = "Search projects"
-				case "artifact_read", "artifact_write", "artifact_edit", "artifact_data_write":
+				case showTool:
+					label = "Open on screen"
+					target = shownArtifact(blk.Input)
+				case "artifact_read", "artifact_write", "artifact_edit", "artifact_data_write", "artifact_pin":
 					label = "Artifact"
 					if blk.Name == "artifact_read" {
 						label = "Read artifact"

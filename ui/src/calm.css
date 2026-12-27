@@ -1,0 +1,248 @@
+/*
+ * Studio styling for the unified Breeze layout.
+ * Inherits the neutral paper/obsidian + warm amber token palette from index.css.
+ */
+@font-face {
+  font-family: 'Newsreader';
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('@fontsource-variable/newsreader/files/newsreader-latin-ext-opsz-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Newsreader';
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Instrument Sans';
+  font-display: swap;
+  font-weight: 400 700;
+  src: url('@fontsource-variable/instrument-sans/files/instrument-sans-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Instrument Sans';
+  font-display: swap;
+  font-weight: 400 700;
+  src: url('@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root[data-look='studio'],
+:root[data-look='studio'] body,
+:root[data-look='studio'] #root {
+  font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Inter', system-ui, sans-serif;
+}
+
+:root[data-look='studio'] .display-title,
+.studio-title {
+  font-family: 'Newsreader', Georgia, serif;
+  font-optical-sizing: auto;
+  font-weight: 450;
+  letter-spacing: -0.024em;
+}
+
+.studio-title {
+  font-size: clamp(1.85rem, 3.8vw, 2.65rem);
+  line-height: 1.12;
+  color: var(--color-strong);
+  text-wrap: balance;
+}
+
+/* Status dots */
+.status {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.status[data-is='need'] {
+  background: var(--color-primary);
+}
+.status[data-is='work'] {
+  background: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 24%, transparent);
+}
+.status[data-is='new'] {
+  background: var(--color-news);
+}
+
+/* Tree explorer rows inside the sidebar */
+.studio-tree-row {
+  display: flex;
+  align-items: center;
+  min-height: 2rem;
+  border-radius: 0.5rem;
+}
+.studio-tree-row:hover {
+  background: var(--color-hover);
+}
+.studio-tree-row:has([aria-current='page']) {
+  background: var(--color-active);
+  color: var(--color-strong);
+}
+.studio-tree-row .name {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+  min-height: inherit;
+  padding-right: 0.25rem;
+  text-align: left;
+  font-size: 0.84rem;
+  line-height: 1.3;
+  color: var(--color-soft);
+}
+.studio-tree-row:hover .name,
+.studio-tree-row:has([aria-current='page']) .name {
+  color: var(--color-strong);
+}
+.studio-tree-row .twist {
+  flex: none;
+  width: 0.85rem;
+  color: var(--color-faint);
+  transition: transform 0.14s ease;
+}
+.studio-tree-row .name[aria-expanded='true'] .twist {
+  transform: rotate(90deg);
+}
+.studio-tree-row em {
+  flex: none;
+  padding-inline: 0.35rem;
+  font-style: normal;
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--color-accent);
+}
+.studio-tree-row .always-tag {
+  color: var(--color-faint);
+}
+.studio-tree-row .more {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.4rem;
+  color: var(--color-faint);
+}
+.studio-tree-row .more:hover {
+  background: var(--color-active);
+  color: var(--color-ink);
+}
+.studio-tree-row .drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex: none;
+  height: 1.65rem;
+  padding: 0 0.3rem;
+  border-radius: 0.4rem;
+  color: var(--color-accent);
+}
+.studio-tree-row .drop:hover {
+  background: var(--color-active);
+}
+@media (hover: hover) {
+  .studio-tree-row:not(:hover, :focus-within) .more {
+    display: none;
+  }
+  .studio-tree-row:not(:hover, :focus-within) .drop svg {
+    display: none;
+  }
+}
+@media (max-width: 63.99rem) {
+  .studio-tree-row {
+    min-height: 2.5rem;
+  }
+  .studio-tree-row .name {
+    font-size: 0.9rem;
+  }
+}
+
+/* Folded agent/tool work line inside a chat turn */
+.work summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.75rem;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.8125rem;
+  color: var(--color-dim);
+}
+.work summary::-webkit-details-marker {
+  display: none;
+}
+.work summary:hover {
+  color: var(--color-ink);
+}
+.work summary svg {
+  opacity: 0.65;
+  transition: transform 0.14s ease;
+}
+.work[open] summary svg {
+  transform: rotate(90deg);
+}
+.work > div {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0.4rem 0 0.75rem;
+  padding-left: 0.85rem;
+  border-left: 1px solid var(--color-line);
+}
+
+/* Pinned artifact preview thumbnails on Home */
+.pin-page {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  height: 5.5rem;
+  border-radius: 0.625rem;
+  background: var(--color-well);
+  border: 1px solid var(--color-line);
+}
+.pin-page > span {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  flex-direction: column;
+  width: 400%;
+  height: 400%;
+  transform: scale(0.25);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+/* Subtle hover actions on replies in studio layout */
+@media (hover: hover) {
+  .studio-chat .reply-actions {
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .studio-chat div:hover > .reply-actions,
+  .studio-chat .reply-actions:focus-within {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .studio-chat > div > :not(:last-child) .reply-actions {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes studio-pulse {
+    50% {
+      opacity: 0.45;
+    }
+  }
+  .status[data-is='work'] {
+    animation: studio-pulse 1.4s ease-in-out infinite;
+  }
+}

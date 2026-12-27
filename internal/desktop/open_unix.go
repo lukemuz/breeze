@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"time"
 )
 
 func Open(addr, ticket string) error {
@@ -18,7 +19,19 @@ func openTarget(target string) error {
 	if runtime.GOOS == "darwin" {
 		command = "/usr/bin/open"
 	}
-	return exec.Command(command, target).Run()
+	cmd := exec.Command(command, target)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Some file managers keep the launcher running until they are closed.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(3 * time.Second):
+		return nil
+	}
 }
 
 func Alert(message string) {

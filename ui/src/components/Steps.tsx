@@ -42,11 +42,21 @@ function Step({ call }: { call: ChatMessage }) {
 }
 
 /** The steps between two messages, folded into one line once there are several. */
-export function Steps({ calls }: { calls: ChatMessage[] }) {
+export function Steps({ calls, open }: { calls: ChatMessage[]; /** Lists every step. */ open?: boolean }) {
   const w = useWorkspace();
   const { notes, artifacts } = activityTargets(calls);
   const failed = calls.filter((c) => c.tool_error).length;
   const last = calls[calls.length - 1];
+  const list = (className: string) => (
+    <ol className={className}>
+      {calls.map((c) => (
+        <li key={c.id}>
+          <Step call={c} />
+        </li>
+      ))}
+    </ol>
+  );
+  if (open) return list('space-y-1.5 text-sm text-dim');
   return (
     <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-xs text-dim">
       {calls.length === 1 ? (
@@ -61,13 +71,7 @@ export function Steps({ calls }: { calls: ChatMessage[] }) {
               <span className="text-faint group-open/steps:hidden"> · {last.body}</span>
             </span>
           </summary>
-          <ol className="mt-2 ml-1.5 space-y-1.5 border-l border-line pl-3">
-            {calls.map((c) => (
-              <li key={c.id}>
-                <Step call={c} />
-              </li>
-            ))}
-          </ol>
+          {list('mt-2 ml-1.5 space-y-1.5 border-l border-line pl-3')}
         </details>
       )}
       {w.notes

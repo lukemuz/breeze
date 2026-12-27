@@ -107,6 +107,9 @@ try {
   await button('All options').click();
   assert.equal(await page.getByText(/demo/i).count(), 0);
   await button('Set up later').click();
+  await page.getByRole('textbox', { name: 'Message Breeze' }).waitFor();
+  if (process.env.BREEZE_TEST_SCREENSHOTS)
+    await page.screenshot({ path: process.env.BREEZE_TEST_SCREENSHOTS + '/desktop-start.png', animations: 'disabled' });
   await fs.mkdir(home + '/git_repos/alpha', { recursive: true });
   await fs.mkdir(home + '/git_repos/beta');
   await fs.writeFile(home + '/git_repos/alpha/one.md', 'first');
@@ -118,14 +121,14 @@ try {
     assert.match(await fs.readFile(home + '/opened', 'utf8'), expected);
   };
   await page.locator('header').getByRole('button', { name: 'Library' }).click();
-  await reveal('Open in file manager', /\.breeze\/notebook$/);
+  await reveal('Open in file manager', /\/Documents\/Breeze$/);
   await page.getByRole('main').getByRole('button', { name: 'Add existing folder' }).click();
   await button('Enter path').click();
   await page.getByLabel('Directory path').fill('~/git_repos');
   await button('Add to Library').click();
   await button('readme.md').waitFor();
   await reveal('Open in file manager', /\/git_repos$/);
-  await reveal('Show notes on disk', /\.breeze\/notebook\/folder-git-repos-/);
+  await reveal('Show notes on disk', /\/Documents\/Breeze\/git_repos$/);
   assert.deepEqual((await fs.readdir(home + '/git_repos')).sort(), ['alpha', 'beta', 'readme.md']);
   await button('Work in alpha').click();
   await button('one.md').waitFor();

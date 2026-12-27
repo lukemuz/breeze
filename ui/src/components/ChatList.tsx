@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, MoreHorizontal, Pencil, Repeat, Settings, Trash2, X } from 'lucide-react';
+import { Archive, MoreHorizontal, Pencil, Repeat, Settings, Square, Trash2, X } from 'lucide-react';
 import type { ChatThread } from '../lib/api';
-import { relativeTime } from '../lib/format';
+import { errorMessage, relativeTime } from '../lib/format';
 import { followStatus } from '../lib/follow';
 import { chatTitle } from '../lib/notes';
+import { useWorkspace } from '../lib/workspace';
 import { FolderTree, type FolderNav } from './Folders';
 import { ChatArchives } from './ChatArchives';
 import { Menu } from './Menu';
 
-interface ChatListProps {
+export interface ChatListProps {
   threads: ChatThread[];
   active: string;
   onOpen: (id: string) => void;
@@ -20,7 +21,7 @@ interface ChatListProps {
   hasDraft: (id: string) => boolean;
 }
 
-function Row({
+export function ChatRow({
   thread,
   draft,
   active,
@@ -29,8 +30,10 @@ function Row({
   onArchive,
   onDelete,
 }: { thread: ChatThread; active: boolean; draft: boolean } & Omit<ChatListProps, 'threads' | 'active' | 'onNew' | 'nav' | 'hasDraft'>) {
+  const w = useWorkspace();
   const [name, setName] = useState<string>();
   const title = chatTitle(thread);
+  const activePlace = thread.place ? w.folderTitle(thread.place).split(' / ').at(-1) : '';
   if (name !== undefined)
     return (
       <form
@@ -72,7 +75,13 @@ function Row({
           {draft && <span className="text-accent">Draft · </span>}
           {title}
         </span>
+        {activePlace && !thread.asking && !thread.copy && (
+          <span className="max-w-16 shrink-0 truncate rounded bg-hover px-1.5 py-0.5 text-[11px] text-dim" title={'Working in ' + w.folderTitle(thread.place!)}>
+            {activePlace}
+          </span>
+        )}
         {thread.asking && <span className="shrink-0 text-xs text-accent">Needs you</span>}
+        {!thread.asking && thread.copy && <span className="shrink-0 text-xs text-accent">Review</span>}
         {thread.follow && (
           <span title={followStatus(thread.follow)} className="shrink-0">
             <Repeat
@@ -83,16 +92,42 @@ function Row({
             />
           </span>
         )}
-        {!thread.empty && (
-          <span className="shrink-0 text-xs text-faint">{relativeTime(thread.updated_at).replace(/^just | ago$/, '')}</span>
+        {!thread.empty && !thread.asking && !thread.copy && (
+          <span className="chat-time shrink-0 text-xs text-faint">{relativeTime(thread.updated_at).replace(/^just | ago$/, '')}</span>
         )}
       </button>
       {!thread.empty ? (
         <Menu
           label={'Options for ' + title}
-          className="rounded-lg p-2.5 text-faint hover:text-ink lg:p-2"
+          className="chat-more rounded-lg p-2.5 text-faint hover:text-ink lg:p-2"
           items={[
             { label: 'Rename', icon: Pencil, onSelect: () => setName(title) },
+            !!thread.follow && {
+              label: 'Stop recurring',
+              icon: Square,
+              onSelect: () =>
+                void w.client.follow(thread.id, 'stop').then(
+                  () => {
+                    w.notify('Stopped');
+                    w.refresh();
+                  },
+                  (e) => w.notify(errorMessage(e, 'Could not stop')),
+                ),
+            },
+            !!thread.copy && {
+              label: 'Discard copy',
+              icon: Trash2,
+              onSelect: () => {
+                if (!window.confirm(`Discard the separate copy for “${title}”?`)) return;
+                void w.client.endCopy(thread.id, 'discard').then(
+                  () => {
+                    w.notify('Copy discarded');
+                    w.refresh();
+                  },
+                  (e) => w.notify(errorMessage(e, 'Could not discard copy')),
+                );
+              },
+            },
             { label: 'Archive', icon: Archive, disabled: thread.busy, onSelect: () => onArchive(thread.id) },
             {
               label: 'Delete chat',
@@ -121,7 +156,7 @@ export function ChatList(props: ChatListProps) {
         {props.threads
           .filter((t) => !t.empty || props.hasDraft(t.id))
           .map((t) => (
-            <Row
+            <ChatRow
               key={t.id}
               thread={t}
               draft={props.hasDraft(t.id)}

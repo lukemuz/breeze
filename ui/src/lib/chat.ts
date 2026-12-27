@@ -63,7 +63,7 @@ export function conversationRows(messages: ChatMessage[]) {
 }
 
 const NOTE_TOOLS = new Set(['notebook_save', 'notebook_propose', 'notebook_read']);
-const ARTIFACT_TOOLS = new Set(['artifact_write', 'artifact_edit', 'artifact_data_write', 'artifact_read']);
+const ARTIFACT_TOOLS = new Set(['artifact_write', 'artifact_edit', 'artifact_data_write', 'artifact_read', 'show']);
 
 const SAVE_TOOLS = new Set(['notebook_save', 'artifact_write', 'artifact_edit', 'artifact_data_write']);
 

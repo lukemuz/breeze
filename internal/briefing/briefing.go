@@ -200,7 +200,7 @@ func (s *Store) Build(now time.Time, notes []notebook.Note, chats []Chat, update
 			if c.Folder != "" {
 				detail = fmt.Sprintf("%d changed %s in %s waiting for review.", c.CopyFiles, word, c.Folder)
 			}
-			add(Item{ID: Key("copy", c.ID, c.Updated, c.CopyFiles), Kind: "copy", Section: "needs", Title: c.Title, Detail: detail, At: c.Updated, Chat: c.ID})
+			add(Item{ID: Key("copy", c.ID, c.Updated), Kind: "copy", Section: "needs", Title: c.Title, Detail: detail, At: c.Updated, Chat: c.ID})
 		}
 	}
 	for _, u := range updates {

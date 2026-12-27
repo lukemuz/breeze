@@ -32,7 +32,7 @@ import { Select } from './Fields';
 import { Menu } from './Menu';
 import { Sheet } from './Sheet';
 
-export type FolderAction = 'new' | 'link' | 'file' | 'rename' | 'note' | 'decision';
+export type FolderAction = 'new' | 'link' | 'rename' | 'note' | 'decision';
 export type Section = 'notes' | 'tasks' | 'ongoing' | 'artifacts' | 'today' | 'settings';
 export type FolderNav = {
   folders: Project[];
@@ -598,11 +598,10 @@ export function FolderForm({
       live = false;
     };
   }, [kind, manual, location, w.client]);
-  const [choice, setChoice] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, fail] = useState('');
   const doc = kind === 'note' || kind === 'decision';
-  const folder = choice || name.trim() || root.trim().replaceAll('\\', '/').split('/').filter(Boolean).at(-1) || '';
+  const folder = name.trim() || root.trim().replaceAll('\\', '/').split('/').filter(Boolean).at(-1) || '';
   const submit = async () => {
     if (busy) return;
     setBusy(true);
@@ -620,9 +619,11 @@ export function FolderForm({
         w.openNote(n.id, n.project);
       } else {
         const existing = nav.folders.find((f) => f.name === folder);
-        if (existing && !choice && kind !== 'rename') throw new Error('A folder with this name already exists. Choose a different name.');
-        const p = choice
-          ? existing!
+        // A folder that is linked already only has to be chosen.
+        const same = kind === 'link' && nav.folders.find((f) => f.linked && f.path && (f.path === root || root.endsWith(f.path.replace(/^~/, ''))));
+        if (existing && !same && kind !== 'rename') throw new Error('A folder with this name already exists. Choose a different name.');
+        const p = same
+          ? same
           : await w.client.saveProject(
               kind === 'rename' ? { ...current, title: folder, color } : { name: folder, title: folder, root, color },
             );
@@ -638,7 +639,6 @@ export function FolderForm({
   const title = {
     new: 'New folder',
     link: 'Add existing folder',
-    file: 'Keep together',
     rename: 'Name and color',
     note: 'New note',
     decision: 'Add folder context',
@@ -656,21 +656,6 @@ export function FolderForm({
           <button type="button" className="link flex items-center gap-2" onClick={() => nav.action('link')}>
             <FolderOpen size={16} /> Add existing folder
           </button>
-        )}
-        {kind === 'file' && (
-          <>
-            <p className="text-dim">Keep this chat and the notes it created in one folder. Its history and attachments stay with it.</p>
-            {!!nav.folders.length && (
-              <select aria-label="Folder" className={inputClass} value={choice} onChange={(e) => setChoice(e.target.value)}>
-                <option value="">Create a folder</option>
-                {nav.folders.map((f) => (
-                  <option key={f.id} value={f.name}>
-                    {w.folderTitle(f.name)}
-                  </option>
-                ))}
-              </select>
-            )}
-          </>
         )}
         {kind === 'link' && (
           <>
@@ -737,21 +722,19 @@ export function FolderForm({
             </p>
           </>
         )}
-        {!choice && (
-          <label className="block">
-            {doc ? 'Title' : kind === 'link' ? 'Name in Library (optional)' : 'Folder name'}
-            <input
-              required={kind !== 'link'}
-              autoFocus={kind !== 'link' && !initial}
-              className={inputClass + ' mt-1'}
-              placeholder={kind === 'link' ? folder || 'Use the directory name' : doc ? 'Itinerary' : 'Lisbon trip'}
-              maxLength={120}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-        )}
-        {!doc && !choice && <FolderColors color={color} choose={chooseColor} />}
+        <label className="block">
+          {doc ? 'Title' : kind === 'link' ? 'Name in Library (optional)' : 'Folder name'}
+          <input
+            required={kind !== 'link'}
+            autoFocus={kind !== 'link' && !initial}
+            className={inputClass + ' mt-1'}
+            placeholder={kind === 'link' ? folder || 'Use the directory name' : doc ? 'Itinerary' : 'Lisbon trip'}
+            maxLength={120}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        {!doc && <FolderColors color={color} choose={chooseColor} />}
         {doc && (
           <>
             <textarea
@@ -780,7 +763,7 @@ export function FolderForm({
             disabled={busy || !folder || (kind === 'link' && !root.trim()) || (kind === 'decision' && !body.trim())}
             className={primaryButton}
           >
-            {kind === 'file' ? 'Keep together' : kind === 'link' ? 'Add to Library' : doc || kind === 'rename' ? 'Save' : 'Create folder'}
+            {kind === 'link' ? 'Add to Library' : doc || kind === 'rename' ? 'Save' : 'Create folder'}
           </button>
         </div>
       </form>

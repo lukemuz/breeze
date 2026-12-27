@@ -18,11 +18,10 @@ func (e *Engine) ProjectList() ([]projects.Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	return e.projectList(notes, true)
+	return e.projectList(notes, true, e.Shelf.Folders()...)
 }
 
-func (e *Engine) projectList(notes []notebook.Note, includeEmpty bool) ([]projects.Project, error) {
-	var names []string
+func (e *Engine) projectList(notes []notebook.Note, includeEmpty bool, names ...string) ([]projects.Project, error) {
 	for _, n := range notes {
 		if !n.Archived {
 			names = append(names, n.Project)

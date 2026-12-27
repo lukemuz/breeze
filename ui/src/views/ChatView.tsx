@@ -8,6 +8,7 @@ import {
   Bookmark,
   ChevronDown,
   FileText,
+  FolderOpen,
   Loader2,
   NotebookText,
   Paperclip,
@@ -38,8 +39,9 @@ import { Remembered } from '../components/Remembered';
 import { Saved } from '../components/Saved';
 import { UserMessage } from '../components/UserMessage';
 import { Waiting } from '../components/Waiting';
-import { activeAgents, isAgent, modelName } from '../lib/models';
+import { activeAgents, isAgent, modelKey, modelName } from '../lib/models';
 import { VoiceButton } from '../components/VoiceButton';
+import { Work } from '../calm/Work';
 import {
   answerVersions,
   conversationRows,
@@ -97,11 +99,22 @@ function readFileAsAttachment(file: File): Promise<PendingAttachment> {
   });
 }
 
-function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: number; children: React.ReactNode }) {
+/** In the calm screens, a long answer starts at its question so it reads from the beginning, while shorter multi-turn follow-ups keep earlier context visible. */
+const latestTurn = (view: HTMLElement) => view.querySelector<HTMLElement>('[data-latest]');
+const latestTop = (view: HTMLElement) => {
+  if (view.querySelector('[data-start]')) return 0;
+  const turn = latestTurn(view);
+  if (!turn) return view.scrollHeight;
+  return turn.offsetHeight > view.clientHeight * 0.85 ? turn.offsetTop : Math.max(0, view.scrollHeight - view.clientHeight);
+};
+
+function ChatTranscript({ empty, sent, calm, children }: { empty: boolean; sent: number; calm: boolean; children: React.ReactNode }) {
   const transcript = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const lastTop = useRef(0);
+  // Where we last scrolled to. Any other place is one the reader chose.
+  const placed = useRef(-1);
   const [showJump, setShowJump] = useState(false);
 
   useLayoutEffect(() => {
@@ -109,7 +122,9 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
     // Remember proximity from before the layout changed. A single update
     // (history loading, a large token batch or an image) can exceed 80px.
     const follow = () => {
-      if (following.current) view.scrollTop = view.scrollHeight;
+      if (!following.current) return;
+      view.scrollTop = latestTop(view);
+      placed.current = view.scrollTop;
     };
     follow();
     const observer = new ResizeObserver(follow);
@@ -122,7 +137,8 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
   useLayoutEffect(() => {
     if (!sent) return;
     following.current = true;
-    transcript.current!.scrollTop = transcript.current!.scrollHeight;
+    transcript.current!.scrollTop = latestTop(transcript.current!);
+    placed.current = transcript.current!.scrollTop;
   }, [sent]);
 
   return (
@@ -136,14 +152,20 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
           // A reply can grow between our own scroll and its event. Only moving
           // up means the user wants to read something earlier.
           const view = event.currentTarget;
-          if (nearLatest(view)) following.current = true;
+          const turn = latestTurn(view);
+          if (turn) following.current = Math.abs(view.scrollTop - placed.current) <= 2 || Math.abs(view.scrollTop - latestTop(view)) <= 80;
+          else if (nearLatest(view)) following.current = true;
           else if (view.scrollTop < lastTop.current) following.current = false;
           lastTop.current = view.scrollTop;
-          setShowJump(!following.current);
+          setShowJump(turn ? view.scrollTop < latestTop(view) - 80 : !following.current);
         }}
-        className={empty ? 'flex h-full flex-col justify-end overflow-auto px-5 pb-6' : 'h-full overflow-y-auto px-4 py-6'}
+        className={
+          empty && !calm
+            ? 'flex h-full flex-col justify-end overflow-auto px-5 pb-6'
+            : 'h-full overflow-y-auto px-4 py-6 sm:px-6'
+        }
       >
-        <div ref={content} className="mx-auto w-full max-w-3xl space-y-6">
+        <div ref={content} className={'mx-auto w-full max-w-3xl space-y-6 ' + (calm ? 'studio-chat' : '')}>
           {children}
         </div>
       </div>
@@ -154,7 +176,7 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
           onClick={() => {
             const view = transcript.current!;
             following.current = true;
-            view.scrollTop = view.scrollHeight;
+            view.scrollTop = latestTop(view);
             view.focus({ preventScroll: true });
             setShowJump(false);
           }}
@@ -178,8 +200,11 @@ export function ChatView({
   hasTarget,
   alongside,
   place,
-  pickedUp,
+  onOpenChanges,
+  onPickFolder,
+  hasStudioContext,
   contextBar,
+  folderPick,
   drafts,
   busy,
   reply,
@@ -201,8 +226,11 @@ export function ChatView({
   onResolveApproval,
   onOpenToday,
   onNewChat,
-  onUnfile,
   onLibrary,
+  calm,
+  start,
+  pickingModel,
+  setPickingModel,
 }: {
   messages: ChatMessage[];
   /** Sent while Breeze was working and not read yet. */
@@ -217,8 +245,14 @@ export function ChatView({
   alongside: boolean;
   /** The linked folder it works in now, where the model can change files. */
   place: string;
-  /** It went there from the chat, and is not kept there. */
-  pickedUp: boolean;
+  /** Opens changed files in the docked right pane on desktop. */
+  onOpenChanges?: () => void;
+  /** Proactively switch or attach a linked folder from the composer. */
+  onPickFolder?: (folder: string) => void;
+  /** Whether the studio workspace strip above the composer has active folder/file/note pills. */
+  hasStudioContext?: boolean;
+  /** The folder this chat is in, and the way to change it. */
+  folderPick: React.ReactNode;
   contextBar: React.ReactNode;
   drafts: ReturnType<typeof useDraft>;
   busy: boolean;
@@ -243,9 +277,13 @@ export function ChatView({
   onResolveApproval: (id: string, approved: boolean, edit?: string, lasting?: Lasting) => void;
   onOpenToday: () => void;
   onNewChat: () => void;
-  /** Takes this chat out of its folder while it is still empty. */
-  onUnfile: () => void;
   onLibrary: () => void;
+  /** Uses the unified studio layout. */
+  calm: boolean;
+  /** Living Front Door rendered when the chat is empty in studio mode. */
+  start?: (unconfigured: boolean, composer: React.ReactNode) => React.ReactNode;
+  pickingModel: boolean;
+  setPickingModel: (open: boolean) => void;
 }) {
   const w = useWorkspace();
   const [sent, setSent] = useState(0);
@@ -262,7 +300,6 @@ export function ChatView({
   const setComposer = (text: string) => drafts.update({ text });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pickingNotes, setPickingNotes] = useState(false);
-  const [pickingModel, setPickingModel] = useState(false);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
 
@@ -318,11 +355,13 @@ export function ChatView({
     composerRef.current?.focus();
   };
   const empty = !messages.length && !busy && !workView;
-  const welcome = empty && !hasTarget && !artifact && !notes.length && !approvals.length && !attachments.length;
+  const welcome = !calm && empty && !hasTarget && !artifact && !notes.length && !approvals.length && !attachments.length;
   const reports = taskReports(messages);
   const rows = conversationRows(messages);
   const surfaces = inlineSurfaces(rows);
   const receipts = savedTargets(messages);
+  // Its receipt already names a page and opens it.
+  if (calm) for (const s of surfaces.values()) s.artifacts = s.artifacts.filter((slug) => !receipts.has(slug));
   const answers = answerVersions(messages, new Set(reports.keys()));
   const retry = (m?: ModelChoice) => {
     setSent((n) => n + 1);
@@ -347,6 +386,396 @@ export function ChatView({
   // There is no question to answer again after a message Breeze started.
   const woke = messages.filter((m) => m.role === 'user' || m.role === 'wake').at(-1)?.role === 'wake';
   const unanswered = !busy && !!last && !Array.isArray(last) && last.role === 'user';
+  const latestAt = rows.reduce((at, m, i) => (!Array.isArray(m) && (m.role === 'user' || m.role === 'wake') ? i : at), -1);
+  // Track the previous assistant reply's model so mid-chat model switches show a quiet handover divider.
+  const switchedAt = new Map<number, ModelChoice>();
+  let prevModelKey = '';
+  rows.forEach((row, i) => {
+    if (Array.isArray(row) || row.role !== 'assistant' || Array.isArray(rows[i + 1]) || !row.model) return;
+    const key = modelKey(row.model);
+    if (prevModelKey && key !== prevModelKey) switchedAt.set(i, row.model);
+    prevModelKey = key;
+  });
+  const linkedFolders = w.folders.filter((f) => f.linked && !f.closed && !f.parent);
+  const draw = (m: (typeof rows)[number], idx: number) => {
+    const turnSurfaces = surfaces.get(idx);
+    if (Array.isArray(m)) {
+      const tasks = m.filter(startedTask);
+      const calls = m.filter((call) => !startedTask(call) && !hasReceipt(call, receipts) && call.tool_name !== 'show');
+      const saved = m.flatMap((call) => call.saved ?? []);
+      if (!calls.length && !saved.length && !turnSurfaces && !tasks.length) return null;
+      return (
+        // Steps get new names once a reply is saved. Keep an open one open.
+        <div key={'steps-' + idx} className="space-y-3">
+          {calls.length > 0 && <Steps calls={calls} />}
+          {saved.length > 0 && <Saved changes={saved} />}
+          {tasks.map((call) => (
+            <StartedTask key={call.id} id={startedTask(call)!} text={call.body} />
+          ))}
+          {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
+        </div>
+      );
+    }
+    if (m.role === 'wake') return <WakeDivider key={m.id} at={m.created_at} />;
+    if (m.role === 'user')
+      return (
+        <UserMessage
+          key={m.id}
+          message={m}
+          latest={m.id === lastQuestion}
+          busy={busy || unconfigured || !ready}
+          onEdit={(text) => edit(m.id, text)}
+        />
+      );
+    const report = reports.get(m.id);
+    // Words between steps are not the answer yet.
+    const passing = Array.isArray(rows[idx + 1]);
+    const handover = switchedAt.get(idx);
+    const reply = (
+      <div className="min-w-0">
+        {handover && (
+          <div className="mb-3 flex items-center gap-2.5 text-xs text-faint">
+            <span className="h-px flex-1 bg-line" />
+            <span>Switched to {modelName(handover)}</span>
+            <span className="h-px flex-1 bg-line" />
+          </div>
+        )}
+        <Markdown content={report?.body ?? m.body} />
+        {!passing && <ReplyActions
+          message={m}
+          versions={answers.get(m.id)}
+          latest={!report && !woke && !m.saved && idx === rows.length - 1}
+          busy={busy || unconfigured || !ready}
+          onRetry={retry}
+        >
+          <Menu
+            label="Save this reply"
+            className={iconAction}
+            items={[
+              { label: 'Save as a note', icon: NotebookText, onSelect: () => void saveNote(m.body, m.id) },
+              {
+                label: folder ? 'Save as a decision' : 'Edit before saving',
+                icon: Scale,
+                onSelect: () => w.decision(m.body, m.id),
+              },
+            ]}
+          >
+            <Bookmark size={15} />
+          </Menu>
+        </ReplyActions>}
+        {m.remembered && <Remembered changes={m.remembered} />}
+        {m.saved && <Saved changes={m.saved} />}
+        {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
+      </div>
+    );
+    return (
+      <div key={m.id} className="space-y-3">
+        {report ? <Report report={report}>{reply}</Report> : reply}
+        {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
+      </div>
+    );
+  };
+  // In the calm screens an answer comes first. The steps and remarks on the
+  // way to it fold into one line, and what they made follows it.
+  const drawAll = (from: number, to: number) => {
+    if (!calm) return rows.slice(from, to).map((m, i) => draw(m, from + i));
+    const out: React.ReactNode[] = [];
+    const step = (i: number) => Array.isArray(rows[i]);
+    const byBreeze = (i: number) => {
+      const m = rows[i];
+      return Array.isArray(m) || (m.role === 'assistant' && !reports.has(m.id));
+    };
+    for (let i = from; i < to; ) {
+      if (!byBreeze(i)) {
+        out.push(draw(rows[i], i++));
+        continue;
+      }
+      let end = i;
+      while (end < to && byBreeze(end)) end++;
+      let folded = i;
+      for (let j = i; j < end; j++) if (step(j)) folded = j + 1;
+      // Without a last word, the latest remark is the best answer there is.
+      let answer = folded;
+      if (folded === end) for (let j = i; j < end; j++) if (!step(j)) answer = j;
+      const parts: typeof rows = [];
+      const made: React.ReactNode[] = [];
+      for (let j = i; j < folded; j++) {
+        const m = rows[j];
+        if (Array.isArray(m)) {
+          const calls = m.filter((call) => !startedTask(call) && !hasReceipt(call, receipts) && call.tool_name !== 'show');
+          if (calls.length) parts.push(calls);
+          const saved = m.flatMap((call) => call.saved ?? []);
+          if (saved.length) made.push(<Saved key={'saved-' + j} changes={saved} />);
+          for (const call of m) if (startedTask(call)) made.push(<StartedTask key={call.id} id={startedTask(call)!} text={call.body} />);
+        } else if (j !== answer) parts.push(m);
+        const seen = surfaces.get(j);
+        if (seen && j !== answer) made.push(<ChatSurfaces key={'made-' + j} surfaces={seen} openArtifact={openArtifact} onOpenToday={onOpenToday} />);
+      }
+      if (parts.some(Array.isArray)) out.push(<Work key={'work-' + i} parts={parts} />);
+      else for (const m of parts) if (!Array.isArray(m)) out.push(<Markdown key={m.id} content={m.body} />);
+      if (answer < folded) out.push(draw(rows[answer], answer));
+      for (let j = folded; j < end; j++) out.push(draw(rows[j], j));
+      if (made.length) out.push(<div key={'after-' + i} className="space-y-3">{made}</div>);
+      i = end;
+    }
+    return out;
+  };
+  const live = (
+    <>
+      <LiveReply
+        reply={reply}
+        activity={activity}
+        liveOutput={liveOutput}
+        busy={busy}
+        busySince={busySince}
+        unanswered={unanswered}
+        retry={<RetryMenu busy={busy || unconfigured || !ready} onRetry={retry} />}
+      />
+      <Waiting messages={waiting} busy={busy} laterOnly={provider === 'agy'} onTakeBack={onTakeBack} onSend={onSendWaiting} />
+    </>
+  );
+  const inlineHome = calm && empty && !workView;
+  const composerSection = (
+    <div
+      className={
+        inlineHome
+          ? 'w-full'
+          : 'max-h-[70%] shrink-0 overflow-y-auto px-3 pt-1 pb-safe sm:px-5 ' + (welcome ? 'welcome-composer' : '')
+      }
+    >
+      <div className={inlineHome ? 'space-y-2.5' : 'mx-auto max-w-3xl space-y-2.5 pb-2'}>
+        {approvals.map((a) => (
+          <ApprovalCard key={a.id} item={a} busy={approvalBusy} onResolve={onResolveApproval} />
+        ))}
+        {drafts.failed && ready && (
+          <p role="alert" className="text-xs text-danger">
+            Could not save the draft on this device. Keep this page open.
+          </p>
+        )}
+        {drafts.checking && ready && (
+          <p role="status" className="text-xs text-dim">
+            Checking delivery…
+          </p>
+        )}
+        {drafts.draft.recovered && (
+          <div className="text-sm text-dim">
+            A previous message was not delivered.{' '}
+            <button
+              className="link"
+              onClick={() =>
+                drafts.update({
+                  text: [drafts.draft.recovered?.text, drafts.text.get()].filter(Boolean).join('\n'),
+                  files: drafts.draft.recovered?.files,
+                  recovered: undefined,
+                })
+              }
+            >
+              Add it to this draft
+            </button>
+          </div>
+        )}
+        {!!drafts.draft.files?.length && !attachments.length && (
+          <p className="text-xs text-accent">
+            Please reattach {drafts.draft.files.join(', ')}.{' '}
+            <button className="link" onClick={() => drafts.update({ files: [] })}>
+              Dismiss
+            </button>
+          </p>
+        )}
+        {calm && (hasStudioContext || (place && !unconfigured)) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {contextBar}
+            {place && !unconfigured && <Access bare folder={place} provider={provider} disabled={!ready} onOpenChanges={onOpenChanges} />}
+          </div>
+        )}
+        {!calm && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {folderPick}
+            {place && !unconfigured && <Access folder={place} provider={provider} disabled={!ready} onOpenChanges={onOpenChanges} />}
+            {!welcome && <div className="ml-auto min-w-0">{contextBar}</div>}
+          </div>
+        )}
+        <AttachedNotes notes={notes} onChange={onNotes} />
+        <NotePicker open={pickingNotes} onClose={() => setPickingNotes(false)} attached={notes.map((n) => n.id)} onChange={onNotes} />
+        {!!attachments.length && (
+          <div className="flex flex-wrap gap-2">
+            {attachments.map((att, i) => (
+              <div
+                key={`${att.name}-${i}`}
+                className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
+              >
+                {att.previewUrl ? (
+                  <img src={att.previewUrl} alt={att.name} className="h-8 w-8 rounded-md object-cover" />
+                ) : (
+                  <FileText className="h-4 w-4 shrink-0 text-dim" />
+                )}
+                <span className="max-w-44 truncate">{att.name}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${att.name}`}
+                  onClick={() => {
+                    const next = attachments.filter((_, idx) => idx !== i);
+                    setAttachments(next);
+                    drafts.update({ files: next.map((a) => a.name) });
+                  }}
+                  className="rounded p-0.5 text-faint hover:bg-hover hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/*,.pdf,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.ics"
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) void addFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <div className="composer rounded-2xl border border-edge bg-surface p-2 transition focus-within:border-primary/70">
+          <ComposerInput
+            calm={calm}
+            drafts={drafts}
+            composerRef={composerRef}
+            commands={busy || !ready ? [] : commands}
+            onCommand={runCommand}
+            welcome={welcome || inlineHome}
+            alongside={alongside}
+            workShown={!!workView}
+            busy={busy}
+            artifact={artifact}
+            addFiles={addFiles}
+            send={send}
+          />
+          <div className="flex items-center gap-0.5">
+            <Menu
+              label="Add files or notes"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-dim transition hover:bg-hover hover:text-ink disabled:opacity-40"
+              items={[
+                {
+                  label: 'Photo or file',
+                  icon: Paperclip,
+                  disabled: attachments.length >= MAX_ATTACHMENTS,
+                  onSelect: () => fileInputRef.current?.click(),
+                },
+                { label: 'Notes', icon: NotebookText, disabled: busy, onSelect: () => setPickingNotes(true) },
+                ...(onPickFolder && linkedFolders.length
+                  ? linkedFolders.map((f, i) => ({
+                      label: 'Work in ' + w.folderTitle(f.name),
+                      note: f.path,
+                      icon: FolderOpen,
+                      checked: f.name === place,
+                      divided: i === 0,
+                      disabled: busy,
+                      onSelect: () => onPickFolder(f.name),
+                    }))
+                  : []),
+              ]}
+            >
+              <Plus className="h-5 w-5" />
+            </Menu>
+            {model && (
+              <button
+                type="button"
+                aria-label={'Change model. Now using ' + modelName(model)}
+                title="Change model"
+                disabled={switching}
+                className="inline-flex h-9 min-w-0 items-center gap-1 rounded-xl px-2 text-xs font-medium text-dim hover:bg-hover hover:text-ink"
+                onClick={() => setPickingModel(true)}
+              >
+                <span className="truncate">{switching ? 'Switching…' : modelName(model) || 'Choose a model'}</span>
+                <ChevronDown size={13} className="shrink-0 opacity-70" />
+              </button>
+            )}
+            {!unconfigured && <ToolPicker disabled={busy} value={tools} change={setTools} />}
+            <span className="flex-1" />
+            {welcome && contextBar}
+            <VoiceButton
+              disabled={unconfigured || !ready}
+              onTranscript={(text, autoSend) => {
+                const composer = drafts.text.get();
+                const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
+                if (autoSend && ready && !navigator.maxTouchPoints) void send(combined);
+                else {
+                  setComposer(combined);
+                  composerRef.current?.focus();
+                }
+              }}
+            />
+            {busy && (
+              <button
+                type="button"
+                onClick={onStop}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-danger/15 px-3 text-xs font-semibold text-danger ring-1 ring-danger/35 transition hover:bg-danger/25"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop
+              </button>
+            )}
+            {(!busy || !!drafts.draft.text?.trim() || !!attachments.length) && (
+              <button
+                type="button"
+                disabled={
+                  !ready ||
+                  !!drafts.draft.pending ||
+                  !!drafts.draft.recovered ||
+                  (!drafts.draft.text?.trim() && !attachments.length) ||
+                  unconfigured
+                }
+                onClick={() => void send()}
+                aria-label="Send message"
+                className="send-button ml-1 flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary transition hover:bg-primary-hover disabled:bg-active disabled:text-faint"
+              >
+                <ArrowUp className="h-4 w-4 stroke-[2.5]" />
+              </button>
+            )}
+          </div>
+        </div>
+        {welcome && !unconfigured && ready && (
+          <div className={drafts.draft.text ? 'invisible pointer-events-none' : ''}>
+            <Starters
+              folder={!!folder}
+              pick={(text) => {
+                setComposer(text);
+                composerRef.current?.focus();
+              }}
+            />
+          </div>
+        )}
+        <ModelSheet
+          open={pickingModel}
+          onClose={() => setPickingModel(false)}
+          title="Model for this chat"
+          current={model}
+          onPick={onModel}
+          onReset={model && !model.default ? () => onModel() : undefined}
+        />
+        {usingPlan && !(welcome && unconfigured) && (!calm || unconfigured || w.state?.chatgpt?.problem) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
+            {unconfigured ? (
+              <button type="button" className="text-accent" onClick={w.settings}>
+                Connect ChatGPT in Settings →
+              </button>
+            ) : (
+              <span className="hidden sm:inline">
+                Using ChatGPT plan · <ManageUsage />
+              </span>
+            )}
+            {w.state?.chatgpt?.problem && (
+              <button type="button" onClick={w.settings} className="text-left text-accent">
+                {w.state.chatgpt.problem}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
   return (
     <div
       className={'relative flex min-h-0 flex-1 ' + (dragging ? 'ring-2 ring-inset ring-primary/60' : '')}
@@ -372,338 +801,53 @@ export function ChatView({
           </div>
         </div>
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1">
-          {workView}
-          {(!workView || alongside) && (
-            <div className={'flex min-w-0 ' + (workView ? 'w-[42%] shrink-0 border-l border-line' : 'flex-1')}>
-              <ChatTranscript sent={sent} empty={empty}>
-                {empty && (
-                  <div className="welcome text-center">
-                    <PaperPlane />
-                    <h1 className="display-title text-balance text-strong">What’s on your mind?</h1>
-                    {folder && (
-                      <div className="mt-3 flex items-center justify-center gap-1 text-sm text-dim">
-                        <span aria-label="Folder for this chat">In {w.folderTitle(folder)}</span>
-                        <button
-                          type="button"
-                          aria-label={'Keep this chat out of ' + w.folderTitle(folder)}
-                          title="Start without a folder"
-                          className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-ink sm:min-h-8 sm:min-w-8"
-                          disabled={busy || !ready}
-                          onClick={onUnfile}
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    )}
-                    {unconfigured ? (
-                      <button type="button" className="mt-3 text-sm font-medium text-accent" onClick={w.settings}>
-                        Choose a model to start chatting →
-                      </button>
-                    ) : null}
-                  </div>
-                )}
-                {rows.map((m, idx) => {
-                  const turnSurfaces = surfaces.get(idx);
-                  if (Array.isArray(m)) {
-                    const tasks = m.filter(startedTask);
-                    const calls = m.filter((call) => !startedTask(call) && !hasReceipt(call, receipts));
-                    const saved = m.flatMap((call) => call.saved ?? []);
-                    if (!calls.length && !saved.length && !turnSurfaces && !tasks.length) return null;
-                    return (
-                      // Steps get new names once a reply is saved. Keep an open one open.
-                      <div key={'steps-' + idx} className="space-y-3">
-                        {calls.length > 0 && <Steps calls={calls} />}
-                        {saved.length > 0 && <Saved changes={saved} />}
-                        {tasks.map((call) => (
-                          <StartedTask key={call.id} id={startedTask(call)!} text={call.body} />
-                        ))}
-                        {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
-                      </div>
-                    );
-                  }
-                  if (m.role === 'wake') return <WakeDivider key={m.id} at={m.created_at} />;
-                  if (m.role === 'user')
-                    return (
-                      <UserMessage
-                        key={m.id}
-                        message={m}
-                        latest={m.id === lastQuestion}
-                        busy={busy || unconfigured || !ready}
-                        onEdit={(text) => edit(m.id, text)}
-                      />
-                    );
-                  const report = reports.get(m.id);
-                  // Words between steps are not the answer yet.
-                  const passing = Array.isArray(rows[idx + 1]);
-                  const reply = (
-                    <div className="min-w-0">
-                      <Markdown content={report?.body ?? m.body} />
-                      {!passing && <ReplyActions
-                        message={m}
-                        versions={answers.get(m.id)}
-                        latest={!report && !woke && !m.saved && idx === rows.length - 1}
-                        busy={busy || unconfigured || !ready}
-                        onRetry={retry}
-                      >
-                        <Menu
-                          label="Save this reply"
-                          className={iconAction}
-                          items={[
-                            { label: 'Save as a note', icon: NotebookText, onSelect: () => void saveNote(m.body, m.id) },
-                            {
-                              label: folder ? 'Save as a decision' : 'Edit before saving',
-                              icon: Scale,
-                              onSelect: () => w.decision(m.body, m.id),
-                            },
-                          ]}
-                        >
-                          <Bookmark size={15} />
-                        </Menu>
-                      </ReplyActions>}
-                      {m.remembered && <Remembered changes={m.remembered} />}
-                      {m.saved && <Saved changes={m.saved} />}
-                      {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
-                    </div>
-                  );
-                  return (
-                    <div key={m.id} className="space-y-3">
-                      {report ? <Report report={report}>{reply}</Report> : reply}
-                      {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
-                    </div>
-                  );
-                })}
-
-                <LiveReply
-                  reply={reply}
-                  activity={activity}
-                  liveOutput={liveOutput}
-                  busy={busy}
-                  busySince={busySince}
-                  unanswered={unanswered}
-                  retry={<RetryMenu busy={busy || unconfigured || !ready} onRetry={retry} />}
-                />
-                <Waiting messages={waiting} busy={busy} laterOnly={provider === 'agy'} onTakeBack={onTakeBack} onSend={onSendWaiting} />
-              </ChatTranscript>
-            </div>
-          )}
-        </div>
-
-        <div className={'max-h-[70%] shrink-0 overflow-y-auto px-3 pt-1 pb-safe sm:px-5 ' + (welcome ? 'welcome-composer' : '')}>
-          <div className="mx-auto max-w-3xl space-y-3">
-            {approvals.map((a) => (
-              <ApprovalCard key={a.id} item={a} busy={approvalBusy} onResolve={onResolveApproval} />
-            ))}
-            {drafts.failed && ready && (
-              <p role="alert" className="text-xs text-danger">
-                Could not save the draft on this device. Keep this page open.
-              </p>
-            )}
-            {drafts.checking && ready && (
-              <p role="status" className="text-xs text-dim">
-                Checking delivery…
-              </p>
-            )}
-            {drafts.draft.recovered && (
-              <div className="text-sm text-dim">
-                A previous message was not delivered.{' '}
-                <button
-                  className="link"
-                  onClick={() =>
-                    drafts.update({
-                      text: [drafts.draft.recovered?.text, drafts.text.get()].filter(Boolean).join('\n'),
-                      files: drafts.draft.recovered?.files,
-                      recovered: undefined,
-                    })
-                  }
-                >
-                  Add it to this draft
-                </button>
-              </div>
-            )}
-            {!!drafts.draft.files?.length && !attachments.length && (
-              <p className="text-xs text-accent">
-                Please reattach {drafts.draft.files.join(', ')}.{' '}
-                <button className="link" onClick={() => drafts.update({ files: [] })}>
-                  Dismiss
-                </button>
-              </p>
-            )}
-            {(!welcome || place) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {place && !unconfigured && <Access folder={place} pickedUp={pickedUp} provider={provider} disabled={!ready} />}
-                {!welcome && <div className={'min-w-0 ' + (place ? '' : 'flex-1')}>{contextBar}</div>}
-              </div>
-            )}
-            <AttachedNotes notes={notes} onChange={onNotes} />
-            <NotePicker open={pickingNotes} onClose={() => setPickingNotes(false)} attached={notes.map((n) => n.id)} onChange={onNotes} />
-            {!!attachments.length && (
-              <div className="flex flex-wrap gap-2">
-                {attachments.map((att, i) => (
-                  <div
-                    key={`${att.name}-${i}`}
-                    className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs text-ink"
-                  >
-                    {att.previewUrl ? (
-                      <img src={att.previewUrl} alt={att.name} className="h-8 w-8 rounded-md object-cover" />
-                    ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-dim" />
-                    )}
-                    <span className="max-w-44 truncate">{att.name}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${att.name}`}
-                      onClick={() => {
-                        const next = attachments.filter((_, idx) => idx !== i);
-                        setAttachments(next);
-                        drafts.update({ files: next.map((a) => a.name) });
-                      }}
-                      className="rounded p-0.5 text-faint hover:bg-hover hover:text-ink"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="image/*,.pdf,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.ics"
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files?.length) void addFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            <div className="composer rounded-[1.4rem] border border-edge bg-surface p-2 transition focus-within:border-primary/70">
-              <ComposerInput
-                drafts={drafts}
-                composerRef={composerRef}
-                commands={busy || !ready ? [] : commands}
-                onCommand={runCommand}
-                welcome={welcome}
-                alongside={alongside}
-                workShown={!!workView}
-                busy={busy}
-                artifact={artifact}
-                addFiles={addFiles}
-                send={send}
-              />
-              <div className="flex items-center gap-0.5">
-                <Menu
-                  label="Add files or notes"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-dim transition hover:bg-hover hover:text-ink disabled:opacity-40"
-                  items={[
-                    {
-                      label: 'Photo or file',
-                      icon: Paperclip,
-                      disabled: attachments.length >= MAX_ATTACHMENTS,
-                      onSelect: () => fileInputRef.current?.click(),
-                    },
-                    { label: 'Notes', icon: NotebookText, disabled: busy, onSelect: () => setPickingNotes(true) },
-                  ]}
-                >
-                  <Plus className="h-5 w-5" />
-                </Menu>
-                {model && (
-                  <button
-                    type="button"
-                    aria-label={'Change model. Now using ' + modelName(model)}
-                    title="Change model"
-                    disabled={switching}
-                    className="inline-flex h-9 min-w-0 items-center gap-1 rounded-xl px-2 text-xs text-dim hover:bg-hover hover:text-ink"
-                    onClick={() => setPickingModel(true)}
-                  >
-                    <span className="truncate">{switching ? 'Switching…' : modelName(model) || 'Choose a model'}</span>
-                    <ChevronDown size={13} className="shrink-0" />
-                  </button>
-                )}
-                {!unconfigured && <ToolPicker disabled={busy} value={tools} change={setTools} />}
-                <span className="flex-1" />
-                {welcome && contextBar}
-                <VoiceButton
-                  disabled={unconfigured || !ready}
-                  onTranscript={(text, autoSend) => {
-                    const composer = drafts.text.get();
-                    const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
-                    if (autoSend && ready && !navigator.maxTouchPoints) void send(combined);
-                    else {
-                      setComposer(combined);
-                      composerRef.current?.focus();
-                    }
-                  }}
-                />
-                {busy && (
-                  <button
-                    type="button"
-                    onClick={onStop}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-danger/20 px-3 text-xs font-semibold text-danger ring-1 ring-danger/40 transition hover:bg-danger/30"
-                  >
-                    <Square className="h-3 w-3 fill-current" />
-                    Stop
-                  </button>
-                )}
-                {(!busy || !!drafts.draft.text?.trim() || !!attachments.length) && (
-                  <button
-                    type="button"
-                    disabled={
-                      !ready ||
-                      !!drafts.draft.pending ||
-                      !!drafts.draft.recovered ||
-                      (!drafts.draft.text?.trim() && !attachments.length) ||
-                      unconfigured
-                    }
-                    onClick={() => void send()}
-                    aria-label="Send message"
-                    className="send-button ml-1 flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary transition hover:bg-primary-hover disabled:bg-active disabled:text-faint"
-                  >
-                    <ArrowUp className="h-4 w-4 stroke-[2.5]" />
-                  </button>
-                )}
-              </div>
-            </div>
-            {welcome && !unconfigured && ready && (
-              <div className={drafts.draft.text ? 'invisible pointer-events-none' : ''}>
-                <Starters
-                  folder={!!folder}
-                  pick={(text) => {
-                    setComposer(text);
-                    composerRef.current?.focus();
-                  }}
-                />
-              </div>
-            )}
-            <ModelSheet
-              open={pickingModel}
-              onClose={() => setPickingModel(false)}
-              title="Model for this chat"
-              current={model}
-              onPick={onModel}
-              onReset={model && !model.default ? () => onModel() : undefined}
-            />
-            {usingPlan && !(welcome && unconfigured) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
-                {unconfigured ? (
-                  <button type="button" className="text-accent" onClick={w.settings}>
-                    Connect ChatGPT in Settings →
-                  </button>
-                ) : (
-                  <span className="hidden sm:inline">
-                    Using ChatGPT plan · <ManageUsage />
-                  </span>
-                )}
-                {w.state?.chatgpt?.problem && (
-                  <button type="button" onClick={w.settings} className="text-left text-accent">
-                    {w.state.chatgpt.problem}
-                  </button>
-                )}
-              </div>
-            )}
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {inlineHome ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {start?.(unconfigured, composerSection)}
           </div>
-        </div>
+        ) : (
+          <>
+            {(!workView || alongside) && (
+              <div className={'flex min-h-0 min-w-0 flex-col ' + (workView ? 'w-[46%] shrink-0 ' : 'flex-1')}>
+                <ChatTranscript sent={sent} empty={empty} calm={calm}>
+                  {empty && !calm && (
+                    <div className="welcome text-center">
+                      <PaperPlane />
+                      <h1 className="display-title text-balance text-strong">What’s on your mind?</h1>
+                      {unconfigured ? (
+                        <button type="button" className="mt-3 text-sm font-medium text-accent" onClick={w.settings}>
+                          Choose a model to start chatting →
+                        </button>
+                      ) : null}
+                    </div>
+                  )}
+                  {calm && !empty ? (
+                    <>
+                      {latestAt > 0 && <div className="space-y-6">{drawAll(0, latestAt)}</div>}
+                      <div data-latest className="space-y-6 pb-4">
+                        {drawAll(Math.max(0, latestAt), rows.length)}
+                        {live}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {drawAll(0, rows.length)}
+                      {live}
+                    </>
+                  )}
+                </ChatTranscript>
+                {composerSection}
+              </div>
+            )}
+            {workView && (
+              <div className={'flex min-h-0 min-w-0 flex-1 flex-col ' + (alongside ? 'border-l border-line' : '')}>
+                {workView}
+                {!alongside && composerSection}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
@@ -712,12 +856,13 @@ export function ChatView({
 type SlashCommand = { name: string; label: string; run: () => void };
 
 function ComposerInput({
-  commands, onCommand,
+  commands, onCommand, calm,
   drafts, composerRef, welcome, alongside, workShown, busy, artifact, addFiles, send,
 }: {
   drafts: ReturnType<typeof useDraft>;
   commands: SlashCommand[];
   onCommand: (command: SlashCommand) => void;
+  calm: boolean;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   welcome: boolean;
   alongside: boolean;
@@ -745,7 +890,7 @@ function ComposerInput({
     el.style.height = el.scrollHeight + 'px';
   }, [composer, alongside, workShown]);
   return (
-    <>
+    <div className="field">
       {selected && (
         <div role="listbox" aria-label="Slash commands" id="slash-commands" className="mb-1 max-h-[26dvh] overflow-auto border-b border-line pb-2">
           {matches.map((c) => (
@@ -814,11 +959,17 @@ function ComposerInput({
             void send();
           }
         }}
-        placeholder={busy ? 'Add something while Breeze works…' : artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…  / for commands'}
+        placeholder={
+          busy
+            ? 'Add something while Breeze works…'
+            : artifact
+              ? `Ask Breeze, or change ${artifact}…`
+              : 'Ask anything…  / for commands'
+        }
         aria-label="Message Breeze"
         className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base sm:text-[15px] text-ink placeholder:text-faint focus:outline-none"
       />
-    </>
+    </div>
   );
 }
 

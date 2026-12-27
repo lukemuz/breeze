@@ -1,3 +1,4 @@
+import { plain } from '../lib/start';
 import { fromCalendar, toCalendar } from '../lib/calendar';
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
@@ -251,7 +252,7 @@ export function Agenda() {
                       type="checkbox"
                       className="mt-0.5"
                       checked={t.done}
-                      aria-label={t.text}
+                      aria-label={plain(t.text)}
                       onChange={() => void w.toggle(n, t)}
                     />
                     <button
@@ -260,7 +261,7 @@ export function Agenda() {
                       }
                       onClick={() => w.openNote(n.id)}
                     >
-                      <span className={t.done ? 'line-through' : ''}>{t.text}</span>
+                      <span className={t.done ? 'line-through' : ''}>{plain(t.text)}</span>
                       <span className="block text-xs text-faint">
                         {!week && t.due && t.due !== today && (
                           <span className={!t.done && t.due < today ? 'text-accent' : 'text-dim'}>{dayLabel(t.due)} · </span>

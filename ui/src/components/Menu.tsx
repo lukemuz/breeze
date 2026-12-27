@@ -1,9 +1,15 @@
-import { type ReactNode, useId, useRef } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { type ComponentType, type ReactNode, useId, useRef } from 'react';
+import { Check } from 'lucide-react';
 
 interface MenuItem {
   label: string;
-  icon?: LucideIcon;
+  icon?: ComponentType<{ size?: number; className?: string }>;
+  /** A second line. */
+  note?: string;
+  /** For a choice between items: whether this one holds now. */
+  checked?: boolean;
+  /** Starts another group. */
+  divided?: boolean;
   onSelect?: () => void;
   /** Downloads a file instead of running onSelect. */
   download?: { name: string; href: string };
@@ -14,12 +20,14 @@ interface MenuItem {
 /** A button that opens a short list of actions above everything else. */
 export function Menu({
   label,
+  title = label,
   items,
   className,
   disabled,
   children,
 }: {
   label: string;
+  title?: string;
   items: (MenuItem | false | undefined)[];
   className?: string;
   disabled?: boolean;
@@ -40,7 +48,7 @@ export function Menu({
         disabled={disabled}
         aria-label={label}
         aria-haspopup="menu"
-        title={label}
+        title={title}
         popoverTarget={id}
       >
         {children}
@@ -51,7 +59,7 @@ export function Menu({
         popover="auto"
         role="menu"
         aria-label={label}
-        className="fixed inset-auto m-0 min-w-48 rounded-xl border border-edge bg-raised p-1 text-ink shadow-2xl shadow-shade"
+        className="fixed inset-auto m-0 max-h-[min(70dvh,32rem)] max-w-[calc(100vw-1rem)] min-w-48 overflow-y-auto rounded-xl border border-edge bg-raised p-1 text-ink shadow-2xl shadow-shade"
         // Hidden until it has a size to position with.
         onBeforeToggle={(e) => {
           if (e.newState === 'open') e.currentTarget.style.opacity = '0';
@@ -64,19 +72,29 @@ export function Menu({
           e.currentTarget.style.top = Math.max(8, below ? from.bottom + 4 : from.top - own.height - 4) + 'px';
           e.currentTarget.style.left = Math.max(8, Math.min(from.left, window.innerWidth - own.width - 8)) + 'px';
           e.currentTarget.style.opacity = '1';
-          e.currentTarget.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
+          e.currentTarget.querySelector<HTMLElement>('[aria-checked=true], [role=menuitem]')?.focus({ preventScroll: true });
         }}
       >
         {items.map((item) => {
           if (!item) return null;
-          const { label, icon: Icon, download, danger, disabled, onSelect } = item;
+          const { label, note, icon: Icon, download, danger, disabled, checked, divided, onSelect } = item;
           const content = (
             <>
               {Icon && <Icon size={15} className="shrink-0 opacity-70" />}
-              {label}
+              {note || checked !== undefined ? (
+                <>
+                  <span className="min-w-0 flex-1 truncate py-1">
+                    {label}
+                    {note && <span className="block truncate text-xs text-dim">{note}</span>}
+                  </span>
+                  {checked && <Check size={15} className="shrink-0 text-accent" />}
+                </>
+              ) : (
+                label
+              )}
             </>
           );
-          const look = row + (danger ? 'text-danger' : '');
+          const look = row + (danger ? 'text-danger ' : '') + (divided ? 'mt-1 border-t border-line' : '');
           return download ? (
             <a key={label} role="menuitem" className={look} download={download.name} href={download.href} onClick={close}>
               {content}
@@ -85,7 +103,8 @@ export function Menu({
             <button
               key={label}
               type="button"
-              role="menuitem"
+              role={checked === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={checked}
               className={look}
               disabled={disabled}
               onClick={() => {

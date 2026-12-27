@@ -5,11 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lukemuz/breeze/internal/artifacts"
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
@@ -38,7 +40,7 @@ func TestLisbonHandoff(t *testing.T) {
 	if n.Project != "Lisbon" {
 		t.Fatal("did not file document")
 	}
-	if _, err = os.Stat(filepath.Join(e.Notebook.Folder("Lisbon"), n.ID+".md")); err != nil {
+	if _, err = os.Stat(filepath.Join(e.Shelf.Root, "Lisbon trip", "Itinerary.md")); err != nil {
 		t.Fatal(err)
 	}
 	n.Body = "Friday at 6\nSaturday museum"
@@ -300,7 +302,7 @@ func TestArchivedArtifactStaysInFolder(t *testing.T) {
 	}
 }
 
-func TestOnlyEmptyChatsChangeFolders(t *testing.T) {
+func TestChatsChangeFolders(t *testing.T) {
 	e := newTestEngine(t)
 	ctx := t.Context()
 	for _, name := range []string{"Trip", "Work"} {
@@ -308,28 +310,86 @@ func TestOnlyEmptyChatsChangeFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	shop := t.TempDir()
+	if _, err := e.SaveFolder(projects.Project{Name: "shop", Title: "shop", Root: shop}, true); err != nil {
+		t.Fatal(err)
+	}
 	c, err := e.CreateInFolder(ctx, "Trip", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.SetAuto(ctx, c.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	for _, folder := range []string{"Work", "", "Trip"} {
+	move := func(folder string) chats.Chat {
+		t.Helper()
+		if err := e.SetAuto(ctx, c.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
+			c.Allowed = []string{editAccess, "calendar"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if err := e.FileChat(ctx, c.ID, folder); err != nil {
 			t.Fatal(folder, err)
 		}
-		if got, err := e.Chats.Get(ctx, c.ID); err != nil || got.Folder != folder || got.Auto {
-			t.Fatal("wrong folder, or its permission followed", got.Folder, got.Auto, err)
+		got := getChat(t, e, c.ID)
+		if got.Folder != folder || got.Auto || !slices.Equal(got.Allowed, []string{"calendar"}) {
+			t.Fatalf("wrong folder, or its permission followed to %q: %+v", folder, got.Options)
+		}
+		return got
+	}
+	for _, folder := range []string{"Work", "", "Trip"} {
+		if move(folder).Moved {
+			t.Fatal("an empty chat has nothing to correct")
 		}
 	}
+
+	// A conversation can move too. What it made in a folder stays there.
 	if err := e.appendToChat(ctx, c.ID, luft.NewUserMessage("Book a hotel")); err != nil {
 		t.Fatal(err)
 	}
-	for _, folder := range []string{"Work", ""} {
-		if e.FileChat(ctx, c.ID, folder) == nil {
-			t.Fatalf("moved a conversation to %q", folder)
+	if _, err := e.Artifacts.Put(artifacts.Meta{Slug: "map", Title: "Map", Chat: c.ID}, "map"); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{"shop", "Work", "", "shop"} {
+		if !move(folder).Moved {
+			t.Fatal("the model is not told")
 		}
+	}
+	if art, err := e.Artifacts.Get("map"); err != nil || art.Folder != "Trip" {
+		t.Fatal("a page left its folder", art.Folder, err)
+	}
+	if e.place(c.ID) != "shop" {
+		t.Fatal("does not work in the folder it was put in", e.place(c.ID))
+	}
+	if got := e.placeNotice(&chatTurn{place: "shop"}, true, nil); !strings.Contains(got, "shop") {
+		t.Fatal(got)
+	}
+
+	// Choosing a folder also ends work in one the chat picked up itself.
+	if err := e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
+		c.Folder, c.Place = "Trip", "shop"
+		setPlace(c, "shop", chats.Access{Auto: true})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.FileChat(ctx, c.ID, "Trip"); err != nil {
+		t.Fatal(err)
+	}
+	if got := getChat(t, e, c.ID); got.Place != "" || len(got.Places) != 0 || e.place(c.ID) != "" {
+		t.Fatalf("%+v", got.Options)
+	}
+
+	// A separate copy belongs to its project.
+	if err := e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
+		c.Task = &chats.Task{Copy: "abc"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e.FileChat(ctx, c.ID, "Work") == nil {
+		t.Fatal("moved a task away from its copy")
 	}
 }
 
@@ -500,5 +560,34 @@ func TestFolderMarkdownEditToggleAndFiles(t *testing.T) {
 	plainFiles, err := e.FolderFiles(ctx, "plain")
 	if err != nil || strings.Join(plainFiles, ",") != "notes.md,sub/a.txt" {
 		t.Fatalf("unexpected plain folder file list: %v %v", plainFiles, err)
+	}
+
+	// A general chat can discuss a linked file or subfolder note without leaving its conversation.
+	model := &replyProvider{}
+	e.SetCustomProvider(model)
+	dest := e.ChatModel(ctx, MainSession).ModelChoice
+	if _, err := e.SendChatRequest(ctx, ChatRequest{
+		SessionID: MainSession,
+		Text:      "Check README",
+		Work:      &Work{Folder: "demo", File: "README.md", Revision: saved.Revision, Destination: dest},
+	}); err != nil {
+		t.Fatalf("general chat failed to attach linked file: %v", err)
+	}
+	if len(model.seen) != 1 || !strings.Contains(sentText(model.seen[0]), "Updated text") {
+		t.Fatalf("linked file text missing from general chat request")
+	}
+	if _, err := e.SaveFolder(projects.Project{Name: "Trip", Title: "Trip"}, true); err != nil {
+		t.Fatal(err)
+	}
+	tripNote, err := e.Notebook.Save(notebook.Note{Metadata: notebook.Metadata{Project: "Trip", Title: "Packing", Access: "general"}, Body: "Sunscreen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SendChatRequest(ctx, ChatRequest{
+		SessionID: MainSession,
+		Text:      "What is in Packing?",
+		Work:      &Work{Folder: "Trip", Note: tripNote.ID, Revision: tripNote.Revision, Destination: dest},
+	}); err != nil {
+		t.Fatalf("general chat failed to attach subfolder note: %v", err)
 	}
 }

@@ -82,11 +82,6 @@ export function ModelSheet({
       </label>
       <div className="-mx-1 mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-2">
         {!options && !problem && <p className="py-4 text-dim">Loading models…</p>}
-        {problem && (
-          <p role="alert" className="text-accent">
-            {problem}
-          </p>
-        )}
         {options && !groups.length && <p className="py-4 text-dim">{query ? 'No matching models.' : 'No models set up yet.'}</p>}
         {groups.map((g) => (
           <section key={g.title} aria-label={g.title}>
@@ -128,6 +123,11 @@ export function ModelSheet({
             })}
           </section>
         ))}
+        {problem && (
+          <p role="alert" className="text-accent">
+            {problem}
+          </p>
+        )}
         {options && !agent && !w.state?.device && !query && !paid && !w.state?.settings.has_openrouter_api_key && (
           <button
             type="button"

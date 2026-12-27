@@ -14,7 +14,9 @@
     <script>
       // Before the first paint, so a chosen theme doesn’t flash. See lib/theme.ts.
       const theme = localStorage.getItem('breeze.theme');
-      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      const root = document.documentElement.dataset;
+      if (theme === 'light' || theme === 'dark') root.theme = theme;
+      if (localStorage.getItem('breeze.screens') !== 'classic') root.look = 'studio';
     </script>
   </head>
   <body class="antialiased">

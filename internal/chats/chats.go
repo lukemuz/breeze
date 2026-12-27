@@ -58,6 +58,8 @@ type Options struct {
 	// own. Places holds every one the user let it work in.
 	Place  string            `json:"place,omitempty"`
 	Places map[string]Access `json:"places,omitempty"`
+	// Moved is set once the user put a conversation in another folder.
+	Moved bool `json:"moved,omitempty"`
 	// Unread is set when Breeze adds something while the user is away.
 	Unread bool    `json:"unread,omitempty"`
 	Follow *Follow `json:"follow,omitempty"`

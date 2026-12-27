@@ -1,16 +1,31 @@
 import { useEffect, useState } from 'react';
-import { CheckCheck, History, Pencil, RefreshCw, Undo2 } from 'lucide-react';
+import { Archive, CheckCheck, Download, History, MoreHorizontal, Pencil, RefreshCw, Undo2 } from 'lucide-react';
+import { Bar } from '../calm/Bar';
 import type { Note } from '../lib/api';
 import { useWorkspace } from '../lib/workspace';
 import { errorMessage, relativeTime } from '../lib/format';
 import { sharing } from '../lib/notes';
 import { SharingSelect } from './notes/Sharing';
 import { Markdown } from './Markdown';
+import { Diff } from './Diff';
 import { inputClass, primaryButton, secondaryButton } from './Cards';
+import { paneIcon } from './ArtifactPane';
+import { Menu } from './Menu';
 import { Sheet } from './Sheet';
 import type { FileView } from './Folders';
 
-export function Document({ note, manage }: { note: Note; manage: () => void }) {
+/** bar is where the title and actions go, if not above the text. */
+export function Document({
+  note,
+  manage,
+  onArchived,
+  bar,
+}: {
+  note: Note;
+  manage?: () => void;
+  onArchived?: () => void;
+  bar?: HTMLElement | null;
+}) {
   const w = useWorkspace();
   const completed = note.tasks.filter((t) => t.done).length;
   const total = note.tasks.length;
@@ -53,31 +68,65 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
       w.notify(errorMessage(err, 'Version unavailable'));
     }
   };
+  const startEdit = () => {
+    fail('');
+    edit(note);
+  };
+  const showHistory = () => {
+    view(undefined);
+    show(true);
+  };
+  const archiveNote = async () => {
+    setBusy(true);
+    const ok = await w.save({ ...note, archived: true, access: 'private' });
+    setBusy(false);
+    if (ok) {
+      w.notify('Note archived');
+      onArchived?.();
+    }
+  };
+  const menuItems = [
+    { label: 'Earlier versions', icon: History, onSelect: showHistory },
+    {
+      label: 'Download .md',
+      icon: Download,
+      download: { name: note.title + '.md', href: 'data:text/markdown;charset=UTF-8,' + encodeURIComponent(note.body) },
+    },
+    { label: 'Archive note', icon: Archive, onSelect: () => void archiveNote() },
+  ];
   return (
     <article className="document mx-auto w-full max-w-3xl px-5 py-4 sm:px-8 sm:py-7">
-      <div className="mb-3 flex flex-wrap items-center gap-2 sm:mb-4">
+      {bar !== undefined && (
+        <Bar into={bar} title={note.title}>
+          <button type="button" className={secondaryButton} onClick={startEdit}>
+            <Pencil size={13} />
+            Edit
+          </button>
+          <Menu label="More for this note" className={paneIcon} items={menuItems}>
+            <MoreHorizontal size={16} />
+          </Menu>
+        </Bar>
+      )}
+      {bar === undefined && <div className="mb-3 flex flex-wrap items-center gap-2 sm:mb-4">
         <h1 className="display-title mr-auto min-w-0 break-words">{note.title}</h1>
         <button
           className={secondaryButton}
-          onClick={() => {
-            fail('');
-            edit(note);
-          }}
+          onClick={startEdit}
         >
           <Pencil size={14} />
           Edit
         </button>
         <button
           className={secondaryButton}
-          onClick={() => {
-            view(undefined);
-            show(true);
-          }}
+          onClick={showHistory}
         >
           <History size={14} />
           History
         </button>
-      </div>
+        <Menu label="More for this note" className={secondaryButton} items={menuItems}>
+          <MoreHorizontal size={15} />
+        </Menu>
+      </div>}
       {note.access !== 'always' && note.access !== 'general' && (
         <p className="mb-5 text-sm text-dim">Only you can see this. To use it in chat, attach it or change who can use it in Edit.</p>
       )}
@@ -110,9 +159,11 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
             Source
           </a>
         )}
-        <button className="ml-auto link" onClick={manage}>
-          Details
-        </button>
+        {manage && (
+          <button className="ml-auto link" onClick={manage}>
+            Details
+          </button>
+        )}
       </div>
       <Sheet open={!!draft} title="Edit note" onClose={() => edit(undefined)}>
         {draft && (
@@ -205,7 +256,7 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
   );
 }
 
-export function FilePreview({ file, update }: { file: FileView; update: (f: FileView) => void }) {
+export function FilePreview({ file, update, bar }: { file: FileView; update: (f: FileView) => void; bar?: HTMLElement | null }) {
   const w = useWorkspace();
   const markdown = /\.(md|markdown)$/i.test(file.path);
   const tasks = file.data.tasks ?? [];
@@ -246,18 +297,40 @@ export function FilePreview({ file, update }: { file: FileView; update: (f: File
       setBusy(false);
     }
   };
+  const startEdit = () => {
+    setProblem('');
+    setDraft(file.data.text ?? '');
+  };
   return (
-    <article className={markdown && !file.data.diff ? 'document mx-auto w-full max-w-3xl px-5 py-4 sm:px-8 sm:py-7' : 'p-5'}>
+    <article className="document mx-auto w-full max-w-3xl px-5 py-4 sm:px-8 sm:py-7">
+      {bar !== undefined ? (
+        <Bar into={bar} title={file.path.split('/').at(-1)!}>
+          {!file.data.diff && file.data.revision && (
+            <button type="button" className={secondaryButton} onClick={startEdit}>
+              <Pencil size={13} />
+              Edit
+            </button>
+          )}
+          <Menu
+            label="More for this file"
+            className={paneIcon}
+            items={[
+              { label: file.data.diff ? 'Show the file' : 'Git diff', onSelect: () => void refresh(!file.data.diff) },
+              { label: 'Refresh', icon: RefreshCw, onSelect: () => void refresh() },
+            ]}
+          >
+            <MoreHorizontal size={16} />
+          </Menu>
+        </Bar>
+      ) : (
+        <>
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{file.path}</h1>
         {!file.data.diff && file.data.revision && (
           <button
             type="button"
             className={secondaryButton}
-            onClick={() => {
-              setProblem('');
-              setDraft(file.data.text ?? '');
-            }}
+            onClick={startEdit}
           >
             <Pencil size={14} />
             Edit
@@ -272,6 +345,8 @@ export function FilePreview({ file, update }: { file: FileView; update: (f: File
         </button>
       </div>
       <p className="my-3 text-xs text-dim">The model reads this version with your next message · {file.data.revision?.slice(0, 8)}</p>
+        </>
+      )}
       {markdown && !file.data.diff && tasks.length > 0 && (
         <div className="mb-3 flex items-center gap-2 text-xs text-dim" role="status">
           <span className="progress-track h-1.5 w-20 overflow-hidden rounded-full bg-active">
@@ -287,7 +362,7 @@ export function FilePreview({ file, update }: { file: FileView; update: (f: File
         </div>
       )}
       {file.data.diff ? (
-        <pre className="overflow-auto rounded-xl bg-well p-4 text-sm">{file.data.diff}</pre>
+        <Diff text={file.data.diff} className="mt-2" />
       ) : markdown ? (
         <Markdown content={file.data.text ?? ''} tasks={tasks} onToggle={(t) => void toggleTask(t.line, !t.done)} />
       ) : (
