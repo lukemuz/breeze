@@ -187,7 +187,7 @@ func Apply(html string, edits []Edit) (string, error) {
 	}
 	for i, e := range edits {
 		if n := strings.Count(html, e.Before); e.Before == "" || n != 1 {
-			return "", fmt.Errorf("edit %d: its text to replace must occur exactly once, not %d times. Nothing was changed. Read the artifact and try again", i+1, n)
+			return "", fmt.Errorf("edit %d: its text to replace must occur exactly once, not %d times. Nothing was changed. Read the current text and try again", i+1, n)
 		}
 		html = strings.Replace(html, e.Before, e.After, 1)
 	}

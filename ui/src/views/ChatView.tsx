@@ -17,7 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import type { ApprovalItem, AttachmentInput, ChatMessage, ModelChoice, NoteRef } from '../lib/api';
-import { ApprovalCard, JobCard, JobReportCard } from '../components/Cards';
+import { Access } from '../components/Access';
+import { ApprovalCard } from '../components/Cards';
+import { Steps } from '../components/Steps';
+import { Report, StartedTask } from '../components/Tasks';
 import { PaperPlane, Starters } from '../components/Welcome';
 import { Markdown } from '../components/Markdown';
 
@@ -34,18 +37,17 @@ import { Menu } from '../components/Menu';
 import { Remembered } from '../components/Remembered';
 import { Saved } from '../components/Saved';
 import { UserMessage } from '../components/UserMessage';
-import { isAgent, installedAgents, modelName } from '../lib/models';
-import { inChat } from '../lib/notes';
+import { activeAgents, isAgent, modelName } from '../lib/models';
 import { VoiceButton } from '../components/VoiceButton';
 import {
-  conversationJobs,
   answerVersions,
   conversationRows,
-  activityTargets,
   hasReceipt,
   inlineSurfaces,
   nearLatest,
   savedTargets,
+  startedTask,
+  taskReports,
 } from '../lib/chat';
 
 type PendingAttachment = AttachmentInput & { previewUrl?: string };
@@ -92,46 +94,6 @@ function readFileAsAttachment(file: File): Promise<PendingAttachment> {
       reader.readAsText(file);
     }
   });
-}
-
-function Activity({ calls }: { calls: ChatMessage[] }) {
-  const w = useWorkspace();
-  const { notes, artifacts } = activityTargets(calls);
-  const failed = calls.filter((c) => c.tool_error).length;
-  const summary =
-    calls.length === 1 ? calls[0].body : calls.length + ' tool calls' + (failed ? ' · ' + failed + ' declined or failed' : '');
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 break-words text-xs text-dim">
-      {calls.length === 1 ? (
-        <span>{summary}</span>
-      ) : (
-        <details className="min-w-0">
-          <summary className="cursor-pointer hover:text-ink">{summary}</summary>
-          <ol className="space-y-1 border-l border-line pl-3 mt-2">
-            {calls.map((c) => (
-              <li className={c.tool_error ? 'text-accent' : ''} key={c.id}>
-                {c.body}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-      {w.notes
-        .filter((n) => inChat(n) && notes.has(n.id))
-        .map((n) => (
-          <button type="button" key={n.id} className="text-left link" onClick={() => w.openNote(n.id)}>
-            {n.title} →
-          </button>
-        ))}
-      {w.state?.artifacts
-        .filter((a) => artifacts.has(a.slug))
-        .map((a) => (
-          <button type="button" key={a.slug} className="text-left link" onClick={() => w.openArtifact(a.slug)}>
-            {a.title} →
-          </button>
-        ))}
-    </div>
-  );
 }
 
 function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: number; children: React.ReactNode }) {
@@ -210,7 +172,7 @@ export function ChatView({
   workView,
   hasTarget,
   alongside,
-  agentAccess,
+  linked,
   contextBar,
   drafts,
   busy,
@@ -229,7 +191,6 @@ export function ChatView({
   switching,
   onModel,
   onStop,
-  onCancelJob,
   onResolveApproval,
   onOpenToday,
   onNewChat,
@@ -241,7 +202,8 @@ export function ChatView({
   workView?: React.ReactNode;
   hasTarget: boolean;
   alongside: boolean;
-  agentAccess?: { label: string; auto: boolean; change: (auto: boolean) => void };
+  /** Its folder is linked to a directory, so the model can work on files. */
+  linked: boolean;
   contextBar: React.ReactNode;
   drafts: ReturnType<typeof useDraft>;
   busy: boolean;
@@ -262,7 +224,6 @@ export function ChatView({
   switching: boolean;
   onModel: (model?: ModelChoice) => void;
   onStop: () => void;
-  onCancelJob: (id: string) => void;
   onResolveApproval: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
   onOpenToday: () => void;
   onNewChat: () => void;
@@ -273,7 +234,7 @@ export function ChatView({
   const model = w.state?.chat_model;
   const provider = model?.provider ?? w.state?.settings.provider;
   const agent = isAgent(provider);
-  const available = installedAgents(w.state?.workers ?? []).filter((w) => w.chat);
+  const available = activeAgents(w.state);
   const usingPlan = provider === 'chatgpt';
   const unconfigured =
     !provider ||
@@ -290,7 +251,6 @@ export function ChatView({
 
   const [chosen, setTools] = useState<string[]>();
   const tools = chosen ?? chatDefaults(w.state?.mcp);
-  const chatTools = (p = provider) => (isAgent(p) ? [] : tools);
   const addFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (!list.length) return;
@@ -337,23 +297,23 @@ export function ChatView({
     if (!ready || drafts.draft.pending || drafts.draft.recovered || (!t && !pending.length) || busy || unconfigured) return;
     const payload = pending.map(({ name, media_type, data }) => ({ name, media_type, data }));
     setSent((n) => n + 1);
-    if (await onSend(t, chatTools(), payload)) setAttachments([]);
+    if (await onSend(t, tools, payload)) setAttachments([]);
     composerRef.current?.focus();
   };
   const empty = !messages.length && !busy && !workView;
   const welcome = empty && !hasTarget && !artifact && !notes.length && !approvals.length && !attachments.length;
-  const { cards, reports, visible } = conversationJobs(messages, w.state?.jobs ?? []);
-  const rows = conversationRows(visible);
+  const reports = taskReports(messages);
+  const rows = conversationRows(messages);
   const surfaces = inlineSurfaces(rows);
-  const receipts = savedTargets(visible);
-  const answers = answerVersions(visible, new Set(reports.keys()));
+  const receipts = savedTargets(messages);
+  const answers = answerVersions(messages, new Set(reports.keys()));
   const retry = (m?: ModelChoice) => {
     setSent((n) => n + 1);
-    onRetry(chatTools(m?.provider), m);
+    onRetry(tools, m);
   };
   const edit = async (id: string, text: string) => {
     setSent((n) => n + 1);
-    return onEdit(id, text, chatTools());
+    return onEdit(id, text, tools);
   };
   const saveNote = async (body: string, source_chat: string) => {
     const title = body
@@ -409,25 +369,24 @@ export function ChatView({
                       <button type="button" className="mt-3 text-sm font-medium text-accent" onClick={w.settings}>
                         Choose a model to start chatting →
                       </button>
-                    ) : agent ? (
-                      <p className="mt-2 text-xs text-dim">{modelName(model)} · Chat with text and shared documents</p>
                     ) : null}
                   </div>
                 )}
                 {rows.map((m, idx) => {
                   const turnSurfaces = surfaces.get(idx);
                   if (Array.isArray(m)) {
-                    const calls = m.filter((call) => !cards.has(call.id) && !hasReceipt(call, receipts));
+                    const tasks = m.filter(startedTask);
+                    const calls = m.filter((call) => !startedTask(call) && !hasReceipt(call, receipts));
                     const saved = m.flatMap((call) => call.saved ?? []);
-                    if (!calls.length && !saved.length && !turnSurfaces && !m.some((call) => cards.has(call.id))) return null;
+                    if (!calls.length && !saved.length && !turnSurfaces && !tasks.length) return null;
                     return (
-                      <div key={m[0].id} className="space-y-3">
-                        {calls.length > 0 && <Activity calls={calls} />}
+                      // Steps get new names once a reply is saved. Keep an open one open.
+                      <div key={'steps-' + idx} className="space-y-3">
+                        {calls.length > 0 && <Steps calls={calls} />}
                         {saved.length > 0 && <Saved changes={saved} />}
-                        {m.map((call) => {
-                          const job = cards.get(call.id);
-                          return job && <JobCard key={job.id} job={job} compact onCancel={onCancelJob} />;
-                        })}
+                        {tasks.map((call) => (
+                          <StartedTask key={call.id} id={startedTask(call)!} text={call.body} />
+                        ))}
                         {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
                       </div>
                     );
@@ -444,10 +403,12 @@ export function ChatView({
                       />
                     );
                   const report = reports.get(m.id);
+                  // Words between steps are not the answer yet.
+                  const passing = Array.isArray(rows[idx + 1]);
                   const reply = (
                     <div className="min-w-0">
                       <Markdown content={report?.body ?? m.body} />
-                      <ReplyActions
+                      {!passing && <ReplyActions
                         message={m}
                         versions={answers.get(m.id)}
                         latest={!report && !woke && !m.saved && idx === rows.length - 1}
@@ -468,7 +429,7 @@ export function ChatView({
                         >
                           <Bookmark size={15} />
                         </Menu>
-                      </ReplyActions>
+                      </ReplyActions>}
                       {m.remembered && <Remembered changes={m.remembered} />}
                       {m.saved && <Saved changes={m.saved} />}
                       {m.suggestion && <SaveSuggestion key={m.suggestion.id} offer={m.suggestion} />}
@@ -476,7 +437,7 @@ export function ChatView({
                   );
                   return (
                     <div key={m.id} className="space-y-3">
-                      {report ? <JobReportCard report={report}>{reply}</JobReportCard> : reply}
+                      {report ? <Report report={report}>{reply}</Report> : reply}
                       {turnSurfaces && <ChatSurfaces surfaces={turnSurfaces} openArtifact={openArtifact} onOpenToday={onOpenToday} />}
                     </div>
                   );
@@ -535,23 +496,12 @@ export function ChatView({
                 </button>
               </p>
             )}
-            {agent && agentAccess && (
-              <div className="flex min-w-0 items-center justify-between gap-2 px-2 py-1 text-xs text-dim">
-                <span className="truncate" title={agentAccess.label}>{agentAccess.label}</span>
-                <select
-                  aria-label="Agent permissions"
-                  title="The selected agent reviews actions in auto mode. It may still ask for permission."
-                  className={'shrink-0 cursor-pointer rounded-lg bg-page px-2 py-1 hover:text-ink ' + (agentAccess.auto ? 'text-accent' : '')}
-                  disabled={busy || !ready}
-                  value={agentAccess.auto ? 'auto' : 'ask'}
-                  onChange={(event) => agentAccess.change(event.target.value === 'auto')}
-                >
-                  <option value="ask">Ask me</option>
-                  <option value="auto">Approve for me</option>
-                </select>
+            {(!welcome || linked) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {linked && !unconfigured && <Access folder={folder} agent={agent} disabled={busy || !ready} />}
+                {!welcome && <div className={'min-w-0 ' + (linked ? '' : 'flex-1')}>{contextBar}</div>}
               </div>
             )}
-            {!welcome && contextBar}
             <AttachedNotes notes={notes} onChange={onNotes} />
             <NotePicker open={pickingNotes} onClose={() => setPickingNotes(false)} attached={notes.map((n) => n.id)} onChange={onNotes} />
             {!!attachments.length && (
@@ -587,7 +537,7 @@ export function ChatView({
               ref={fileInputRef}
               type="file"
               multiple
-              accept={(agent ? '' : 'image/*,') + '.pdf,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.ics'}
+              accept="image/*,.pdf,.txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.ics"
               className="hidden"
               onChange={(e) => {
                 if (e.target.files?.length) void addFiles(e.target.files);
@@ -614,7 +564,7 @@ export function ChatView({
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-dim transition hover:bg-hover hover:text-ink disabled:opacity-40"
                   items={[
                     {
-                      label: agent ? 'Text file or PDF' : 'Photo or file',
+                      label: 'Photo or file',
                       icon: Paperclip,
                       disabled: attachments.length >= MAX_ATTACHMENTS,
                       onSelect: () => fileInputRef.current?.click(),
@@ -637,7 +587,7 @@ export function ChatView({
                     <ChevronDown size={13} className="shrink-0" />
                   </button>
                 )}
-                {!unconfigured && !agent && <ToolPicker disabled={busy} value={tools} change={setTools} />}
+                {!unconfigured && <ToolPicker disabled={busy} value={tools} change={setTools} />}
                 <span className="flex-1" />
                 {welcome && contextBar}
                 {!busy && (

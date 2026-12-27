@@ -15,8 +15,8 @@ import (
 
 // Chats used to be one file each, with details keyed by message position.
 func TestImportsOldChats(t *testing.T) {
-	data, work, ctx := t.TempDir(), t.TempDir(), t.Context()
-	e, err := New(data, work)
+	data, ctx := t.TempDir(), t.Context()
+	e, err := New(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestImportsOldChats(t *testing.T) {
 	save("note-"+notes[1].ID, nil, text("user", "secret"))
 	save("chat-empty", nil)
 
-	if e, err = New(data, work); err != nil {
+	if e, err = New(data); err != nil {
 		t.Fatal(err)
 	}
 	msgs, _, _, _ := e.Messages(ctx, MainSession)
@@ -114,7 +114,7 @@ func TestImportsOldChats(t *testing.T) {
 	}
 	// Starting again changes nothing.
 	e.Chats.Close()
-	if e, err = New(data, work); err != nil || len(e.Threads(ctx)) != 3 {
+	if e, err = New(data); err != nil || len(e.Threads(ctx)) != 3 {
 		t.Fatal(err)
 	}
 }

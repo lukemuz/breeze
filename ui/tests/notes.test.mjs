@@ -1,52 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aboutLines, chatTitle, editAbout, inChat, sharing, visibleChats } from '../src/lib/notes.ts';
-
-const about = '# About\n\n- Vegetarian\n* Lives in Lisbon\nPlain line\n';
-
-test('About me shows one row per fact', () => {
-  assert.deepEqual(aboutLines(about), [
-    { line: 0, heading: true, text: 'About' },
-    { line: 2, heading: false, text: 'Vegetarian' },
-    { line: 3, heading: false, text: 'Lives in Lisbon' },
-    { line: 4, heading: false, text: 'Plain line' },
-  ]);
-  assert.deepEqual(aboutLines(''), []);
-});
-
-test('editing one fact leaves the others as written', () => {
-  assert.equal(editAbout(about, 3, ' Lives in\nPorto '), '# About\n\n- Vegetarian\n* Lives in Porto\nPlain line\n');
-  assert.equal(editAbout(about, 4, 'Changed'), '# About\n\n- Vegetarian\n* Lives in Lisbon\nChanged\n');
-  assert.equal(editAbout(about, 2, ''), '# About\n\n* Lives in Lisbon\nPlain line\n');
-  assert.equal(editAbout(about, undefined, 'Has a dog'), about + '- Has a dog\n');
-  assert.equal(editAbout('', undefined, 'Has a dog'), '- Has a dog\n');
-  assert.equal(editAbout('- Has a dog\n', 0, ' '), '');
-  assert.equal(editAbout(about, undefined, '  '), about);
-});
+import { chatTitle, inChat, ownChats, sharing, sharingOptions } from '../src/lib/notes.ts';
 
 test('older access values show as a sharing choice', () => {
   assert.equal(sharing('selected'), 'private');
   assert.equal(sharing('always'), 'always');
+  assert.equal(sharing('local'), 'local');
+  assert.ok(!sharingOptions.some((o) => o.id === 'local'), 'no longer offered');
   assert.deepEqual(
     ['private', 'selected', 'local', 'general', 'always'].filter((access) => inChat({ access })),
     ['general', 'always'],
   );
 });
 
-test('unused chats stay hidden until opened', () => {
+test('the chat list leaves out background tasks, unless they need the user', () => {
   const threads = [
-    { id: 'a', title: 'Trip', preview: '' },
-    { id: 'b', title: 'New chat', preview: '', empty: true },
+    { id: 'a', title: 'Trip' },
+    { id: 'b', title: 'Find trains', parent: 'a' },
+    { id: 'c', title: 'Find hotels', parent: 'a', asking: true },
+    { id: 'd', title: 'Its chat is gone', parent: 'x' },
   ];
-  assert.deepEqual(
-    visibleChats(threads, 'a').map((t) => t.id),
-    ['a'],
-  );
-  assert.deepEqual(
-    visibleChats(threads, 'b').map((t) => t.id),
-    ['a', 'b'],
-  );
-  assert.equal(chatTitle(threads[1]), 'New chat');
-  assert.equal(chatTitle(threads[0]), 'Trip');
+  const listed = (active) => ownChats(threads, active).map((t) => t.id).join('');
+  assert.equal(listed('a'), 'acd');
+  assert.equal(listed('b'), 'abcd');
+});
+
+test('untitled chats have a name', () => {
+  assert.equal(chatTitle({ id: 'b', title: 'New chat', empty: true }), 'New chat');
+  assert.equal(chatTitle({ id: 'a', title: 'Trip' }), 'Trip');
   assert.equal(chatTitle(undefined), 'New chat');
 });

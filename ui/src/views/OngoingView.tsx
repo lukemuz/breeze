@@ -1,27 +1,25 @@
 import { Repeat } from 'lucide-react';
 import { FollowControls } from '../components/Follow';
-import { WorkerDispatch } from '../components/WorkerDispatch';
-import { cardClass } from '../components/Cards';
+import { TaskRow, working } from '../components/Tasks';
+import { cardClass, SectionTitle } from '../components/Cards';
 import { followStatus, ongoing } from '../lib/follow';
 import { chatTitle } from '../lib/notes';
 import { useWorkspace } from '../lib/workspace';
 
-/** Everything Breeze keeps doing without being asked again. */
-export function OngoingView({
-  onRunWorker,
-  onCancelJob,
-}: {
-  onRunWorker: (worker: string, prompt: string, workDir: string) => Promise<boolean>;
-  onCancelJob: (id: string) => void;
-}) {
+/** Everything Breeze keeps doing without being asked again, and its background tasks. */
+export function OngoingView() {
   const w = useWorkspace();
-  const list = ongoing(w.state?.threads ?? []);
-  const workers = w.state?.workers ?? [];
-  const jobs = w.state?.jobs ?? [];
+  const threads = w.state?.threads ?? [];
+  const list = ongoing(threads);
+  const rank = (t: (typeof threads)[number]) => (t.asking ? 0 : working(t) ? 1 : 2);
+  const tasks = threads
+    .filter((t) => t.parent)
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 20);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-safe">
       <div className="mx-auto max-w-3xl space-y-3 py-6">
-        {!list.length && (
+        {!list.length && !tasks.length && (
           <div className="py-12 text-center text-sm text-dim">
             <Repeat className="mx-auto mb-3 size-6 text-faint" />
             <p className="text-ink">Breeze isn’t doing anything on its own.</p>
@@ -42,19 +40,13 @@ export function OngoingView({
             <FollowControls chat={t.id} follow={t.follow!} />
           </section>
         ))}
-        {!w.state?.device && (jobs.length > 0 || workers.some((v) => v.enabled && v.installed)) && (
-          <details className="pt-4">
-            <summary className="cursor-pointer py-2 text-sm text-dim hover:text-ink">Coding CLI jobs ({jobs.length})</summary>
-            <div className="pt-2">
-              <WorkerDispatch
-                workers={workers}
-                jobs={jobs}
-                workspaceRoot={w.state?.settings.workspace_root ?? ''}
-                onRun={onRunWorker}
-                onCancel={onCancelJob}
-              />
-            </div>
-          </details>
+        {tasks.length > 0 && (
+          <section aria-label="Background tasks" className="space-y-2 pt-4">
+            <SectionTitle>Background tasks</SectionTitle>
+            {tasks.map((t) => (
+              <TaskRow key={t.id} task={t} />
+            ))}
+          </section>
         )}
       </div>
     </div>

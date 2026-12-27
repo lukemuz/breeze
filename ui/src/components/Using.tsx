@@ -1,57 +1,39 @@
 import { FileText, Layers, X } from 'lucide-react';
 import { useState } from 'react';
 import type { ModelChoice, Note, Work, BreezeState } from '../lib/api';
-import { agentLimits, isAgent, modelKey, modelName, providerName } from '../lib/models';
+import { isAgent, modelName, providerName } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { Sheet } from './Sheet';
-import { primaryButton, secondaryButton } from './Cards';
+import { secondaryButton } from './Cards';
 
-export type Review = { work: Work; files: string[]; answer: (ok: boolean) => void };
-
-export function useSharing(
+/** What goes along with a message besides the conversation. */
+export function useWork(
   state: BreezeState | null,
   notes: Note[],
   folder: string,
-  workspace: boolean,
-  auto: boolean,
   note: Note | undefined,
   file: { path: string; data: { revision?: string; diff?: string } } | undefined,
 ) {
-  const [review, setReview] = useState<Review>();
   const live = notes.filter(
     (n) =>
-      (n.project === folder && n.access === 'always') ||
+      (n.access === 'always' && (!n.project || n.project === folder)) ||
       n.id === note?.id ||
       (state?.chat_notes?.some((a) => a.id === n.id) && n.access !== 'local'),
   );
-  const workFor = async (model?: ModelChoice, files: string[] = []): Promise<Work | undefined> => {
+  const workFor = (model?: ModelChoice): Work | undefined => {
     const destination = model ?? state?.chat_model;
-    if (!destination) return;
-    const work: Work = {
-      folder,
-      agent_workspace: isAgent(destination.provider) && workspace,
-      agent_auto: auto && destination.provider === state?.chat_model?.provider && isAgent(destination.provider),
-      destination,
-      diff: !!file?.data.diff,
-      references: Object.fromEntries(live.map((n) => [n.id, n.revision])),
-      note: note?.id,
-      file: file?.path,
-      revision: note?.revision || file?.data.revision,
-    };
-    const last = state?.messages
-      .slice()
-      .reverse()
-      .find((m) => m.model)?.model;
-    const changed = last ? modelKey(last) !== modelKey(destination) : !!(live.length || state?.messages.length);
-    if (file || changed) {
-      const ok = await new Promise<boolean>((answer) => setReview({ work, files, answer }));
-      setReview(undefined);
-      if (!ok) return;
-      work.shared = true;
-    }
-    return work;
+    return (
+      destination && {
+        folder,
+        destination,
+        diff: !!file?.data.diff,
+        note: note?.id,
+        file: file?.path,
+        revision: note?.revision || file?.data.revision,
+      }
+    );
   };
-  return { review, live, workFor };
+  return { live, workFor };
 }
 
 export function Using({
@@ -62,7 +44,6 @@ export function Using({
   folder,
   show,
   clear,
-  review,
   artifact,
 }: {
   live: Note[];
@@ -71,21 +52,19 @@ export function Using({
   folder: string;
   show: () => void;
   clear: () => void;
-  review?: Review;
   artifact?: string;
   fresh: () => void;
 }) {
   const { state, notes, folderTitle, folders } = useWorkspace();
   const [open, setOpen] = useState(false);
-  const model = review?.work.destination ?? state?.chat_model;
-  const close = () => {
-    setOpen(false);
-    review?.answer(false);
-  };
+  const model = state?.chat_model;
+  const close = () => setOpen(false);
   const links = folders.filter((p) => p.linked && (folder ? p.name === folder : !p.parent));
   const named = target?.title || file;
   const count = live.length + Number(!!file) + Number(!!artifact);
-  const searchable = notes.filter((n) => n.project === folder && n.access === 'general' && !live.includes(n));
+  // Notes that every chat reads go without saying.
+  const chosen = count - live.filter((n) => n.access === 'always' && n.id !== target?.id).length;
+  const searchable = notes.filter((n) => (!folder || n.project === folder) && n.access === 'general' && !live.includes(n)).length;
   return (
     <>
       <div className="context-controls flex min-w-0 items-center gap-1 text-xs text-dim">
@@ -106,95 +85,76 @@ export function Using({
         )}
         <button
           className="ml-auto flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 hover:bg-hover"
-          aria-label={count ? 'Using ' + count + (count === 1 ? ' item' : ' items') : 'Context'}
+          aria-label={chosen ? 'Using ' + chosen + (chosen === 1 ? ' item' : ' items') : 'Context'}
           onClick={() => setOpen(true)}
         >
           <Layers size={14} />
-          <span className={count ? '' : 'context-label'}>{count ? 'Using ' + count + ' item' + (count === 1 ? '' : 's') : 'Context'}</span>
+          <span className={chosen ? '' : 'context-label'}>{chosen ? 'Using ' + chosen + ' item' + (chosen === 1 ? '' : 's') : 'Context'}</span>
         </button>
       </div>
-      <Sheet open={open || !!review} title={review ? 'Review before sending' : 'What Breeze can use'} onClose={close}>
+      <Sheet open={open} title="What Breeze can use" onClose={close}>
         <div className="space-y-4 overflow-auto py-2 leading-6">
           {model && (
             <div className="font-medium text-strong">
               {modelName(model)} · {providerName(model.provider)}
             </div>
           )}
-          {isAgent(model?.provider) ? (
-            <p className="text-soft">
-              This agent receives the conversation as text, About me and shared documents. Earlier messages may be shortened. It can save a
-              separate session on the host.
-            </p>
-          ) : (
-            <p className="text-soft">
-              This conversation, including earlier attachments, tool results and any summary, plus About me. The chosen model may also
-              summarize older messages.
-            </p>
-          )}
-          {isAgent(model?.provider) && links.length > 0 && (
-            <p className="text-soft">
-              {folder && links[0].agent_workspace
-                ? 'The agent works in ' + folderTitle(folder) + ' and can use its own tools.'
-                : 'The agent receives linked names and paths for browsing. ' + links.map((p) => p.title).join(', ') + '.'}
-              {' '}Its permission rules apply. {review?.work.agent_auto && 'The agent reviews actions for you.'}
-            </p>
-          )}
+          <p className="text-soft">This conversation, with its attachments and results, goes to the model you choose.</p>
           {count > 0 && (
-            <ul className="divide-y divide-line rounded-xl border border-line px-3">
-              {live.map((n) => (
-                <li key={n.id} className="py-2">
-                  {n.title} <span className="text-xs text-dim">· {n.access === 'always' ? 'Folder context' : 'Live document'}</span>
-                </li>
-              ))}
-              {file && (
-                <li className="break-words py-2">
-                  {file} · Current file{review?.work.diff ? ' and Git changes' : ''}, read only
-                </li>
-              )}
-              {artifact && <li className="py-2">{artifact} · Artifact</li>}
-            </ul>
-          )}
-          {!!review?.files.length && <p>Attached snapshots · {review.files.join(', ')}</p>}
-          {isAgent(model?.provider) ? (
-            <p className="text-dim">{agentLimits}</p>
-          ) : (
-            <p className="text-dim">
-              Breeze can search chats and shared work in {folderTitle(folder) || 'the Library root'}
-              {searchable.length
-                ? ' including ' +
-                  searchable
-                    .slice(0, 4)
-                    .map((n) => n.title)
-                    .join(', ')
-                : ''}
-              . Other folders, unshared notes and other files stay outside this search.
-            </p>
-          )}
-          <p className="text-xs text-dim">
-            Earlier replies may quote removed items. Start a new chat for a clean history. Connected tools and approved coding jobs may send
-            data to their own services.
-          </p>
-          {!review && (
-            <button
-              className={secondaryButton}
-              onClick={() => {
-                close();
-                fresh();
-              }}
-            >
-              New chat here
-            </button>
-          )}
-          {review && (
-            <div className="flex justify-end gap-2">
-              <button className={secondaryButton} onClick={close}>
-                Cancel
-              </button>
-              <button className={primaryButton} onClick={() => review.answer(true)}>
-                Share and send
-              </button>
+            <div>
+              <h3 className="mb-1 text-xs font-medium text-dim">Read with every message</h3>
+              <ul className="divide-y divide-line rounded-xl border border-line px-3">
+                {live.map((n) => (
+                  <li key={n.id} className="flex items-baseline gap-3 py-2">
+                    <span className="min-w-0 flex-1 truncate">{n.title}</span>
+                    <span className="shrink-0 text-xs text-dim">
+                      {n.id === target?.id ? 'Open beside the chat' : n.access === 'always' ? 'In every chat' : 'Attached here'}
+                    </span>
+                  </li>
+                ))}
+                {file && (
+                  <li className="flex items-baseline gap-3 py-2">
+                    <span className="min-w-0 flex-1 break-words">{file}</span>
+                    <span className="shrink-0 text-xs text-dim">Open beside the chat</span>
+                  </li>
+                )}
+                {artifact && (
+                  <li className="flex items-baseline gap-3 py-2">
+                    <span className="min-w-0 flex-1 truncate">{artifact}</span>
+                    <span className="shrink-0 text-xs text-dim">Artifact</span>
+                  </li>
+                )}
+              </ul>
             </div>
           )}
+          <div>
+            <h3 className="mb-1 text-xs font-medium text-dim">Looked up when it helps</h3>
+            <ul className="list-disc space-y-1 pl-5 text-soft">
+              <li>
+                {folder ? 'Chats and artifacts in ' + folderTitle(folder) : 'All your chats and artifacts'}, and {searchable}{' '}
+                {searchable === 1 ? 'other note' : 'other notes'}
+              </li>
+              {links.length > 0 && (
+                <li>
+                  Files in {links.map((p) => p.title).join(', ')}
+                  {folder ? '. Changes follow the permission above the message box.' : ', to read only. Work on them in a chat in that folder.'}
+                </li>
+              )}
+              <li>The web, and the services you connected</li>
+            </ul>
+          </div>
+          {isAgent(model?.provider) && (
+            <p className="text-xs text-dim">{modelName(model)} also uses its own tools and settings, and may keep its own history.</p>
+          )}
+          <button
+            className={secondaryButton}
+            onClick={() => {
+              close();
+              fresh();
+            }}
+          >
+            New chat here
+          </button>
         </div>
       </Sheet>
     </>

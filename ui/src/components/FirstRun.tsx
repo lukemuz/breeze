@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowLeft, ChevronRight, Cpu, MessagesSquare, Shuffle, Terminal } from 'lucide-react';
-import { agentHint, agentLimits, agentSetup, installedAgents, isAgent } from '../lib/models';
+import { agentHint, isAgent } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { errorMessage } from '../lib/format';
 import { inputClass, primaryButton } from './Cards';
@@ -33,11 +33,11 @@ export function FirstRun() {
   const { settings: s, chatgpt } = state;
   const choices = [
     ...providers,
-    ...installedAgents(state.workers).map((w) => ({
-      id: w.id,
-      title: w.name,
+    ...state.agents.map((a) => ({
+      id: a.id,
+      title: a.name,
       Icon: Terminal,
-      hint: w.id === 'agy' ? 'Gemini and more' : 'Installed agent',
+      hint: a.id === 'agy' ? 'Gemini and more' : 'Installed agent',
     })),
   ];
   const pick = (id: string) => {
@@ -48,7 +48,7 @@ export function FirstRun() {
     setBusy(true);
     setProblem('');
     try {
-      await client.updateSettings(isAgent(provider) ? agentSetup(provider) : { provider, ...fields });
+      await client.updateSettings(isAgent(provider) ? { provider, agent: { id: provider, on: true } } : { provider, ...fields });
       refresh();
       setClosed(true);
     } catch (e) {
@@ -104,7 +104,6 @@ export function FirstRun() {
                 <p>
                   Open <code>{choice}</code> on this computer first to sign in. Type <code>/model</code> in Breeze to choose a model.
                 </p>
-                <p>{agentLimits}</p>
               </div>
             )}
             {choice === 'chatgpt' && chatgpt && <ChatGPTSettings plan={chatgpt} selected={false} />}

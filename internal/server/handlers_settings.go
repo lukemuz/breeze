@@ -1,15 +1,13 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/agents"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/engine"
 )
@@ -26,18 +24,11 @@ type settingsPatch struct {
 	LocalBaseURL          *string              `json:"local_base_url"`
 	LocalModel            *string              `json:"local_model"`
 	CompanionName         *string              `json:"companion_name"`
-	PreferredWorker       *string              `json:"preferred_worker"`
-	WorkspaceRoot         *string              `json:"workspace_root"`
-	ToggleWorker          *struct {
-		ChatModel       *string            `json:"chat_model"`
-		Chat            *bool              `json:"chat"`
-		ID              string             `json:"id"`
-		Enabled         *bool              `json:"enabled"`
-		Mode            *config.WorkerMode `json:"mode"`
-		ShareReads      *bool              `json:"share_reads"`
-		RequireApproval *bool              `json:"require_approval"`
-		TimeoutMinutes  *int               `json:"timeout_minutes"`
-	} `json:"toggle_worker"`
+	Agent                 *struct {
+		ID    string  `json:"id"`
+		On    *bool   `json:"on"`
+		Model *string `json:"model"`
+	} `json:"agent"`
 	Notify *struct {
 		AppURL         *string `json:"app_url"`
 		IncludeDetails *bool   `json:"include_details"`
@@ -78,89 +69,33 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate before mutating.
-	var workspace string
-	if req.WorkspaceRoot != nil {
-		ws := strings.TrimSpace(*req.WorkspaceRoot)
-		if strings.HasPrefix(ws, "~/") {
-			if home, err := os.UserHomeDir(); err == nil {
-				ws = filepath.Join(home, ws[2:])
-			}
-		}
-		abs, err := filepath.Abs(ws)
-		if err != nil || ws == "" {
-			writeError(w, http.StatusBadRequest, "workspace_root must be a directory path")
-			return
-		}
-		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace_root %q is not an existing directory", abs))
-			return
-		}
-		workspace = abs
-	}
-	if t := req.ToggleWorker; t != nil && t.ChatModel != nil {
-		models, _ := s.engine.AgentModels(r.Context(), config.ProviderKind(t.ID))
-		if !slices.ContainsFunc(models, func(m engine.ModelOption) bool { return m.Model == *t.ChatModel }) {
-			writeError(w, 400, "Choose an available agent model.")
-			return
-		}
-	}
 	if req.Provider != nil && !req.Provider.Valid() {
 		writeError(w, http.StatusBadRequest, "choose a provider from Settings")
 		return
 	}
-	// A host must explicitly opt in before any chat (including a paired
-	// phone) can start a native session. Delegation is a separate permission.
-	cfg := s.engine.Settings.Get()
-	if t := req.ToggleWorker; t != nil && t.Chat != nil {
-		if !config.ProviderKind(t.ID).IsCLI() {
-			writeError(w, 400, "this CLI cannot run chat")
+	// An agent runs on this computer, so chats (including those from a paired
+	// phone) can only use one the user turned on.
+	on := func(id string) bool { return s.engine.Settings.Get().Agents[id].On }
+	if a := req.Agent; a != nil {
+		if !config.ProviderKind(a.ID).IsCLI() {
+			writeError(w, http.StatusBadRequest, "choose an agent from Settings")
 			return
 		}
-	}
-	if req.Provider != nil && req.Provider.IsCLI() {
-		id := string(*req.Provider)
-		enabled := cfg.Workers[id].Chat
-		if t := req.ToggleWorker; t != nil && t.ID == id && t.Chat != nil {
-			enabled = *t.Chat
-		}
-		available := false
-		for _, info := range s.engine.Workers.Detect(cfg) {
-			if info.ID == id {
-				available = info.Enabled && info.Installed
+		if a.Model != nil {
+			models, _ := s.engine.AgentModels(r.Context(), config.ProviderKind(a.ID))
+			if !slices.ContainsFunc(models, func(m engine.ModelOption) bool { return m.Model == *a.Model }) {
+				writeError(w, http.StatusBadRequest, "choose one of this agent's models")
+				return
 			}
 		}
-		if !available || !enabled {
-			writeError(w, 400, "enable chat for an installed CLI on the host first")
-			return
-		}
 	}
-	if req.PreferredWorker != nil && *req.PreferredWorker != "" {
-		found := false
-		for _, w := range s.engine.Workers.Detect(s.engine.Settings.Get()) {
-			if w.ID == *req.PreferredWorker && w.Installed && w.Enabled {
-				found = true
-			}
+	if p := req.Provider; p != nil && p.IsCLI() {
+		enabled := on(string(*p))
+		if a := req.Agent; a != nil && a.ID == string(*p) && a.On != nil {
+			enabled = *a.On
 		}
-		if !found {
-			writeError(w, 400, "choose an installed, enabled CLI")
-			return
-		}
-	}
-	if t := req.ToggleWorker; t != nil && t.ShareReads != nil && t.ID != "claude" && t.ID != "codex" {
-		writeError(w, 400, "this worker does not support Breeze tools")
-		return
-	}
-	if req.ToggleWorker != nil && req.ToggleWorker.TimeoutMinutes != nil {
-		if n := *req.ToggleWorker.TimeoutMinutes; n < 1 || n > 240 {
-			writeError(w, http.StatusBadRequest, "timeout_minutes must be between 1 and 240")
-			return
-		}
-	}
-	if req.ToggleWorker != nil && req.ToggleWorker.Mode != nil {
-		switch *req.ToggleWorker.Mode {
-		case config.WorkerModeReadOnly, config.WorkerModePlan, config.WorkerModeAcceptEdits:
-		default:
-			writeError(w, http.StatusBadRequest, "worker mode must be read-only, plan or accept-edits")
+		if _, err := agents.Find(*p); err != nil || !enabled {
+			writeError(w, http.StatusBadRequest, "install this agent and turn it on first")
 			return
 		}
 	}
@@ -223,9 +158,6 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 				cfg.BriefingProvider = cfg.Provider
 			}
 		}
-		if req.PreferredWorker != nil {
-			cfg.PreferredWorker = *req.PreferredWorker
-		}
 		set(&cfg.OpenRouterModel, req.OpenRouterModel)
 		if req.FavoriteModels != nil {
 			cfg.FavoriteModels = *req.FavoriteModels
@@ -244,45 +176,18 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		set(&cfg.LocalModel, req.LocalModel)
 		set(&cfg.CompanionName, req.CompanionName)
-		if workspace != "" {
-			cfg.WorkspaceRoot = workspace
-		}
-		if t := req.ToggleWorker; t != nil && t.ID != "" {
-			cur := cfg.Workers[t.ID]
-			if t.ChatModel != nil {
-				cur.ChatModel = *t.ChatModel
+		if a := req.Agent; a != nil {
+			cur := cfg.Agents[a.ID]
+			if a.On != nil {
+				cur.On = *a.On
 			}
-			if cur.Mode == "" {
-				cur.Mode = config.WorkerModeReadOnly
+			if a.Model != nil {
+				cur.Model = *a.Model
 			}
-			if t.Enabled != nil {
-				cur.Enabled = *t.Enabled
-				if !cur.Enabled && cfg.PreferredWorker == t.ID {
-					cfg.PreferredWorker = ""
-				}
+			if cfg.Agents == nil {
+				cfg.Agents = map[string]config.AgentConfig{}
 			}
-			if t.Mode != nil {
-				cur.Mode = *t.Mode
-			}
-			if t.Chat != nil {
-				cur.Chat = *t.Chat
-			}
-			if !cur.Enabled {
-				cur.Chat = false
-			}
-			if t.ShareReads != nil {
-				cur.ShareReads = *t.ShareReads
-			}
-			if t.RequireApproval != nil {
-				cur.RequireApproval = *t.RequireApproval
-			}
-			if t.TimeoutMinutes != nil {
-				cur.TimeoutMinutes = *t.TimeoutMinutes
-			}
-			if cfg.Workers == nil {
-				cfg.Workers = map[string]config.WorkerConfig{}
-			}
-			cfg.Workers[t.ID] = cur
+			cfg.Agents[a.ID] = cur
 		}
 		if n := req.Notify; n != nil {
 			if n.AppURL != nil {

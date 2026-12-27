@@ -6,16 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
-	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
-	"github.com/lukemuz/breeze/internal/inbox"
-	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 	"github.com/lukemuz/luft/tools/clock"
 	"github.com/lukemuz/luft/tools/web"
@@ -30,12 +25,7 @@ func (e *Engine) webToolset() luft.Toolset {
 // buildChatToolset assembles the tools available in chat.
 func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected ...connectors.Tool) luft.Toolset {
 	folder := e.scope(sessionID)
-	var bindings []luft.ToolBinding
-	if folder == "" {
-		bindings = append(bindings, e.rememberBinding(sessionID))
-	} else {
-		s.WorkspaceRoot, _ = e.FolderPath(folder, true)
-	}
+	bindings := []luft.ToolBinding{e.rememberBinding(sessionID)}
 	hosted, search := e.webSearch(s)
 	if search != nil {
 		bindings = append(bindings, *search)
@@ -47,98 +37,10 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	bindings = append(bindings, e.skillBinding())
 	bindings = append(bindings, e.followBinding(sessionID, s))
 	bindings = append(bindings, e.artifactBindings(sessionID)...)
+	bindings = append(bindings, e.fileBindings(sessionID, folder)...)
 
-	// Enabled + installed CLI workers become approval-gated delegate tools.
-	type workerIn struct {
-		MCP     []string `json:"mcp"`
-		Prompt  string   `json:"prompt"`
-		WorkDir string   `json:"work_dir,omitempty"`
-	}
-	for _, info := range e.Workers.Detect(s) {
-		if s.WorkspaceRoot == "" || !info.Enabled || !info.Installed {
-			continue
-		}
-		workerInfo := info
-		fields := []luft.Property{
-			luft.String("prompt", "Clear, complete task instructions for the worker CLI", luft.Required()),
-			luft.String("work_dir", "Optional sub-directory of the workspace to run in"),
-		}
-		if info.ShareReads && (info.ID == "claude" || info.ID == "codex") {
-			var reads []any
-			for _, t := range selected {
-				if t.ReadOnly {
-					reads = append(reads, t.ID)
-				}
-			}
-			if len(reads) > 0 {
-				fields = append(fields, luft.Array("mcp", "Only the exact tool IDs the worker needs for this job. Each shared read requires review.", luft.SchemaProperty{Type: "string", Enum: reads}))
-			}
-		}
-		t, fn := luft.NewTypedTool(
-			"delegate_"+workerInfo.ID,
-			fmt.Sprintf("%s Runs in %s mode in the approved working directory.", workerInfo.Description, workerInfo.Mode),
-			luft.Object(fields...),
-			func(ctx context.Context, in workerIn) (string, error) {
-				var shared string
-				if len(in.MCP) > 0 {
-					var err error
-					shared, err = reviewReads(workerInfo.ID, s, selected, in.MCP)
-					if err != nil {
-						return "", err
-					}
-				}
-				if folder != "" || workerInfo.RequireApproval || shared != "" {
-					title := fmt.Sprintf("%s · %s · %s", workerInfo.ID, workerInfo.Mode, s.WorkspaceRoot) + shared
-					raw, _ := json.Marshal(in)
-					item, err := e.Approvals.Review(ctx, sessionID, "delegate_"+workerInfo.ID, title, raw, "prompt", func(prompt string) (string, error) {
-						if strings.TrimSpace(prompt) == "" {
-							return "", errors.New("enter a worker brief")
-						}
-						edited := in
-						edited.Prompt = prompt
-						b, err := json.Marshal(edited)
-						return string(b), err
-					})
-					if err != nil {
-						return "", err
-					}
-					if item.Status != approvals.StatusApproved {
-						return "Worker request was not approved and was not executed", nil
-					}
-					if err = json.Unmarshal([]byte(item.Detail), &in); err != nil {
-						return "", err
-					}
-				}
-				if err := ctx.Err(); err != nil {
-					return "", err
-				}
-				current := e.Settings.Get()
-				if folder != "" {
-					root, err := e.FolderPath(folder, true)
-					if err != nil || root != s.WorkspaceRoot {
-						return "", errRoot
-					}
-					current.WorkspaceRoot = root
-				}
-				if current.WorkspaceRoot != s.WorkspaceRoot || current.Workers[workerInfo.ID] != s.Workers[workerInfo.ID] || e.providerChanged(s) {
-					return "", errors.New("worker settings changed. Request a new approval")
-				}
-				job, err := e.startWorkerJob(s, workerInfo.ID, in.Prompt, in.WorkDir, sessionID, in.MCP...)
-				if err != nil {
-					return "", err
-				}
-				return fmt.Sprintf("Dispatched background job %s on %s (%s mode, in %s). It runs asynchronously; tell the user briefly that %s is working on it and the report will appear in this conversation.", job.ID, workerInfo.Name, job.Mode, job.WorkDir, workerInfo.Name), nil
-			},
-		)
-		bindings = append(bindings, luft.ToolBinding{
-			Tool: t,
-			Func: fn,
-			Meta: luft.ToolMetadata{
-				Source:               "worker:" + workerInfo.ID,
-				Shell:                true,
-				RequiresConfirmation: workerInfo.RequireApproval,
-			},
-		})
+	if c, err := e.chat(context.Background(), sessionID); err == nil && c.Task == nil {
+		bindings = append(bindings, e.taskBinding(sessionID, folder, s))
 	}
 
 	toolsets := []luft.Toolset{
@@ -153,11 +55,6 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 		luft.WithPanicRecovery(),
 		luft.WithResultLimit(24_000),
 		luft.WithConfirmation(func(ctx context.Context, b luft.ToolBinding, input json.RawMessage) (bool, error) {
-			// Worker review runs inside the typed handler so edits can
-			// replace the brief without changing paths or granted reads.
-			if strings.HasPrefix(b.Tool.Name, "delegate_") {
-				return true, nil
-			}
 			if !b.Meta.RequiresConfirmation && !b.Meta.Destructive {
 				return true, nil
 			}
@@ -325,21 +222,14 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 
 var errNoArtifact = errors.New("no such artifact. Create it with artifact_write first")
 
-// Worker job errors.
-var (
-	ErrWorkerDisabled  = errors.New("worker is disabled in Settings")
-	ErrOutsideWorkdir  = errors.New("work_dir must be inside the workspace root")
-	ErrNoWorkspaceRoot = errors.New("no workspace root configured")
-)
-
-// Keep the model's read-only file tools out of settings, sessions, notes
-// and other Breeze storage, even when started from the home directory.
-func (e *Engine) separateWorkspace(workspace string) bool {
-	root, err := ResolveWorkDir(workspace, "")
+// apartFromData keeps linked folders out of settings, chats, notes and other
+// Breeze storage, even when someone links their home folder.
+func (e *Engine) apartFromData(dir string) bool {
+	root, err := realDir(dir)
 	if err != nil {
 		return false
 	}
-	data, err := ResolveWorkDir(e.DataDir, "")
+	data, err := realDir(e.DataDir)
 	if err != nil {
 		return false
 	}
@@ -352,123 +242,10 @@ func (e *Engine) separateWorkspace(workspace string) bool {
 	return true
 }
 
-// ResolveWorkDir returns an absolute directory inside workspaceRoot. Relative
-// paths are taken relative to the root; symlinks are resolved before checking.
-func ResolveWorkDir(workspaceRoot, workDir string) (string, error) {
-	if strings.TrimSpace(workspaceRoot) == "" {
-		return "", ErrNoWorkspaceRoot
-	}
-	root, err := filepath.Abs(workspaceRoot)
+func realDir(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
-	if r, err := filepath.EvalSymlinks(root); err == nil {
-		root = r
-	}
-	dir := strings.TrimSpace(workDir)
-	if dir == "" {
-		dir = root
-	} else if !filepath.IsAbs(dir) {
-		dir = filepath.Join(root, dir)
-	}
-	dir = filepath.Clean(dir)
-	if r, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = r
-	} else {
-		return "", fmt.Errorf("work_dir %q: %w", workDir, err)
-	}
-	rel, err := filepath.Rel(root, dir)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", ErrOutsideWorkdir
-	}
-	return dir, nil
-}
-
-// StartWorkerJob validates and launches a CLI worker job. originSession, when
-// non-empty, receives the finished report in its chat history. Both chat
-// delegation and Library use this path.
-func (e *Engine) StartWorkerJob(workerID, prompt, workDir, originSession string) (workers.Job, error) {
-	return e.startWorkerJob(e.Settings.Get(), workerID, prompt, workDir, originSession)
-}
-func (e *Engine) startWorkerJob(s config.Settings, workerID, prompt, workDir, originSession string, reads ...string) (workers.Job, error) {
-	cfg, ok := s.Workers[workerID]
-	if !ok || !cfg.Enabled {
-		return workers.Job{}, fmt.Errorf("%w: %s", ErrWorkerDisabled, workerID)
-	}
-	if cfg.Mode == "" {
-		cfg.Mode = config.WorkerModeReadOnly
-	}
-	dir, err := ResolveWorkDir(s.WorkspaceRoot, workDir)
-	if err != nil {
-		return workers.Job{}, err
-	}
-	name := workerID
-	for _, spec := range workers.KnownSpecs {
-		if spec.ID == workerID {
-			name = spec.Name
-		}
-	}
-	if len(reads) > 0 {
-		if _, err := e.Connections.Resolve(reads); err != nil {
-			return workers.Job{}, err
-		}
-		return e.Workers.StartWithReads(workerID, prompt, dir, cfg, workers.Reads{Manager: e.Connections, IDs: reads}, func(job workers.Job, runErr error) { e.onWorkerJobDone(originSession, name, job, runErr) })
-	}
-	return e.Workers.StartBackground(workerID, prompt, dir, cfg, func(job workers.Job, runErr error) {
-		e.onWorkerJobDone(originSession, name, job, runErr)
-	})
-}
-
-func (e *Engine) onWorkerJobDone(sessionID, workerName string, job workers.Job, runErr error) {
-	var title, body string
-	switch job.Status {
-	case workers.JobDone:
-		title = workerName + " finished"
-		body = strings.TrimSpace(job.Summary)
-		if body == "" {
-			body = "(completed with empty output)"
-		}
-	case workers.JobCanceled:
-		title = workerName + " canceled"
-		body = "Job was canceled."
-	default:
-		title = workerName + " failed"
-		body = job.Error
-		if body == "" && runErr != nil {
-			body = runErr.Error()
-		}
-	}
-	if sessionID == "" {
-		_, _ = e.Inbox.Add(inbox.Item{Kind: "job", Title: title, Body: body})
-	} else {
-		// Recorded as a clearly labeled report, not as the assistant's own words.
-		text := fmt.Sprintf(jobReportMark+"%s, %s]\n\n%s", title, job.ID, body)
-		_ = e.appendToChat(context.Background(), sessionID, luft.Message{
-			Role:    luft.RoleAssistant,
-			Content: []luft.ContentBlock{{Type: luft.TypeText, Text: text}},
-		})
-		e.tell(sessionID, title+"\n"+body)
-	}
-}
-
-func reviewReads(worker string, s config.Settings, selected []connectors.Tool, ids []string) (string, error) {
-	if !s.Workers[worker].ShareReads || (worker != "claude" && worker != "codex") || len(ids) > 32 {
-		return "", errors.New("Breeze tools are not enabled for this worker")
-	}
-	allowed := map[string]string{}
-	for _, t := range selected {
-		if t.ReadOnly {
-			allowed[t.ID] = t.Label()
-		}
-	}
-	var labels []string
-	for _, id := range ids {
-		label, ok := allowed[id]
-		if !ok {
-			return "", errors.New("worker tools must be selected reads from this chat")
-		}
-		labels = append(labels, label)
-		delete(allowed, id)
-	}
-	return " · Allow this CLI to read for this job, including repeated queries. Results go to its provider. " + strings.Join(labels, ", "), nil
+	return filepath.EvalSymlinks(abs)
 }

@@ -79,7 +79,7 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
         </button>
       </div>
       {note.access !== 'always' && note.access !== 'general' && (
-        <p className="mb-5 text-sm text-dim">Private preview · This document stays out of chat unless shared in Edit.</p>
+        <p className="mb-5 text-sm text-dim">Only you can see this. To use it in chat, attach it or change who can use it in Edit.</p>
       )}
       {total > 0 && (
         <div className="mb-3 flex items-center gap-2 text-xs text-dim" role="status">
@@ -226,7 +226,7 @@ export function FilePreview({ file, update }: { file: FileView; update: (f: File
           Refresh
         </button>
       </div>
-      <p className="my-3 text-xs text-dim">Read-only preview · Confirm before sharing · {file.data.revision?.slice(0, 8)}</p>
+      <p className="my-3 text-xs text-dim">The model reads this version with your next message · {file.data.revision?.slice(0, 8)}</p>
       <pre className="overflow-auto rounded-xl bg-well p-4 text-sm">{file.data.diff || file.data.text}</pre>
     </article>
   );

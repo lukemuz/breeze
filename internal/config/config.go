@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"context"
 	"crypto/cipher"
 	"crypto/rand"
@@ -27,47 +28,24 @@ const (
 	ProviderLocal       ProviderKind = "local"
 	ProviderClaudeCode  ProviderKind = "claude"
 	ProviderAntigravity ProviderKind = "agy"
+	ProviderCodex       ProviderKind = "codex"
 )
 
 func (p ProviderKind) Valid() bool {
 	return p == ProviderChatGPT || p == ProviderOpenRouter || p == ProviderLocal || p.IsCLI()
 }
 
-// CLI providers use the matching worker ID, but have separate chat permissions.
+// IsCLI reports whether an agent installed on this computer answers.
 func (p ProviderKind) IsCLI() bool {
-	return p == ProviderClaudeCode || p == ProviderAntigravity
+	return p == ProviderClaudeCode || p == ProviderCodex || p == ProviderAntigravity
 }
 
-// WorkerMode controls what permissions a delegated CLI worker runs with.
-type WorkerMode string
-
-const (
-	WorkerModeReadOnly    WorkerMode = "read-only"
-	WorkerModePlan        WorkerMode = "plan"
-	WorkerModeAcceptEdits WorkerMode = "accept-edits"
-)
-
-// WorkerConfig holds per-CLI delegation settings.
-type WorkerConfig struct {
-	ChatModel       string     `json:"chat_model,omitempty"`
-	Chat            bool       `json:"chat,omitempty"`
-	Enabled         bool       `json:"enabled"`
-	Mode            WorkerMode `json:"mode"`
-	ShareReads      bool       `json:"share_reads,omitempty"`
-	RequireApproval bool       `json:"require_approval"`
-	Model           string     `json:"model,omitempty"`
-	// TimeoutMinutes limits one delegated job; 0 means the default (30 minutes).
-	TimeoutMinutes int `json:"timeout_minutes,omitempty"`
-}
-
-func (w WorkerConfig) EffectiveChatModel() string {
-	if w.ChatModel != "" {
-		return w.ChatModel
-	}
-	if w.Model != "" {
-		return w.Model
-	}
-	return "default"
+// AgentConfig holds the choices for one agent installed on this computer.
+type AgentConfig struct {
+	// On lets chats use it, including from a paired phone.
+	On bool `json:"on"`
+	// Model is what it uses unless a chat picks another.
+	Model string `json:"model,omitempty"`
 }
 
 // Settings is the persistent runtime configuration for breezed.
@@ -81,18 +59,16 @@ type Settings struct {
 	// DefaultProvider is the saved provider that a chat's own model replaced.
 	DefaultProvider ProviderKind `json:"-"`
 	// FavoriteModels are "provider:model" keys shown first in the picker.
-	FavoriteModels   []string                `json:"favorite_models,omitempty"`
-	OpenRouterAPIKey string                  `json:"openrouter_api_key,omitempty"`
-	LocalBaseURL     string                  `json:"local_base_url"`
-	LocalModel       string                  `json:"local_model"`
-	LocalAPIKey      string                  `json:"local_api_key,omitempty"`
-	PreferredWorker  string                  `json:"preferred_worker,omitempty"`
-	WorkspaceRoot    string                  `json:"workspace_root"`
-	Workers          map[string]WorkerConfig `json:"workers"`
-	CompanionName    string                  `json:"companion_name"`
-	Notify           NotifySettings          `json:"notify"`
-	Voice            VoiceSettings           `json:"voice"`
-	Search           SearchSettings          `json:"search"`
+	FavoriteModels   []string               `json:"favorite_models,omitempty"`
+	OpenRouterAPIKey string                 `json:"openrouter_api_key,omitempty"`
+	LocalBaseURL     string                 `json:"local_base_url"`
+	LocalModel       string                 `json:"local_model"`
+	LocalAPIKey      string                 `json:"local_api_key,omitempty"`
+	Agents           map[string]AgentConfig `json:"agents"`
+	CompanionName    string                 `json:"companion_name"`
+	Notify           NotifySettings         `json:"notify"`
+	Voice            VoiceSettings          `json:"voice"`
+	Search           SearchSettings         `json:"search"`
 }
 
 // SearchMode chooses who searches the web for a chat.
@@ -146,25 +122,23 @@ type NotifySettings struct {
 
 // PublicSettings is the redacted view safe to expose over HTTP/UI.
 type PublicSettings struct {
-	AIBriefing          bool                    `json:"ai_briefing"`
-	Provider            ProviderKind            `json:"provider"`
-	OpenRouterModel     string                  `json:"openrouter_model"`
-	FavoriteModels      []string                `json:"favorite_models"`
-	HasLocalAPIKey      bool                    `json:"has_local_api_key"`
-	HasOpenRouterAPIKey bool                    `json:"has_openrouter_api_key"`
-	LocalBaseURL        string                  `json:"local_base_url"`
-	LocalModel          string                  `json:"local_model"`
-	PreferredWorker     string                  `json:"preferred_worker,omitempty"`
-	WorkspaceRoot       string                  `json:"workspace_root"`
-	Workers             map[string]WorkerConfig `json:"workers"`
-	CompanionName       string                  `json:"companion_name"`
-	Notify              NotifySettings          `json:"notify"`
-	Voice               PublicVoice             `json:"voice"`
-	Search              PublicSearch            `json:"search"`
+	AIBriefing          bool                   `json:"ai_briefing"`
+	Provider            ProviderKind           `json:"provider"`
+	OpenRouterModel     string                 `json:"openrouter_model"`
+	FavoriteModels      []string               `json:"favorite_models"`
+	HasLocalAPIKey      bool                   `json:"has_local_api_key"`
+	HasOpenRouterAPIKey bool                   `json:"has_openrouter_api_key"`
+	LocalBaseURL        string                 `json:"local_base_url"`
+	LocalModel          string                 `json:"local_model"`
+	Agents              map[string]AgentConfig `json:"agents"`
+	CompanionName       string                 `json:"companion_name"`
+	Notify              NotifySettings         `json:"notify"`
+	Voice               PublicVoice            `json:"voice"`
+	Search              PublicSearch           `json:"search"`
 }
 
 // Default returns sensible defaults (OpenRouter primary, local Ollama/llama.cpp ready).
-func Default(workspaceRoot string) Settings {
+func Default() Settings {
 	provider := ProviderOpenRouter
 	if v := ProviderKind(os.Getenv("BREEZE_PROVIDER")); v != "" {
 		provider = v
@@ -189,26 +163,9 @@ func Default(workspaceRoot string) Settings {
 		OpenRouterModel: orModel,
 		LocalBaseURL:    localURL,
 		LocalModel:      localModel,
-		WorkspaceRoot:   workspaceRoot,
 		CompanionName:   "Breeze",
 		Notify:          NotifySettings{},
-		Workers: map[string]WorkerConfig{
-			"agy": {
-				Enabled:         true,
-				Mode:            WorkerModePlan,
-				RequireApproval: true,
-			},
-			"claude": {
-				Enabled:         true,
-				Mode:            WorkerModeReadOnly,
-				RequireApproval: true,
-			},
-			"codex": {
-				Enabled:         true,
-				Mode:            WorkerModeReadOnly,
-				RequireApproval: true,
-			},
-		},
+		Agents:          map[string]AgentConfig{},
 	}
 }
 
@@ -222,10 +179,6 @@ func (s Settings) EffectiveOpenRouterKey() string {
 
 // Public strips secret material before sending to clients.
 func (s Settings) Public() PublicSettings {
-	workersCopy := make(map[string]WorkerConfig, len(s.Workers))
-	for k, v := range s.Workers {
-		workersCopy[k] = v
-	}
 	return PublicSettings{
 		AIBriefing:          s.BriefingProvider != "" && s.Provider == s.BriefingProvider,
 		Provider:            s.Provider,
@@ -235,9 +188,7 @@ func (s Settings) Public() PublicSettings {
 		HasOpenRouterAPIKey: s.EffectiveOpenRouterKey() != "",
 		LocalBaseURL:        s.LocalBaseURL,
 		LocalModel:          s.LocalModel,
-		PreferredWorker:     s.PreferredWorker,
-		WorkspaceRoot:       s.WorkspaceRoot,
-		Workers:             workersCopy,
+		Agents:              maps.Clone(s.Agents),
 		CompanionName:       s.CompanionName,
 		Notify:              s.Notify,
 		Voice: PublicVoice{
@@ -262,6 +213,12 @@ type Store struct {
 // Keep preferences and sealed secrets in the same atomic replacement.
 type diskSettings struct {
 	Settings
+	// Workers is how older versions kept the settings for agents.
+	Workers map[string]struct {
+		Chat      bool   `json:"chat"`
+		ChatModel string `json:"chat_model"`
+		Model     string `json:"model"`
+	} `json:"workers,omitempty"`
 	Vault  string `json:"vault,omitempty"`
 	Sealed []byte `json:"sealed,omitempty"`
 }
@@ -281,12 +238,12 @@ func unlock(id string, create bool) (cipher.AEAD, error) {
 }
 
 // OpenStore loads settings from dataDir/settings.json or seeds defaults.
-func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
+func OpenStore(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
 	p := filepath.Join(dataDir, "settings.json")
-	s := Default(workspaceRoot)
+	s := Default()
 	data, err := os.ReadFile(p)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -303,6 +260,12 @@ func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
 		return nil, err
 	}
 	s = disk.Settings
+	if len(s.Agents) == 0 {
+		s.Agents = map[string]AgentConfig{}
+		for id, w := range disk.Workers {
+			s.Agents[id] = AgentConfig{On: w.Chat, Model: cmp.Or(w.ChatModel, w.Model)}
+		}
+	}
 	// A retired provider must never silently send old chats to another account.
 	if !s.Provider.Valid() {
 		s.Provider = ""
@@ -328,14 +291,8 @@ func OpenStore(dataDir, workspaceRoot string) (*Store, error) {
 		}
 		s.OpenRouterAPIKey, s.LocalAPIKey, s.Voice.STTAPIKey, s.Search.BraveAPIKey = keys.OpenRouter, keys.Local, keys.STT, keys.Brave
 	}
-	if s.Workers == nil {
-		s.Workers = Default(workspaceRoot).Workers
-	}
 	if s.CompanionName == "" {
 		s.CompanionName = "Breeze"
-	}
-	if s.WorkspaceRoot == "" {
-		s.WorkspaceRoot = workspaceRoot
 	}
 	st.settings = s
 	if legacy {
@@ -351,10 +308,7 @@ func (s *Store) Get() Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cp := s.settings
-	cp.Workers = make(map[string]WorkerConfig, len(s.settings.Workers))
-	for k, v := range s.settings.Workers {
-		cp.Workers[k] = v
-	}
+	cp.Agents = maps.Clone(s.settings.Agents)
 	return cp
 }
 
@@ -363,17 +317,14 @@ func (s *Store) Update(fn func(*Settings)) (Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	prev := s.settings
-	s.settings.Workers = maps.Clone(prev.Workers)
+	s.settings.Agents = maps.Clone(prev.Agents)
 	fn(&s.settings)
 	if err := s.saveLocked(); err != nil {
 		s.settings = prev
 		return Settings{}, err
 	}
 	cp := s.settings
-	cp.Workers = make(map[string]WorkerConfig, len(s.settings.Workers))
-	for k, v := range s.settings.Workers {
-		cp.Workers[k] = v
-	}
+	cp.Agents = maps.Clone(s.settings.Agents)
 	return cp, nil
 }
 
@@ -459,11 +410,16 @@ func (c ModelChoice) Apply(cfg Settings) Settings {
 		cfg.OpenRouterModel = c.Model
 	case ProviderChatGPT:
 		cfg.ChatGPTModel = c.Model
-	case ProviderAntigravity, ProviderClaudeCode:
-		cfg.Workers = maps.Clone(cfg.Workers)
-		w := cfg.Workers[string(c.Provider)]
-		w.ChatModel = c.Model
-		cfg.Workers[string(c.Provider)] = w
+	default:
+		if c.Provider.IsCLI() {
+			cfg.Agents = maps.Clone(cfg.Agents)
+			if cfg.Agents == nil {
+				cfg.Agents = map[string]AgentConfig{}
+			}
+			a := cfg.Agents[string(c.Provider)]
+			a.Model = c.Model
+			cfg.Agents[string(c.Provider)] = a
+		}
 	}
 	return cfg
 }

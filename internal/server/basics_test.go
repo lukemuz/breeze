@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/lukemuz/breeze/internal/engine"
-	"github.com/lukemuz/breeze/internal/memory"
 	"github.com/lukemuz/breeze/internal/notebook"
 )
 
@@ -29,15 +28,14 @@ func TestChatAndMemoryEndpoints(t *testing.T) {
 	}
 	e.eng.SetCustomProvider(&morningModel{steps: []string{"remember"}, input: json.RawMessage(`{"text":"I prefer trains"}`)})
 	want(200, "POST", "/api/chat", map[string]any{"message": "remember I prefer trains", "sync": true})
-	var changes []memory.Change
-	decode(want(200, "GET", "/api/memory/profile/changes", nil), &changes)
 	st := e.state(t)
-	if len(changes) != 1 || len(st.Memory) != 1 || st.Memory[0].Content != "- I prefer trains\n" || st.Messages[len(st.Messages)-1].Remembered[0].ID != changes[0].ID {
-		t.Fatalf("%+v %+v", changes, st.Memory)
+	changes := st.Messages[len(st.Messages)-1].Remembered
+	about, _ := e.eng.Notebook.Get(st.AboutMe)
+	if len(changes) != 1 || about.Body != "- I prefer trains\n" {
+		t.Fatalf("%+v %+v", changes, about)
 	}
-	want(409, "PUT", "/api/memory/profile", map[string]string{"content": "x", "revision": "stale"})
-	want(200, "POST", "/api/memory/profile/changes/"+changes[0].ID+"/undo", nil)
-	want(409, "POST", "/api/memory/profile/changes/"+changes[0].ID+"/undo", nil)
+	want(200, "POST", "/api/memory/changes/"+changes[0].ID+"/undo", nil)
+	want(409, "POST", "/api/memory/changes/"+changes[0].ID+"/undo", nil)
 
 	var note notebook.Note
 	decode(want(200, "POST", "/api/notes", map[string]string{"title": "Trip", "body": "Lisbon"}), &note)

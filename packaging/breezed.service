@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 UMask=0077
-WorkingDirectory=%h/.local/share/breeze/workspace
+WorkingDirectory=%h/.local/share/breeze
 ExecStart=%h/.local/share/breeze/breezed -addr 127.0.0.1:8787 -static %h/.local/share/breeze/ui
 Restart=on-failure
 RestartSec=15

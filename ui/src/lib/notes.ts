@@ -3,11 +3,13 @@ import type { ChatThread, Note, NoteAccess } from './api';
 export type Sharing = 'always' | 'general' | 'private' | 'local';
 
 export const sharingOptions: { id: Sharing; label: string; hint: string }[] = [
-  { id: 'private', label: 'Only when I attach it', hint: 'Breeze sees this note only in chats you attach it to.' },
-  { id: 'general', label: 'When it’s relevant', hint: 'Chats here can look this up and edit it.' },
-  { id: 'always', label: 'Folder context', hint: 'Include in every chat here. Use for confirmed decisions and preferences.' },
-  { id: 'local', label: 'Never', hint: 'No chat can read this note, even if you attach it.' },
+  { id: 'general', label: 'When it helps', hint: 'Chats can find, read and add to this note.' },
+  { id: 'always', label: 'In every chat', hint: 'Every chat in its folder starts with this note. In the Library, that means every chat.' },
+  { id: 'private', label: 'Only when I attach it', hint: 'No chat can see this note until you attach it.' },
 ];
+
+// Older versions could also keep a note from being attached.
+export const neverShared = { id: 'local', label: 'Never', hint: 'No chat can read this note, even if you attach it.' } as const;
 
 /** Older notes may say "selected", which chats treat like private ones. */
 export function sharing(access?: NoteAccess): Sharing {
@@ -19,37 +21,9 @@ export function inChat(note: Pick<Note, 'access'>) {
   return note.access === 'general' || note.access === 'always';
 }
 
-export interface AboutLine {
-  line: number;
-  text: string;
-  heading: boolean;
-}
-
-/** Splits About me into the lines worth showing. `line` indexes the original text. */
-export function aboutLines(content: string): AboutLine[] {
-  return content
-    .split('\n')
-    .map((raw, line) => {
-      const heading = /^\s*#+\s+/.test(raw);
-      return { line, heading, text: raw.replace(heading ? /^\s*#+\s+/ : /^\s*[-*+]\s+/, '').trim() };
-    })
-    .filter((l) => l.text);
-}
-
-/** Changes, removes (no text) or adds (no line) one entry and leaves the rest alone. */
-export function editAbout(content: string, line: number | undefined, text: string): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  const lines = content.trimEnd() ? content.trimEnd().split('\n') : [];
-  if (line === undefined) {
-    if (clean) lines.push('- ' + clean);
-  } else if (!clean) lines.splice(line, 1);
-  else lines[line] = (/^\s*(?:#+|[-*+])\s+/.exec(lines[line])?.[0] ?? '') + clean;
-  return lines.length ? lines.join('\n') + '\n' : '';
-}
-
-/** Hides unused chats, except the open one. */
-export function visibleChats(threads: ChatThread[], active: string): ChatThread[] {
-  return threads.filter((t) => !t.empty || t.id === active);
+/** Leaves out background tasks. The chat that started one links to it. */
+export function ownChats(threads: ChatThread[], active: string): ChatThread[] {
+  return threads.filter((t) => !t.parent || t.id === active || t.asking || !threads.some((p) => p.id === t.parent));
 }
 
 export function chatTitle(t?: ChatThread) {

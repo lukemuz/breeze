@@ -105,7 +105,7 @@ func (e *Engine) libraryLookup(session, tool string, in lookup) (string, error) 
 	notes := all[:0]
 	rows := []libraryItem{}
 	for _, n := range all {
-		if !n.InChat() || n.Project != folder {
+		if !n.InChat() || folder != "" && n.Project != folder {
 			continue
 		}
 		notes = append(notes, n)
@@ -175,13 +175,6 @@ func storedExchange(request luft.Message, results []luft.ToolResult) (luft.Messa
 			// The model's draft may contain an old passage or differ from what
 			// the user saved. Keep the receipt and fetch the note afresh.
 			request.Content[index].Input = json.RawMessage("{}")
-		case "conversation_search", "notebook_search", "notebook_read", "project_search", "project_read", "briefing_read":
-			request.Content[index].Input = json.RawMessage("{}")
-			for i, b := range saved.Content {
-				if b.Type == luft.TypeToolResult && b.ToolUseID == call.ID {
-					saved.Content[i].Content = "Library result omitted. Repeat the lookup for current access."
-				}
-			}
 		}
 	}
 	return request, saved

@@ -1,5 +1,5 @@
 // Package engine wires Breeze together: settings, memory, artifacts,
-// approvals, CLI workers, notifications and the luft agent loop. It exposes a
+// approvals, installed agents, notifications and the luft agent loop. It exposes a
 // small event bus that the HTTP server fans out over WebSocket.
 package engine
 
@@ -27,7 +27,6 @@ import (
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/notify"
 	"github.com/lukemuz/breeze/internal/projects"
-	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 )
 
@@ -49,7 +48,11 @@ type ChatMessage struct {
 	ToolName    string           `json:"tool_name,omitempty"`
 	Target      string           `json:"target,omitempty"`
 	ToolError   bool             `json:"tool_error,omitempty"`
-	CreatedAt   string           `json:"created_at"`
+	// Brief marks a message that another chat wrote to start this task.
+	Brief bool `json:"brief,omitempty"`
+	// Detail is set when a step has a diff or output to open.
+	Detail    bool   `json:"detail,omitempty"`
+	CreatedAt string `json:"created_at"`
 }
 
 // SavedChange is something a reply changed, shown with an Undo.
@@ -71,7 +74,7 @@ type Versions struct {
 // WireEvent is pushed over WebSocket /api/events to connected clients.
 //
 // Types: connected, token, tool_start, tool_end, turn_done, turn_error (chat,
-// always tagged with SessionID); approval, job, artifact_updated,
+// always tagged with SessionID); approval, artifact_updated,
 // state_changed.
 type WireEvent struct {
 	Position  int    `json:"position,omitempty"`
@@ -96,7 +99,6 @@ type Engine struct {
 	Notebook    *notebook.Store
 	Artifacts   *artifacts.Store
 	Approvals   *approvals.Broker
-	Workers     *workers.Manager
 	Briefing    *briefing.Store
 	summary     summaryCache
 	catalog     modelCatalog
@@ -105,7 +107,7 @@ type Engine struct {
 	notify      func(context.Context, notify.Message) (bool, error)
 	Chats       *chats.Store
 
-	agyCatalog, claudeCatalog modelCatalog
+	agentCatalogs map[config.ProviderKind]*modelCatalog
 
 	// WebTransport is used by the model's web_fetch tool. It refuses
 	// non-public addresses by default; tests may replace it.
@@ -119,8 +121,9 @@ type Engine struct {
 	customProvider luft.Provider
 	seq            int64
 	// subs holds when someone last did something on each open screen.
-	subs         map[chan WireEvent]time.Time
-	jobPublished map[string]jobPublishState
+	subs map[chan WireEvent]time.Time
+	// tasks counts the background tasks that are running.
+	tasks int
 
 	// sessionMu serializes changes to what a chat contains.
 	sessionMu sync.Mutex
@@ -129,22 +132,17 @@ type Engine struct {
 	following sync.WaitGroup
 }
 
-type jobPublishState struct {
-	at     time.Time
-	status workers.JobStatus
-}
-
 // New initializes all subsystems under dataDir.
-func New(dataDir, workspaceRoot string) (*Engine, error) {
-	cfgStore, err := config.OpenStore(dataDir, workspaceRoot)
-	if err != nil {
-		return nil, err
-	}
-	memStore, err := memory.Open(dataDir)
+func New(dataDir string) (*Engine, error) {
+	cfgStore, err := config.OpenStore(dataDir)
 	if err != nil {
 		return nil, err
 	}
 	book, err := notebook.Open(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	memStore, err := memory.Open(dataDir, book)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +165,9 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 		Artifacts:    artStore,
 		WebTransport: netguard.PublicOnlyTransport(),
 		subs:         make(map[chan WireEvent]time.Time),
-		jobPublished: make(map[string]jobPublishState),
+		agentCatalogs: map[config.ProviderKind]*modelCatalog{
+			config.ProviderClaudeCode: {}, config.ProviderCodex: {}, config.ProviderAntigravity: {},
+		},
 	}
 
 	inboxStore, err := inbox.Open(dataDir, func() { e.publish(WireEvent{Type: "state_changed"}) })
@@ -198,7 +198,6 @@ func New(dataDir, workspaceRoot string) (*Engine, error) {
 		}
 	})
 	e.notify = e.Notify.Send
-	e.Workers = workers.OpenManager(dataDir, e.onJobChange)
 	if e.Chats, err = chats.Open(filepath.Join(dataDir, "chats.db"), describeMessage); err != nil {
 		return nil, err
 	}
@@ -216,6 +215,7 @@ func (e *Engine) Start(ctx context.Context) {
 	e.mu.Lock()
 	e.ctx = ctx
 	e.mu.Unlock()
+	e.endLostTasks(ctx)
 	go e.runFollows(ctx)
 	go e.runSummaries(ctx)
 }
@@ -312,30 +312,6 @@ func (e *Engine) publish(ev WireEvent) {
 		default:
 		}
 	}
-}
-
-// onJobChange throttles per-line job progress to at most ~2 events/second per
-// job, but always publishes status changes.
-func (e *Engine) onJobChange(job workers.Job) {
-	now := time.Now()
-	e.mu.Lock()
-	last, seen := e.jobPublished[job.ID]
-	if seen && last.status == job.Status && now.Sub(last.at) < 500*time.Millisecond {
-		e.mu.Unlock()
-		return
-	}
-	if job.Status == workers.JobRunning {
-		e.jobPublished[job.ID] = jobPublishState{at: now, status: job.Status}
-	} else {
-		delete(e.jobPublished, job.ID)
-	}
-	e.mu.Unlock()
-	e.publish(WireEvent{
-		Type:     "job",
-		ToolName: job.Worker,
-		Text:     job.Prompt,
-		Detail:   string(job.Status),
-	})
 }
 
 // Changed tells open clients to reload.

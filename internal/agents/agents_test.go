@@ -1,0 +1,215 @@
+//go:build !windows
+
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lukemuz/breeze/internal/agents/agentstest"
+	"github.com/lukemuz/breeze/internal/config"
+)
+
+func TestMain(m *testing.M) {
+	agentstest.Main()
+	os.Exit(m.Run())
+}
+
+var kinds = []config.ProviderKind{config.ProviderClaudeCode, config.ProviderCodex, config.ProviderAntigravity}
+
+type seen struct {
+	asked, did []Step
+	said       []string
+	draft      string
+	called     string
+}
+
+func (s *seen) turn(allow bool) Turn {
+	return Turn{
+		Approve: func(_ context.Context, step Step) (bool, error) { s.asked = append(s.asked, step); return allow, nil },
+		Delta:   func(t string) { s.draft += t },
+		Said:    func(t string) { s.said = append(s.said, t) },
+		Doing:   func(Step) {},
+		Did:     func(step Step) { s.did = append(s.did, step) },
+		Tools: []Tool{{Name: "save", Description: "Save", Schema: json.RawMessage(`{"type":"object"}`), Call: func(_ context.Context, in json.RawMessage) (string, error) {
+			s.called = string(in)
+			return "Saved it", nil
+		}}},
+	}
+}
+
+func TestAgents(t *testing.T) {
+	log := agentstest.Install(t)
+	for _, kind := range kinds {
+		t.Run(string(kind), func(t *testing.T) {
+			a, err := Find(kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			models, err := a.Models(t.Context())
+			if err != nil || len(models) != 2 {
+				t.Fatal(models, err)
+			}
+
+			dir := t.TempDir()
+			var s seen
+			turn := s.turn(true)
+			turn.Dir, turn.Write, turn.Model = dir, true, models[1].ID
+			turn.Images = []Image{{"image/png", "aGk="}}
+			turn.Prompt = "Context\nCurrent user message:\nedit a.txt hello\nrun go test ./...\ntool save {\"x\":1}"
+			id, err := a.Run(t.Context(), turn)
+			if err != nil || id != "session-"+string(kind) {
+				t.Fatal(id, err)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(b) != "hello\n" {
+				t.Fatalf("%q", b)
+			}
+			if len(s.asked) != 2 || s.asked[0].Name != "Edit" || !strings.Contains(string(s.asked[0].Input), "hello") || s.asked[1].Name != "Bash" || !strings.Contains(string(s.asked[1].Input), `"go test ./..."`) {
+				t.Fatalf("%+v", s.asked)
+			}
+			if len(s.did) != 2 || s.did[0].Name != "Edit" || s.did[0].Failed || s.did[1].Name != "Bash" {
+				t.Fatalf("%+v", s.did)
+			}
+			if s.called != `{"x":1}` || strings.Join(s.said, "|") != "Looking.|"+string(kind)+" answer. Saved it" || strings.Contains(s.draft, "REPLAYED") {
+				t.Fatalf("%+v", s)
+			}
+			run := agentstest.Last(t, log, string(kind))
+			if run.Images != 1 || run.Dir != dir || len(run.Leaked) > 0 || !slices.Equal(run.Tools, []string{"save"}) {
+				t.Fatalf("%+v", run)
+			}
+			if kind != config.ProviderCodex && !slices.Contains(run.Args, models[1].ID) {
+				t.Fatal("wrong model", run.Args)
+			}
+
+			// A declined step changes nothing, and the session continues.
+			s = seen{}
+			turn = s.turn(false)
+			turn.Dir, turn.Write, turn.Auto, turn.Resume = dir, true, true, id
+			turn.Prompt = "Current user message:\nedit b.txt no"
+			if _, err := a.Run(t.Context(), turn); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "b.txt")); err == nil || len(s.did) != 1 || !s.did[0].Failed {
+				t.Fatalf("%+v", s.did)
+			}
+			auto := agentstest.Last(t, log, string(kind))
+			if auto.Resumed != id || auto.Mode == run.Mode {
+				t.Fatalf("%+v", auto)
+			}
+
+			// Without write access, the agent starts in a reading mode.
+			s = seen{}
+			turn = s.turn(false)
+			turn.Dir, turn.Look, turn.Prompt = dir, []string{"/some/project"}, "Hi"
+			if _, err := a.Run(t.Context(), turn); err != nil {
+				t.Fatal(err)
+			}
+			look := agentstest.Last(t, log, string(kind))
+			switch args := strings.Join(look.Args, " "); kind {
+			case config.ProviderClaudeCode:
+				if !strings.Contains(args, "--restricted") || !strings.Contains(args, "--add-dir /some/project") || !strings.Contains(args, "--tools Read,Glob,Grep") {
+					t.Fatal(args)
+				}
+			case config.ProviderCodex:
+				if !strings.HasSuffix(look.Mode, "read-only") {
+					t.Fatal(look.Mode)
+				}
+			case config.ProviderAntigravity:
+				if look.Mode != "plan" || !strings.Contains(args, "--add-dir /some/project") {
+					t.Fatal(look.Mode, args)
+				}
+			}
+		})
+	}
+}
+
+func TestAgentProblems(t *testing.T) {
+	agentstest.Install(t)
+	for _, kind := range kinds {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			a, err := Find(kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(ctx context.Context, what string) error {
+				var s seen
+				turn := s.turn(true)
+				turn.Dir, turn.Prompt = t.TempDir(), "Current user message:\n"+what
+				_, err := a.Run(ctx, turn)
+				return err
+			}
+			if err := run(t.Context(), "fail"); err == nil || !strings.HasPrefix(err.Error(), a.Name) {
+				t.Fatal(err)
+			}
+			if err := run(t.Context(), "signin"); err == nil || !strings.Contains(err.Error(), "sign-in") || strings.Contains(err.Error(), "private") {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			defer cancel()
+			began := time.Now()
+			if err := run(ctx, "hang"); err != context.DeadlineExceeded || time.Since(began) > 4*time.Second {
+				t.Fatal(err, time.Since(began))
+			}
+		})
+	}
+	if _, err := (Agent{}).Run(t.Context(), Turn{Resume: "--dangerous"}); err == nil {
+		t.Fatal("a session name may not be a flag")
+	}
+}
+
+func TestToolServerNeedsItsSecret(t *testing.T) {
+	s, err := serve(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) {},
+		func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") },
+		func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+s.secret); r.Host = "example.com" },
+		func(r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+s.secret)
+			r.Header.Set("Origin", "https://example.com")
+		},
+	} {
+		r, _ := http.NewRequest("POST", s.url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		change(r)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusUnauthorized {
+			t.Fatal(res.StatusCode)
+		}
+	}
+}
+
+// The user's project may itself be called breeze.
+func TestOnlyBreezeToolsSkipApproval(t *testing.T) {
+	turn := Turn{Tools: []Tool{{Name: "save"}}}
+	for title, want := range map[string]bool{
+		"mcp__breeze__save": true, "breeze/save": true,
+		"/home/me/breeze/save": false, "cat ~/breeze/save": false, "breeze": false, "mcp__breeze__other": false, "save": false,
+	} {
+		if turn.own(acpTool{Title: title, Kind: "other"}) != want {
+			t.Error(title)
+		}
+	}
+	for _, kind := range []string{"edit", "execute", "delete", "move"} {
+		if turn.own(acpTool{Title: "breeze/save", Kind: kind}) {
+			t.Error(kind)
+		}
+	}
+	if turn.own(acpTool{Title: "breeze/save", Content: []acpContent{{Type: "diff"}}}) {
+		t.Error("diff")
+	}
+}

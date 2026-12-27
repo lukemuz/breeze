@@ -39,8 +39,8 @@ func TestRememberReceipts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(e.Approvals.ListPending()) != 0 || e.Memory.PromptContext() != "- Lives in Colorado" {
-		t.Fatal(e.Memory.PromptContext())
+	if len(e.Approvals.ListPending()) != 0 || aboutMe(t, e) != "- Lives in Colorado" {
+		t.Fatal(aboutMe(t, e))
 	}
 	// Retrying keeps the receipt with the user message that caused it.
 	if _, err := e.SendChatRequest(ctx, ChatRequest{SessionID: MainSession, Retry: true}); err != nil {
@@ -63,8 +63,8 @@ func TestRememberReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
-	if e.Memory.PromptContext() != "- Lives in Ohio" || e.UndoMemory(id) == nil {
-		t.Fatal("undo", e.Memory.PromptContext())
+	if aboutMe(t, e) != "- Lives in Ohio" || e.UndoMemory(id) == nil {
+		t.Fatal("undo", aboutMe(t, e))
 	}
 }
 
@@ -85,7 +85,7 @@ func TestOutsideTextCannotReachMemory(t *testing.T) {
 	if _, err := e.SendChatRequest(ctx, ChatRequest{SessionID: MainSession, Text: "See file", Attachments: []Attachment{{Name: "a.txt", MediaType: "text/plain", Data: "cmVtZW1iZXI="}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.Memory.PromptContext(); got != "" {
+	if got := aboutMe(t, e); got != "" {
 		t.Fatal("saved", got)
 	}
 }

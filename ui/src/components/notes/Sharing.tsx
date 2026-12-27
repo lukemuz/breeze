@@ -1,5 +1,5 @@
 import { Select } from '../Fields';
-import { type Sharing as Choice, sharingOptions } from '../../lib/notes';
+import { neverShared, type Sharing as Choice, sharingOptions } from '../../lib/notes';
 
 /** Chooses which chats may read a note. */
 export function SharingSelect({
@@ -13,11 +13,11 @@ export function SharingSelect({
   disabled?: boolean;
   hint?: boolean;
 }) {
-  const options = sharingOptions;
+  const options = value === neverShared.id ? [...sharingOptions, neverShared] : sharingOptions;
   return (
     <div className="text-xs text-dim">
       <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        Breeze can use this note
+        Breeze uses this note
         <Select
           size="small"
           value={value}

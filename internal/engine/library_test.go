@@ -63,13 +63,12 @@ func TestLibraryGrants(t *testing.T) {
 	if got, err := ts["project_read"](t.Context(), []byte(`{"id":"`+p.ID+`"}`)); err == nil || got != "" {
 		t.Fatalf("revoked project %q", got)
 	}
-	result := []luft.ToolResult{{ToolUseID: "read", Content: "raw data"}}
-	request := luft.Message{Content: []luft.ContentBlock{{ID: "read", Name: "notebook_read", Input: json.RawMessage(`{"id":"note-name"}`)}}}
-	redacted, saved := storedExchange(request, result)
-	if string(redacted.Content[0].Input) != "{}" || string(request.Content[0].Input) == "{}" {
-		t.Fatal("incorrect lookup redaction")
-	}
-	if saved.Content[0].Content == "raw data" || result[0].Content != "raw data" {
-		t.Fatal("incorrect history redaction")
+	// What a model looked up stays in the conversation, so it can go on from
+	// it. Only the text of a save is left out, because the note may say more.
+	result := []luft.ToolResult{{ToolUseID: "read", Content: "raw data"}, {ToolUseID: "save", Content: "Saved"}}
+	request := luft.Message{Content: []luft.ContentBlock{{ID: "read", Name: "notebook_read", Input: json.RawMessage(`{"id":"note-name"}`)}, {ID: "save", Name: saveTool, Input: json.RawMessage(`{"text":"draft"}`)}}}
+	stored, saved := storedExchange(request, result)
+	if string(stored.Content[0].Input) != `{"id":"note-name"}` || saved.Content[0].Content != "raw data" || string(stored.Content[1].Input) != "{}" {
+		t.Fatal("incorrect history", stored, saved)
 	}
 }

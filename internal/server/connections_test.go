@@ -196,7 +196,7 @@ func TestConnectedMorning(t *testing.T) {
 	var srv *server.Server
 	restart := func() {
 		var err error
-		e, err = engine.New(dir, t.TempDir())
+		e, err = engine.New(dir)
 		if err != nil {
 			t.Fatal(err)
 		}

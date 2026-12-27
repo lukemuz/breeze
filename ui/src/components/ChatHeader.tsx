@@ -1,14 +1,39 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Repeat } from 'lucide-react';
-import type { ChatFollow } from '../lib/api';
+import { ArrowLeft, ChevronDown, Repeat } from 'lucide-react';
+import type { ChatFollow, ChatThread } from '../lib/api';
 import { followStatus } from '../lib/follow';
+import { chatTitle } from '../lib/notes';
+import { useWorkspace } from '../lib/workspace';
 import { FollowDetails } from './Follow';
 
-export function ChatHeader({ chat, follow, asking }: { chat: string; follow?: ChatFollow; asking: boolean }) {
+export function ChatHeader({
+  chat,
+  parent,
+  follow,
+  asking,
+}: {
+  chat: string;
+  parent?: ChatThread;
+  follow?: ChatFollow;
+  asking: boolean;
+}) {
+  const w = useWorkspace();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [chat]);
-  if (!follow) return null;
+  const back = parent && (
+    <button
+      type="button"
+      className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-left text-xs text-dim hover:text-ink"
+      onClick={() => w.openChat(parent.id)}
+    >
+      <ArrowLeft size={13} className="shrink-0" />
+      <span className="truncate">Background task for {chatTitle(parent)}</span>
+    </button>
+  );
+  if (!follow) return back;
   return (
+    <>
+    {back}
     <section aria-label="What Breeze keeps doing here" className="shrink-0 border-b border-line text-sm">
       <div className="mx-auto max-w-3xl px-4">
         <button
@@ -27,5 +52,6 @@ export function ChatHeader({ chat, follow, asking }: { chat: string; follow?: Ch
         {open && <FollowDetails chat={chat} follow={follow} />}
       </div>
     </section>
+    </>
   );
 }

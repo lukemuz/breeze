@@ -189,6 +189,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/chat/version", s.handleChatVersion)
 	m.HandleFunc("POST /api/chat/follow", s.handleChatFollow)
 	m.HandleFunc("POST /api/chat/undo", s.handleChatUndo)
+	m.HandleFunc("POST /api/chat/access", s.handleChatAccess)
+	m.HandleFunc("GET /api/chat/activity/{id}", s.handleActivity)
 	m.HandleFunc("POST /api/chat/ask-again", s.handleChatAskAgain)
 	m.HandleFunc("GET /api/chat/threads", s.handleThreads)
 	m.HandleFunc("POST /api/chat/threads", s.handleThreads)
@@ -217,14 +219,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/notes/{id}/history/{version}", s.handleNoteHistory)
 	m.HandleFunc("POST /api/notes/{id}/task", s.handleTask)
 
-	m.HandleFunc("POST /api/jobs/{id}/cancel", s.handleJobCancel)
-	m.HandleFunc("POST /api/workers/run", s.handleWorkerRun)
-
-	m.HandleFunc("GET /api/memory/{key}", s.handleMemoryGet)
-	m.HandleFunc("GET /api/memory/{key}/changes", s.handleMemoryChanges)
-	m.HandleFunc("POST /api/memory/{key}/changes/{id}/undo", s.handleMemoryUndo)
-	m.HandleFunc("PUT /api/memory/{key}", s.handleMemoryPut)
-	m.HandleFunc("POST /api/memory/{key}", s.handleMemoryPut)
+	m.HandleFunc("POST /api/memory/changes/{id}/undo", s.handleMemoryUndo)
 
 	m.HandleFunc("GET /api/artifacts", s.handleArtifactsList)
 	m.HandleFunc("POST /api/artifacts", s.handleArtifactCreate)

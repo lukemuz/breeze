@@ -59,6 +59,8 @@ type ChatRequest struct {
 	Artifact string
 
 	wake *wakeRequest
+	// task is set when another chat wrote this message.
+	task bool
 }
 
 // wakeRequest is a turn Breeze starts itself, to continue in a chat.

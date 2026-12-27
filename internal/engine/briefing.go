@@ -92,13 +92,13 @@ func (e *Engine) briefingBinding(session string) luft.ToolBinding {
 			for _, it := range rep.Items {
 				if it.Note != "" {
 					n, err := e.Notebook.Get(it.Note)
-					if err != nil || n.Project != folder {
+					if err != nil || folder != "" && n.Project != folder {
 						continue
 					}
 				}
 				if it.Chat != "" {
 					c, err := e.Chats.Get(ctx, it.Chat)
-					if err != nil || c.Folder != folder {
+					if err != nil || folder != "" && c.Folder != folder {
 						continue
 					}
 				}

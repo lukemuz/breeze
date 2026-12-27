@@ -371,8 +371,8 @@ func draftReceipt(data json.RawMessage) (string, error) {
 	return "Gmail saved a draft. No email was sent. " + string(out), nil
 }
 
-// Read checks current grants at dispatch time, including after a worker
-// starts. Reconnecting a service cannot revive a previous worker's grants.
+// Read checks current grants at dispatch time, including after a turn starts.
+// Reconnecting a service cannot revive a previous turn's grants.
 func (m *Manager) Read(ctx context.Context, id, arguments string) (string, error) {
 	selected, err := m.Resolve([]string{id})
 	if err != nil {

@@ -1,11 +1,13 @@
-import type { ModelChoice, ModelOption, WorkerInfo } from './api';
+import type { BreezeState, ModelChoice, ModelOption } from './api';
 
-export const isAgent = (provider?: string) => provider === 'claude' || provider === 'agy';
-export const installedAgents = (workers: WorkerInfo[]) => workers.filter((w) => w.installed && w.enabled && isAgent(w.id));
-export const agentSetup = (id: string) => ({ provider: id, toggle_worker: { id, chat: true } });
+const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
+
+export const isAgent = (provider?: string) => !!provider && provider in AGENTS;
+/** Installed agents the user turned on. */
+export const activeAgents = (state?: Pick<BreezeState, 'agents' | 'settings'> | null) =>
+  (state?.agents ?? []).filter((a) => state?.settings.agents[a.id]?.on);
 export const agentHint =
-  'Runs the installed app for messages you send, including from your phone. It receives chat text, About me, shared documents and linked paths. Project chats use its tools and permissions. It may keep its own history. Its account and usage limits apply.';
-export const agentLimits = 'For photos, Breeze tools, notebook edits and scheduled checks, switch to ChatGPT, OpenRouter or a local model.';
+  'Runs the app installed on this computer, with its own sign-in, tools and usage limits. Breeze adds your notes, chats, artifacts and connected services.';
 
 export const modelKey = (m: ModelChoice) => m.provider + ':' + m.model;
 
@@ -16,7 +18,7 @@ export function modelName(m?: ModelChoice, options: ModelOption[] = []): string 
   if (!m) return '';
   const known = options.find((o) => modelKey(o) === modelKey(m))?.name;
   if (isAgent(m.provider)) {
-    const name = m.provider === 'agy' ? 'Antigravity' : 'Claude Code';
+    const name = AGENTS[m.provider];
     if (!m.model || m.model === 'default') return name;
     return name + ' · ' + (known || m.model);
   }
@@ -33,12 +35,10 @@ export function modelName(m?: ModelChoice, options: ModelOption[] = []): string 
 }
 
 export const providerName = (id: string) =>
-  ({ claude: 'Installed agent', agy: 'Installed agent', chatgpt: 'ChatGPT plan', local: 'On your computer', openrouter: 'OpenRouter' })[
-    id
-  ] ?? id;
+  isAgent(id) ? 'Installed agent' : ({ chatgpt: 'ChatGPT plan', local: 'On your computer', openrouter: 'OpenRouter' })[id] ?? id;
 
 export function priceLabel(m: ModelOption): string {
-  if (isAgent(m.provider)) return m.model === 'default' ? 'CLI default · Text and shared documents' : modelName(m);
+  if (isAgent(m.provider)) return m.model === 'default' ? 'Its own default model' : modelName(m);
   if (m.provider === 'chatgpt') return 'Included in your plan';
   if (m.provider === 'local') return 'Free';
   if (!m.input_price && !m.output_price) return m.model.endsWith(':free') ? 'Free' : '';
@@ -59,7 +59,7 @@ export function modelGroups(options: ModelOption[], favorites: string[], query: 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length) {
     const items = options.filter((o) => {
-      const text = [o.name, o.model, providerName(o.provider), o.provider === 'agy' ? 'Antigravity Gemini' : o.provider === 'claude' ? 'Claude Code' : ''].join(' ').toLowerCase();
+      const text = [o.name, o.model, providerName(o.provider), AGENTS[o.provider] ?? '', o.provider === 'agy' ? 'Gemini' : ''].join(' ').toLowerCase();
       return words.every((w) => text.includes(w));
     });
     return items.length ? [{ title: 'Results', items: items.slice(0, 60) }] : [];
@@ -76,8 +76,7 @@ export function modelGroups(options: ModelOption[], favorites: string[], query: 
     { title: 'Favorites', items: starred },
     { title: 'Your ChatGPT plan', items: rest.filter((o) => o.provider === 'chatgpt') },
     { title: 'Installed agents', items: rest.filter((o) => isAgent(o.provider) && o.model === 'default') },
-    { title: 'Claude Code', items: rest.filter((o) => o.provider === 'claude' && o.model !== 'default') },
-    { title: 'Antigravity', items: rest.filter((o) => o.provider === 'agy' && o.model !== 'default') },
+    ...Object.entries(AGENTS).map(([id, title]) => ({ title, items: rest.filter((o) => o.provider === id && o.model !== 'default') })),
     { title: 'On your computer', items: rest.filter((o) => o.provider === 'local') },
     { title: 'Newest on OpenRouter', items: recent },
   ].filter((g) => g.items.length);

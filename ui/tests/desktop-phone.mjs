@@ -32,14 +32,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   await new Promise((r) => model.listen(0, '127.0.0.1', r));
   await fs.writeFile(tmp + '/claude', `#!/bin/sh
-cat >/dev/null
+IFS= read -r line
 echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"Here is a plan."}'
 `, { mode: 0o700 });
   const proc = spawn(
     process.env.BREEZE_TEST_HOST || path.join(root, 'bin/breezed'),
     [
-      '-workspace',
-      tmp + '/folder',
       '-addr',
       host,
       '-static',
@@ -212,7 +210,7 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     const button = (p, name) => p.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
     const click = (p, name) => button(p, name).click();
 
-    await call('/api/settings', { provider: 'claude', toggle_worker: { id: 'claude', chat: true } });
+    await call('/api/settings', { provider: 'claude', agent: { id: 'claude', on: true } });
     await computer.reload();
     await button(computer, 'Change model. Now using Claude Code').waitFor();
     requests.length = 0;
@@ -315,11 +313,6 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
       }
     }
     await click(computer, 'Send message');
-    await computer.getByRole('dialog', { name: 'Review before sending' }).getByText('Itinerary', { exact: false }).first().waitFor();
-    await click(computer, 'Cancel');
-    assert.equal(requests.length, 0);
-    await click(computer, 'Send message');
-    await click(computer, 'Share and send');
     await click(phone, 'Back to chat');
     await phone.getByText('I have the updated itinerary.', { exact: true }).first().waitFor();
     assert.equal(requests.length, 1);
@@ -330,7 +323,7 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await click(phone, 'Change model. Now using Test model');
     await click(phone, 'Use the default from Settings');
     await button(computer, 'Change model. Now using Test model').waitFor({ state: 'hidden' });
-    console.log('Passed cross-device model switch, consent and current document handoff');
+    console.log('Passed cross-device model switch and current document handoff');
     await call('/api/settings', { provider: 'local' });
     await click(computer, 'Add existing folder');
     await click(computer, 'Sample');
@@ -338,12 +331,8 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await click(computer, 'brief.md');
     await computer.getByText('First version').waitFor();
     await box(computer).fill('Review this');
-    await click(computer, 'Send message');
-    await click(computer, 'Cancel');
-    assert.equal(await box(computer).inputValue(), 'Review this');
     await fs.writeFile(sample, 'Second version');
     await click(computer, 'Send message');
-    await click(computer, 'Share and send');
     await computer
       .getByText(/this file changed/i)
       .first()
@@ -352,9 +341,8 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await computer.getByText('Second version').waitFor();
     assert.equal(await box(computer).inputValue(), 'Review this');
     await click(computer, 'Send message');
-    await click(computer, 'Share and send');
     await computer.getByText('I have the updated itinerary.', { exact: false }).filter({ visible: true }).first().waitFor();
-    console.log('Passed directory browser, denied share, stale file rejection and refresh');
+    console.log('Passed directory browser, stale file rejection and refresh');
     await click(computer, 'Settings');
     computer.once('dialog', (d) => d.accept());
     await click(computer, 'Sign out');

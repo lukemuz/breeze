@@ -2,7 +2,6 @@ package memory
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +19,8 @@ const (
 )
 
 var (
-	ErrConflict = errors.New("About me changed since you opened it. Reload it and try again")
-	ErrUndo     = errors.New("this was edited since. Change it in About me instead")
-	errMissing  = errors.New("no entry matches replaces. Copy the current entry exactly")
+	ErrUndo    = errors.New("this was edited since. Change it in About me instead")
+	errMissing = errors.New("no entry matches replaces. Copy the current entry exactly")
 )
 
 // Change records one automatic edit to About me, so it can be reviewed and undone.
@@ -33,10 +31,6 @@ type Change struct {
 	Removed string    `json:"removed,omitempty"`
 	Undone  bool      `json:"undone,omitempty"`
 	Line    int       `json:"line"`
-}
-
-func revision(content string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 }
 
 // entry strips list markup so a bullet compares equal to its text.
@@ -57,8 +51,10 @@ func findEntry(lines []string, text string) int {
 
 // Known reports whether About me already has this entry.
 func (s *Store) Known(text string) bool {
-	d, err := s.Get("profile")
-	return err == nil && findEntry(strings.Split(d.Content, "\n"), text) >= 0
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, err := s.note()
+	return err == nil && findEntry(strings.Split(n.Body, "\n"), text) >= 0
 }
 
 // Remember adds one short entry, updates an existing one or, with no text,
@@ -73,12 +69,12 @@ func (s *Store) Remember(text, replaces string) (Change, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cur, err := s.getLocked("profile")
+	cur, err := s.note()
 	if err != nil {
 		return Change{}, err
 	}
 	var lines []string
-	if body := strings.TrimRight(cur.Content, "\n"); body != "" {
+	if body := strings.TrimRight(cur.Body, "\n"); body != "" {
 		lines = strings.Split(body, "\n")
 	}
 	c := Change{ID: rand.Text(), At: time.Now().UTC(), Added: text, Line: len(lines)}
@@ -104,7 +100,10 @@ func (s *Store) Remember(text, replaces string) (Change, error) {
 	default:
 		lines = append(lines, "- "+c.Added)
 	}
-	if _, err := s.putLocked("profile", joinLines(lines)); err != nil {
+	if cur.Body = joinLines(lines); len(cur.Body) > maxNote {
+		return Change{}, errors.New("About me is full, and every chat reads it. Replace an entry, or save details in another note")
+	}
+	if err := s.save(cur); err != nil {
 		return Change{}, err
 	}
 	return c, s.record(c)
@@ -169,12 +168,12 @@ func (s *Store) Undo(id string) error {
 		return ErrUndo
 	}
 	c := list[at]
-	cur, err := s.getLocked("profile")
+	cur, err := s.note()
 	if err != nil {
 		return err
 	}
 	var lines []string
-	if body := strings.TrimRight(cur.Content, "\n"); body != "" {
+	if body := strings.TrimRight(cur.Body, "\n"); body != "" {
 		lines = strings.Split(body, "\n")
 	}
 	line := min(c.Line, len(lines))
@@ -187,7 +186,8 @@ func (s *Store) Undo(id string) error {
 	if c.Removed != "" && findEntry(lines, c.Removed) < 0 {
 		lines = slices.Insert(lines, line, "- "+c.Removed)
 	}
-	if _, err := s.putLocked("profile", joinLines(lines)); err != nil {
+	cur.Body = joinLines(lines)
+	if err := s.save(cur); err != nil {
 		return err
 	}
 	list[at].Undone = true

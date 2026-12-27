@@ -52,9 +52,20 @@ type Options struct {
 	Offered []string `json:"offered,omitempty"`
 	// Allowed lists the connected tools that may act here without asking.
 	Allowed []string `json:"allowed,omitempty"`
+	// Auto lets models change this chat's folder without asking.
+	Auto bool `json:"auto,omitempty"`
 	// Unread is set when Breeze adds something while the user is away.
 	Unread bool    `json:"unread,omitempty"`
 	Follow *Follow `json:"follow,omitempty"`
+	// Task is set when another chat started this one.
+	Task *Task `json:"task,omitempty"`
+}
+
+// Task links a chat to the one that wants its result.
+type Task struct {
+	Parent string `json:"parent"`
+	// Running is set until the result was reported.
+	Running bool `json:"running,omitempty"`
 }
 
 // Follow is something Breeze keeps doing in a chat on its own.
@@ -141,7 +152,7 @@ type Details struct {
 // Saved is one change Breeze made that can be undone.
 type Saved struct {
 	ID     string `json:"id"`
-	Kind   string `json:"kind"`   // "note" or "artifact"
+	Kind   string `json:"kind"`   // "note", "artifact" or "file"
 	Action string `json:"action"` // "Created", "Added to" or "Changed"
 	Target string `json:"target"`
 	Title  string `json:"title"`
@@ -468,7 +479,7 @@ func (s *Store) Versions(ctx context.Context, chat string) (map[string][]string,
 // Append adds msgs one after another below parent and shows that version.
 //
 // from is the chat's head when the caller last read it. Anything added since,
-// such as a worker's report, is moved after the new messages.
+// such as a task's report, is moved after the new messages.
 func (s *Store) Append(ctx context.Context, chat, parent, from string, msgs ...Message) ([]Message, error) {
 	if len(msgs) == 0 {
 		return nil, nil

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/agents"
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/luft"
@@ -143,10 +145,9 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 		out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderLocal, Model: cfg.LocalModel}, Name: cfg.LocalModel, Images: true})
 	}
 	var agentErr error
-	for _, w := range e.Workers.Detect(cfg) {
-		p := config.ProviderKind(w.ID)
-		if p.IsCLI() && w.Installed && w.Enabled && w.Chat {
-			list, err := e.AgentModels(ctx, p)
+	for _, a := range agents.Installed() {
+		if cfg.Agents[string(a.Kind)].On {
+			list, err := e.AgentModels(ctx, a.Kind)
 			agentErr = errors.Join(agentErr, err)
 			out = append(out, list...)
 		}
@@ -164,22 +165,17 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 }
 
 func (e *Engine) AgentModels(ctx context.Context, provider config.ProviderKind) ([]ModelOption, error) {
-	cfg := e.Settings.Get()
-	cfg.Provider = provider
-	agent, err := e.Workers.ChatAgent(cfg)
+	agent, err := e.agentFor(provider)
 	if err != nil {
 		return nil, err
 	}
-	c := &e.agyCatalog
-	if provider == config.ProviderClaudeCode {
-		c = &e.claudeCatalog
-	}
+	c := e.agentCatalogs[provider]
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if time.Now().Before(c.next) {
 		return c.items, c.err
 	}
-	c.items = []ModelOption{{ModelChoice: ModelChoice{Provider: cfg.Provider, Model: "default"}, Name: agent.Name()}}
+	c.items = []ModelOption{{ModelChoice: ModelChoice{Provider: provider, Model: agents.Default}, Name: agent.Name, Images: true}}
 	models, err := agent.Models(ctx)
 	c.err = err
 	c.next = time.Now().Add(5 * time.Minute)
@@ -187,7 +183,7 @@ func (e *Engine) AgentModels(ctx context.Context, provider config.ProviderKind) 
 		c.next = time.Now().Add(10 * time.Second)
 	} else {
 		for _, model := range models {
-			c.items = append(c.items, ModelOption{ModelChoice: ModelChoice{Provider: cfg.Provider, Model: model.ID}, Name: model.Name})
+			c.items = append(c.items, ModelOption{ModelChoice: ModelChoice{Provider: provider, Model: model.ID}, Name: model.Name, Images: true})
 		}
 	}
 	return c.items, c.err
@@ -204,7 +200,7 @@ func (e *Engine) checkChoice(ctx context.Context, c ModelChoice) error {
 			return errModelChoice
 		}
 	case config.ProviderLocal:
-	case config.ProviderAntigravity, config.ProviderClaudeCode:
+	case config.ProviderAntigravity, config.ProviderClaudeCode, config.ProviderCodex:
 		list, _ := e.AgentModels(ctx, c.Provider)
 		if !slices.ContainsFunc(list, func(o ModelOption) bool { return o.ModelChoice == c }) {
 			return errModelChoice
@@ -269,8 +265,7 @@ func modelProblem(err error) string {
 }
 
 func cliChoice(cfg config.Settings, p config.ProviderKind) ModelChoice {
-	model := cfg.Workers[string(p)].EffectiveChatModel()
-	return ModelChoice{Provider: p, Model: model}
+	return ModelChoice{Provider: p, Model: cmp.Or(cfg.Agents[string(p)].Model, agents.Default)}
 }
 
 func (e *Engine) resolved(cfg config.Settings) ModelChoice {

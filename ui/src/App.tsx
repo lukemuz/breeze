@@ -25,7 +25,7 @@ import { errorMessage } from './lib/format';
 import { openedPath, renewPush } from './lib/push';
 import { chatTitle } from './lib/notes';
 import { ChatView } from './views/ChatView';
-import { TodayView, type TodayActions } from './views/TodayView';
+import { TodayView } from './views/TodayView';
 import { OngoingView } from './views/OngoingView';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { isWide, useWide } from './lib/screen';
@@ -39,10 +39,10 @@ import { WorkspaceContext, useNotebook } from './lib/workspace';
 import { FolderIcon } from './components/FolderIcon';
 import { FolderForm, FolderPage, folderTrail, type FolderNav, type FileView, type FolderAction } from './components/Folders';
 import { Document, FilePreview } from './components/Document';
-import { Using, useSharing } from './components/Using';
+import { Using, useWork } from './components/Using';
 import { useDraft } from './lib/useDraft';
 import { prefix } from './lib/drafts';
-import { inChat } from './lib/notes';
+import { inChat, ownChats } from './lib/notes';
 import type { Project, Work } from './lib/api';
 type Tab = 'tasks' | 'folder' | 'notes' | 'chat' | 'today' | 'ongoing' | 'artifacts' | 'settings';
 
@@ -223,7 +223,7 @@ export default function App({ connection, setConnection }: { connection: Connect
           break;
         case 'tool_end':
           setActivity('');
-          if (msg.tool_name?.startsWith('delegate_')) refreshState();
+          if (msg.tool_name === 'start_task') refreshState();
           break;
         case 'turn_done':
           // Keep the draft in place until the saved reply replaces it. Removing
@@ -251,7 +251,6 @@ export default function App({ connection, setConnection }: { connection: Connect
           refreshFolders((v) => v + 1);
           break;
         case 'approval':
-        case 'job':
           refreshState();
           break;
       }
@@ -446,14 +445,10 @@ export default function App({ connection, setConnection }: { connection: Connect
   const focus = note && inChat(note) ? note : undefined;
   const liveFile = file?.folder === folder ? file : undefined;
   const workShown = shown && !!(note || liveFile);
-  const agentFolder = folders.find((p) => p.name === folder && p.linked);
-  const workspace = !!agentFolder?.agent_workspace;
-  const linked = folder ? !!agentFolder : folders.some((p) => p.linked && !p.parent);
-  const [autoFor, setAutoFor] = useState('');
-  const permissionKey = JSON.stringify([session, folder, workspace, state?.chat_model?.provider]);
-  const auto = linked && autoFor === permissionKey;
-  const sharing = useSharing(state, book.notes, folder, workspace, auto, focus, liveFile);
-  const unread = threads.filter((t) => t.unread).length;
+  const linked = folders.some((p) => p.name === folder && p.linked);
+  const work = useWork(state, book.notes, folder, focus, liveFile);
+  // A task's report arrives in the chat that started it, so that one counts.
+  const unread = ownChats(threads, session).filter((t) => t.unread).length;
   // A chat counts as read once it is on screen and someone is there.
   const reading = tab === 'chat' && state?.session_id === session && !!threads.find((t) => t.id === session)?.unread;
   useEffect(() => {
@@ -541,11 +536,6 @@ export default function App({ connection, setConnection }: { connection: Connect
   const artifactEdited = (slug: string) => {
     artifactChanged(slug);
     refreshState();
-  };
-
-  const todayActions: TodayActions = {
-    resolveApproval,
-    cancelJob: (id) => void attempt(() => client.cancelJob(id), 'Job canceled'),
   };
 
   const refreshArtifact = (slug: string) =>
@@ -699,7 +689,7 @@ export default function App({ connection, setConnection }: { connection: Connect
     </div>
   ) : undefined;
   const chats = {
-    threads,
+    threads: ownChats(threads, session),
     hasDraft: drafts.has,
     active: tab === 'chat' && !workShown ? session : '',
     onOpen: openChat,
@@ -814,7 +804,7 @@ export default function App({ connection, setConnection }: { connection: Connect
             )}
             <div className="hidden items-center gap-2 lg:flex">
               <QuickNote />
-              <BackgroundWork state={state} cancelJob={todayActions.cancelJob} />
+              <BackgroundWork threads={threads} />
             </div>
             <button aria-label="New chat" title="New chat" className="p-3 text-dim lg:hidden" onClick={() => void newChat()}>
               <SquarePen size={18} />
@@ -858,6 +848,7 @@ export default function App({ connection, setConnection }: { connection: Connect
               <div className="flex min-w-0 flex-1 flex-col" inert={panelShown && !wide}>
                 <ChatHeader
                   chat={session}
+                  parent={threads.find((t) => t.id === thread?.parent)}
                   follow={state?.session_id === session ? state.chat_follow : undefined}
                   asking={chatApprovals.length > 0}
                 />
@@ -878,11 +869,7 @@ export default function App({ connection, setConnection }: { connection: Connect
                   workView={targetView}
                   hasTarget={!!target || !!liveFile}
                   alongside={wide && alongside}
-                  agentAccess={linked ? {
-                    label: workspace ? folderTitle(folder) : folder ? folderTitle(folder) + ' · Browse' : 'Library · Browse',
-                    auto,
-                    change: (value) => setAutoFor(value ? permissionKey : ''),
-                  } : undefined}
+                  linked={linked}
                   contextBar={
                     <>
                       {target && !focus && (
@@ -899,10 +886,9 @@ export default function App({ connection, setConnection }: { connection: Connect
                           if (id && (focus || liveFile)) place(id, focus?.id, liveFile);
                         }}
                         folder={folder}
-                        live={sharing.live}
+                        live={work.live}
                         target={focus}
                         file={liveFile?.path}
-                        review={sharing.review}
                         show={() => show(true)}
                         clear={clearTarget}
                         artifact={inPanel?.title}
@@ -921,12 +907,9 @@ export default function App({ connection, setConnection }: { connection: Connect
                   notes={state?.session_id === session ? (state.chat_notes ?? []) : []}
                   onNotes={(ids) => void attempt(() => client.setChatNotes(session, ids))}
                   onSend={async (text, tools, attachments) => {
-                    const work = await sharing.workFor(
-                      undefined,
-                      attachments.map((a) => a.name),
-                    );
-                    if (!work) return false;
-                    const ok = await sendChat(text, session, tools, attachments, inPanel?.slug, work);
+                    const now = work.workFor();
+                    if (!now) return false;
+                    const ok = await sendChat(text, session, tools, attachments, inPanel?.slug, now);
                     if (ok && activeSession.current === session) {
                       if (!wide) show(false);
                       else if (workShown) split(true);
@@ -934,12 +917,10 @@ export default function App({ connection, setConnection }: { connection: Connect
                     return ok;
                   }}
                   onRetry={async (tools, model) => {
-                    const work = await sharing.workFor(model);
-                    if (work) void redo(() => client.retryChat(session, tools, model, inPanel?.slug, work));
+                    void redo(() => client.retryChat(session, tools, model, inPanel?.slug, work.workFor(model)));
                   }}
                   onEdit={async (id, text, tools) => {
-                    const work = await sharing.workFor();
-                    return work ? redo(() => client.editChat(session, id, text, tools, inPanel?.slug, work)) : false;
+                    return redo(() => client.editChat(session, id, text, tools, inPanel?.slug, work.workFor()));
                   }}
                   switching={switching}
                   onModel={async (model) => {
@@ -954,7 +935,6 @@ export default function App({ connection, setConnection }: { connection: Connect
                     }
                   }}
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
-                  onCancelJob={todayActions.cancelJob}
                   onResolveApproval={resolveApproval}
                   onNewChat={() => void newChat(folder)}
                   onLibrary={() => nav.folder('')}
@@ -974,13 +954,10 @@ export default function App({ connection, setConnection }: { connection: Connect
           )}
 
           {tab === 'folder' && <FolderPage nav={nav} open={openFile} save={saveFolder} />}
-          {tab === 'today' && <TodayView offline={offline} state={state} actions={todayActions} approvalBusy={approvalBusy} />}
+          {tab === 'today' && <TodayView offline={offline} state={state} onResolve={resolveApproval} approvalBusy={approvalBusy} />}
 
           {tab === 'ongoing' && (
-            <OngoingView
-              onRunWorker={(worker, prompt, workDir) => attempt(() => client.runWorker(worker, prompt, workDir), `Started ${worker}`)}
-              onCancelJob={todayActions.cancelJob}
-            />
+            <OngoingView />
           )}
 
           {tab === 'tasks' && <Agenda />}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestOptionalSuggestions(t *testing.T) {
 	}
 	preference := Suggestion{Kind: "memory", Text: "Prefers rail travel"}
 	s := offer(preference)
-	if s == nil || strings.Contains(e.Memory.PromptContext(), s.Text) {
+	if s == nil || strings.Contains(aboutMe(t, e), s.Text) {
 		t.Fatal("missing or automatically saved", s)
 	}
 	if err := e.ResolveSuggestion(ctx, MainSession, s.ID, "", false); err != nil {
@@ -143,20 +144,22 @@ func TestOptionalSuggestions(t *testing.T) {
 	if err := e.ResolveSuggestion(ctx, MainSession, s.ID, "Prefers window seats", true); err != nil {
 		t.Fatal(err)
 	}
-	if body := e.Memory.PromptContext(); !strings.Contains(body, "window seats") || strings.Contains(body, "aisle seats") {
+	if body := aboutMe(t, e); !strings.Contains(body, "window seats") || strings.Contains(body, "aisle seats") {
 		t.Fatal(body)
 	}
 	s = offer(Suggestion{Kind: "note", Title: "Travel plan", Project: "Travel", Text: "Decided to travel by rail."})
 	if s == nil {
 		t.Fatal("missing note suggestion")
 	}
-	if notes, _ := e.Notebook.List(); len(notes) != 0 {
+	// About me is the only note so far.
+	if notes, _ := e.Notebook.List(); len(notes) != 1 {
 		t.Fatal("saved without approval")
 	}
 	if err := e.ResolveSuggestion(ctx, MainSession, s.ID, s.Text, true); err != nil {
 		t.Fatal(err)
 	}
 	notes, _ := e.Notebook.List()
+	notes = slices.DeleteFunc(notes, func(n notebook.Note) bool { return n.ID == e.Memory.ID() })
 	if len(notes) != 1 || notes[0].Access != "general" || notes[0].Project != "" {
 		t.Fatal(notes)
 	}

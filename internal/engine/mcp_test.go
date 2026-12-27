@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/agents/agentstest"
+	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/localfile"
 	"github.com/lukemuz/luft"
@@ -193,83 +195,21 @@ func TestSkillGuidance(t *testing.T) {
 	}
 }
 
-func TestPreferredWorkerReadsAlwaysRequireApproval(t *testing.T) {
+func TestAgentsUseConnectedServices(t *testing.T) {
+	log := agentstest.Install(t)
 	e := newTestEngine(t)
 	catalog, _ := setupMCP(t, e)
 	read, write := catalog.Tools[0], catalog.Tools[1]
-	var calls atomic.Int32
-	dispatched := make(chan string, 1)
-	e.Workers.SetRunner(func(_ context.Context, _ string, args []string, _ string, _ func(string)) (string, error) {
-		calls.Add(1)
-		dispatched <- strings.Join(args, " ")
-		return "finished", nil
-	}, func(bin string) (string, error) { return "/test/" + bin, nil })
-	s, err := e.Settings.Update(func(c *config.Settings) {
-		c.PreferredWorker = "claude"
-		w := c.Workers["claude"]
-		w.Enabled = true
-		w.ShareReads = true
-		w.RequireApproval = false
-		c.Workers["claude"] = w
-	})
-	if err != nil {
+	useAgents(t, e, true)
+	agentChat(t, e, MainSession, "claude")
+	stop := answer(t, e, func(approvals.Item) approvals.Decision { return approvals.Decision{} })
+	if _, err := e.SendMessage(t.Context(), MainSession, "tool "+write.ID+" {}", read.ID, write.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(e.chatPrompt(), "Proactively use delegate_claude") {
-		t.Fatal("missing preference")
+	if asked := stop(); len(asked) != 1 {
+		t.Fatal("a change needs approval", asked)
 	}
-	dispatch := e.buildChatToolset(MainSession, s, read, write).Dispatch()
-	run := func(id string) error {
-		data, _ := json.Marshal(map[string]any{"prompt": "compare items", "mcp": []string{id}})
-		_, err := dispatch["delegate_claude"](t.Context(), data)
-		return err
+	if run := agentstest.Last(t, log, "claude"); !slices.Contains(run.Tools, read.ID) || !slices.Contains(run.Tools, write.ID) {
+		t.Fatal(run.Tools)
 	}
-	if run(write.ID) == nil || run("not granted") == nil {
-		t.Fatal("ungranted tool enabled")
-	}
-	done := make(chan error, 1)
-	decide := func(approve bool) {
-		t.Helper()
-		go func() { done <- run(read.ID) }()
-		for until := time.Now().Add(time.Second); time.Now().Before(until) && len(e.Approvals.ListPending()) == 0; {
-			time.Sleep(time.Millisecond)
-		}
-		pending := e.Approvals.ListPending()
-		if len(pending) != 1 || !strings.Contains(pending[0].Title, read.Label()) {
-			t.Fatal(pending)
-		}
-		var edit *string
-		if approve {
-			prompt := "edited brief"
-			edit = &prompt
-		}
-		if _, err = e.Approvals.ResolveEdit(pending[0].ID, approve, edit); err != nil {
-			t.Fatal(err)
-		}
-	}
-	decide(false)
-	if err = <-done; err != nil || calls.Load() != 0 {
-		t.Fatal("denied job dispatched", err)
-	}
-	decide(true)
-	if err = <-done; err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case args := <-dispatched:
-		if !strings.Contains(args, "breeze MCP server") || !strings.Contains(args, "edited brief") || strings.Contains(args, "compare items") || calls.Load() != 1 {
-			t.Fatal(args)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("approved job never started")
-	}
-	// The completion callback writes a report to the session.
-	for until := time.Now().Add(time.Second); time.Now().Before(until); {
-		history, _, _, _ := e.Messages(t.Context(), MainSession)
-		if strings.Contains(fmt.Sprint(history), "finished") {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("no worker report in Chat")
 }

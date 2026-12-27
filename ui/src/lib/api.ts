@@ -10,17 +10,14 @@ export interface AttachmentInput {
   data: string;
 }
 
+/** What is on screen when a message is sent. */
 export interface Work {
-  agent_workspace?: boolean;
-  agent_auto?: boolean;
   diff?: boolean;
-  references: Record<string, string>;
   folder: string;
   note?: string;
   file?: string;
   revision?: string;
   destination: ModelChoice;
-  shared?: boolean;
 }
 export interface Preview {
   diff?: string;
@@ -41,6 +38,9 @@ export interface ChatThread {
   unread?: boolean;
   /** Something here waits for approval. */
   asking?: boolean;
+  /** The chat that started this one as a background task. */
+  parent?: string;
+  running?: boolean;
   follow?: ChatFollow;
 }
 
@@ -138,7 +138,7 @@ export interface MessageVersions {
 
 export interface SavedChange {
   id: string;
-  kind: 'note' | 'artifact';
+  kind: 'note' | 'artifact' | 'file';
   action: string;
   target: string;
   title: string;
@@ -162,6 +162,10 @@ export interface ChatMessage {
   tool_name?: string;
   target?: string;
   tool_error?: boolean;
+  /** Another chat wrote this message to start a background task. */
+  brief?: boolean;
+  /** This step has a diff or output to open. */
+  detail?: boolean;
   created_at?: string;
 }
 
@@ -190,7 +194,7 @@ export interface ApprovalItem {
 
 export interface InboxItem {
   id: string;
-  kind: 'job' | 'notice' | string;
+  kind: string;
   title: string;
   body: string;
   created_at: string;
@@ -198,7 +202,6 @@ export interface InboxItem {
 }
 
 export interface Project {
-  agent_workspace?: boolean;
   parent?: string;
   subdir?: string;
   closed?: boolean;
@@ -322,44 +325,15 @@ export interface ChatGPTState {
   problem?: string;
 }
 
-export interface WorkerInfo {
-  chat_model?: string;
-  chat?: boolean;
-  share_reads?: boolean;
+export interface Agent {
   id: string;
   name: string;
-  binary: string;
-  installed: boolean;
-  binary_path?: string;
-  enabled: boolean;
-  mode: 'read-only' | 'plan' | 'accept-edits' | string;
-  require_approval: boolean;
-  /** Effective time limit for one job, in minutes. */
-  timeout_minutes: number;
-  description: string;
 }
 
-export interface JobItem {
-  id: string;
-  worker: string;
-  mode: string;
-  prompt: string;
-  work_dir: string;
-  status: 'running' | 'done' | 'failed' | 'canceled';
-  last_log: string;
-  summary: string;
-  error: string;
-  logs: string[];
-  started_at: string;
-  finished_at: string;
-}
-
-export interface MemoryDoc {
-  key: string;
-  title: string;
-  content: string;
-  updated_at: string;
-  revision: string;
+/** What one step changed or printed. */
+export interface StepDetail {
+  diff?: string;
+  output?: string;
 }
 
 export interface ArtifactMeta {
@@ -386,14 +360,13 @@ export interface ArtifactFull extends ArtifactMeta {
 export interface PublicSettings {
   ai_briefing: boolean;
   provider: 'chatgpt' | 'openrouter' | 'local' | string;
-  preferred_worker?: string;
+  agents: Record<string, { on: boolean; model?: string }>;
   openrouter_model: string;
   favorite_models?: string[];
   has_openrouter_api_key: boolean;
   has_local_api_key: boolean;
   local_base_url: string;
   local_model: string;
-  workspace_root: string;
   companion_name: string;
   notify: {
     app_url: string;
@@ -434,9 +407,12 @@ export interface BreezeState {
   approvals: ApprovalItem[];
   pending_count: number;
   inbox: InboxItem[];
-  workers: WorkerInfo[];
-  jobs: JobItem[];
-  memory: MemoryDoc[];
+  /** Coding agents installed on the computer that runs Breeze. */
+  agents: Agent[];
+  /** This chat works in its folder without asking. */
+  chat_auto: boolean;
+  /** The note about the user. Empty while there is none. */
+  about_me: string;
   artifacts: ArtifactMeta[];
   settings: PublicSettings;
   server_time: string;
@@ -450,7 +426,6 @@ export interface WireEvent {
     | 'tool_start'
     | 'tool_end'
     | 'approval'
-    | 'job'
     | 'artifact_updated'
     | 'notes_changed'
     | 'state_changed'
@@ -600,6 +575,13 @@ export class BreezeClient {
   follow(session: string, action: FollowAction): Promise<{ ok: boolean }> {
     return this.post('/api/chat/follow', { session_id: session, action });
   }
+  /** Lets a chat work in its folder without asking, or makes it ask again. */
+  setAuto(session_id: string, auto: boolean): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/access', { session_id, auto });
+  }
+  stepDetail(session: string, id: string): Promise<StepDetail> {
+    return this.request(`/api/chat/activity/${encodeURIComponent(id)}?session=${encodeURIComponent(session)}`);
+  }
   undoSave(session: string, id: string): Promise<{ ok: boolean }> {
     return this.post('/api/chat/undo', { session_id: session, id });
   }
@@ -729,26 +711,8 @@ export class BreezeClient {
   toggleTask(n: Pick<Note, 'id' | 'revision'>, line: number, done: boolean): Promise<Note> {
     return this.post('/api/notes/' + encodeURIComponent(n.id) + '/task', { revision: n.revision, line, done });
   }
-  // Workers
-  runWorker(worker: string, prompt: string, workDir = ''): Promise<{ ok: boolean }> {
-    return this.post('/api/workers/run', { worker, prompt, work_dir: workDir });
-  }
-  cancelJob(id: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/jobs/${encodeURIComponent(id)}/cancel`);
-  }
-
-  // Memory
-  getMemory(key: string): Promise<MemoryDoc> {
-    return this.request(`/api/memory/${encodeURIComponent(key)}`);
-  }
-  saveMemory(key: string, content: string, revision: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/memory/${encodeURIComponent(key)}`, { content, revision });
-  }
-  memoryChanges(key: string): Promise<MemoryChange[]> {
-    return this.request(`/api/memory/${encodeURIComponent(key)}/changes`);
-  }
-  undoMemory(key: string, id: string): Promise<{ ok: boolean }> {
-    return this.post(`/api/memory/${encodeURIComponent(key)}/changes/${encodeURIComponent(id)}/undo`);
+  undoMemory(id: string): Promise<{ ok: boolean }> {
+    return this.post(`/api/memory/changes/${encodeURIComponent(id)}/undo`);
   }
 
   // Artifacts

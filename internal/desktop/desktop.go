@@ -114,8 +114,3 @@ func OpenDirectory(path string) error {
 	}
 	return openTarget(path)
 }
-
-func Workspace(home string) (string, error) {
-	dir := filepath.Join(home, "Breeze")
-	return dir, os.MkdirAll(dir, 0700)
-}
