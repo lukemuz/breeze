@@ -7,10 +7,10 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 ![A Breeze folder with a shared itinerary](docs/images/folder-desktop.png)
 
 - **One place to work.** Ask a quick question or start in a folder. Keep the chat with its documents, edit them by hand, and carry on from your phone. A desktop directory can stay where it is.
-- **Any model.** Use your ChatGPT plan, a model on OpenRouter, a local model or an installed agent. Switch in the middle of a chat, or ask another model the same question and compare.
-- **Chats that keep going.** Say “tell me when fares to Lisbon drop” and the chat checks back on its own. It writes when something matters and stays quiet otherwise.
+- **Any model, for anything.** Use your ChatGPT plan, a model on OpenRouter, a local model or an installed agent such as Claude Code. Each one can chat, work on your code and use your notes. Switch in the middle of a chat, or ask another model the same question and compare.
+- **Work in the background.** Say “tell me when fares to Lisbon drop” and the chat checks back on its own. Longer work gets a chat of its own and reports back.
 - **Artifacts.** Ask for a trip planner, a calculator or a small game. It opens beside the chat, and you change it by talking. Each one, with every version, is a plain HTML file that you own.
-- **Memory you can read.** A short **About me** list follows you to every model. Decisions, lists and tasks go into Markdown notes. You choose which notes chats can use.
+- **Memory you can read.** Everything Breeze remembers is a Markdown note, including **About me**, which every chat reads. You choose which notes chats can use.
 - **Undo instead of asking.** Changes to your notes and artifacts happen right away and can be undone. Breeze asks before it acts in a connected service, such as adding a calendar event.
 - **Connections.** Search the web without any setup. Connect Gmail, Google Calendar, GitHub or your own MCP servers.
 
@@ -22,7 +22,7 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 | **Today** | A short briefing: what needs a decision, what is due and what changed. |
 | **Library** | Your folders, documents, tasks, artifacts and chats that keep going. |
 
-Try [working in a folder](docs/guide.md#folders), or read the [design and release checks](docs/workspaces.md).
+Try [working in a folder](docs/guide.md#folders).
 
 ## Install
 
@@ -54,10 +54,10 @@ Open **Settings → Model** and pick the default for new chats. The model name i
 | --- | --- |
 | **ChatGPT** | An eligible ChatGPT plan. Choose **Continue with ChatGPT** on the computer that runs Breeze. No API key. |
 | **OpenRouter** | An API key. Gives you Claude, Gemini and many other models, billed by use. |
-| **Claude Code or Antigravity** | Sign in to the installed CLI on the host. Enable it under **Installed agents** and use **/model** in chat. [How native chat works](docs/guide.md#claude-code-and-other-clis) |
+| **Claude Code, Codex or Antigravity** | Sign in to the installed CLI on the computer that runs Breeze, then turn it on under **Installed agents**. [How agents work](docs/guide.md#installed-agents) |
 | **Local** | An OpenAI-compatible server such as Ollama, llama.cpp or LM Studio. Enter its address without `/v1`, for example `http://127.0.0.1:11434`. |
 
-For Breeze tools and background work, choose a tool-capable model on ChatGPT, OpenRouter or Local. [More about models](docs/guide.md#choose-a-model), including handing long jobs to Claude Code or Codex.
+Choose a model that can use tools. [More about models](docs/guide.md#choose-a-model).
 
 ## On your phone
 
@@ -96,8 +96,7 @@ The host keeps Breeze data in `~/.breeze`. To back it up, stop Breeze and copy t
 | `chats.db` | Conversations and send receipts |
 | `projects.json` | Folder names and directory links |
 | `devices.json` | Paired devices and credential digests |
-| `notebook/` | Notes and tasks, as Markdown files |
-| `memory/profile.md` | About me |
+| `notebook/` | Notes and tasks, including About me, as Markdown files |
 | `artifacts/` | Artifacts as HTML files, with every version in `versions/` |
 | `settings.json` | Settings, with saved keys encrypted |
 | `token` | The key to your Breeze |
@@ -112,7 +111,7 @@ Worth knowing:
 - **Artifacts run in a sandbox** without access to your token or chats, and ask before they see your tasks or About me. One could still keep what you share with it, or lead its own frame to another site, so share only with artifacts you trust.
 - **Text from outside is treated with care.** If a reply read a web page, a file or a connected service, Breeze asks before changing About me or a note that every chat reads. See [what needs your OK](docs/guide.md#what-needs-your-ok).
 - **Chats that keep going follow the same rules.** They can read from the services you turned on while you are away, and wait for you before acting in one, unless you allowed that for the chat.
-- **Local tools have your permissions.** Custom MCP servers and CLI workers run as your user account. The built-in web reader refuses private network addresses.
+- **Local tools have your permissions.** Custom MCP servers and installed agents run as your user account. On Linux, commands from other models run in a sandbox, and Breeze asks before running one outside it. The built-in web reader refuses private network addresses.
 
 [Connections](docs/connectors.md) covers connected accounts and what each one can do.
 

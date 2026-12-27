@@ -47,7 +47,7 @@ node setup.mjs
 
 If you used a source ZIP, extract a fresh copy and run `node setup.mjs` there. If you moved the app elsewhere, replace that copy with the new one from `bin`. [Open Breeze](#open-breeze) as usual.
 
-Your [chats and settings](../README.md#your-data) live in `~/.breeze` in your home folder. The default desktop workspace is `~/Breeze`. Updating or deleting the app leaves both folders in place. To back up, quit Breeze and copy those folders and any linked directories.
+Your [chats and settings](../README.md#your-data) live in `~/.breeze` in your home folder. Updating or deleting the app leaves that folder in place. To back up, quit Breeze and copy it and any linked directories.
 
 ## Troubleshooting
 
