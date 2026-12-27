@@ -61,6 +61,8 @@ type ChatRequest struct {
 	wake *wakeRequest
 	// task is set when another chat wrote this message.
 	task bool
+	// waited are queued messages that this turn answers.
+	waited []chats.Queued
 }
 
 // wakeRequest is a turn Breeze starts itself, to continue in a chat.

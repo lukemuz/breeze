@@ -144,6 +144,12 @@ type Turn struct {
 	// Tools are Breeze's own, offered next to the agent's.
 	Tools []Tool
 
+	// More signals that the user sent something while the agent works. Next
+	// then returns it, once, for the agent to read. An agent that cannot be
+	// told ignores both.
+	More <-chan struct{}
+	Next func() (Message, bool, error)
+
 	// Approve answers the agent's permission requests.
 	Approve func(context.Context, Step) (bool, error)
 	// Delta receives text as it is written. Said receives each finished
@@ -155,6 +161,11 @@ type Turn struct {
 }
 
 type Image struct{ MediaType, Data string }
+
+type Message struct {
+	Text   string
+	Images []Image
+}
 
 // Step is one use of an agent's own tools. Names and arguments follow Claude
 // Code, whichever agent it was.

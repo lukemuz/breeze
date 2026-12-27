@@ -44,6 +44,7 @@ type claudeEvent struct {
 	Type, Subtype, Result string
 	Session               string `json:"session_id"`
 	Error                 bool   `json:"is_error"`
+	Replay                bool   `json:"isReplay"`
 	Parent                string `json:"parent_tool_use_id"`
 	Event                 struct {
 		Type  string
@@ -92,7 +93,7 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 		mode = "auto"
 	}
 	args := []string{
-		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages",
 		"--permission-mode", mode, "--permission-prompt-tool", "stdio",
 	}
 	allowed := "mcp__" + serverName
@@ -137,19 +138,41 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 		return "", err
 	}
 	defer p.done()
-	content := []object{{"type": "text", "text": t.Prompt}}
-	for _, img := range t.Images {
-		content = append(content, object{"type": "image", "source": object{"type": "base64", "media_type": img.MediaType, "data": img.Data}})
+	// Claude repeats each message when it reads it. One it did not get to
+	// before its reply ended gets a reply of its own.
+	unread := 0
+	tell := func(m Message) error {
+		unread++
+		content := []object{{"type": "text", "text": m.Text}}
+		for _, img := range m.Images {
+			content = append(content, object{"type": "image", "source": object{"type": "base64", "media_type": img.MediaType, "data": img.Data}})
+		}
+		return p.send(object{"type": "user", "message": object{"role": "user", "content": content}})
 	}
-	if err := p.send(object{"type": "user", "message": object{"role": "user", "content": content}}); err != nil {
+	if err := tell(Message{t.Prompt, t.Images}); err != nil {
 		return "", err
 	}
 	steps := map[string]Step{}
-	said := false
+	said, talking := false, false
 	for {
+		more := t.More
+		if talking {
+			more = nil // Let it finish the sentence.
+		}
 		var e claudeEvent
-		if err := p.next(&e); err != nil {
+		signaled, err := p.wait(&e, more)
+		if err != nil {
 			return "", err
+		}
+		if signaled {
+			m, ok, err := t.Next()
+			if err == nil && ok {
+				err = tell(m)
+			}
+			if err != nil {
+				return "", err
+			}
+			continue
 		}
 		if e.Parent != "" {
 			continue // Its helpers report to it, not to the user.
@@ -157,9 +180,15 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 		switch e.Type {
 		case "stream_event":
 			if e.Event.Type == "content_block_delta" && e.Event.Delta.Type == "text_delta" {
+				talking = true
 				t.Delta(e.Event.Delta.Text)
 			}
 		case "assistant", "user":
+			if e.Replay {
+				unread--
+				continue
+			}
+			talking = false
 			var blocks []claudeBlock
 			_ = json.Unmarshal(e.Message.Content, &blocks)
 			for _, b := range blocks {
@@ -205,7 +234,10 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 			if !said && strings.TrimSpace(e.Result) != "" {
 				t.Said(e.Result)
 			}
-			return e.Session, nil
+			if unread <= 0 {
+				return e.Session, nil
+			}
+			said, talking = false, false
 		}
 	}
 }

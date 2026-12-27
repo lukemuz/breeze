@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useRef } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
-export interface MenuItem {
+interface MenuItem {
   label: string;
   icon?: LucideIcon;
   onSelect?: () => void;

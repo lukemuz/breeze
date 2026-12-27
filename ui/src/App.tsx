@@ -200,7 +200,7 @@ export default function App({ connection, setConnection }: { connection: Connect
       if (msg.seq) lastSeq = msg.seq;
       // Streaming events belong to a chat session. Events for
       // other sessions are not ours to render.
-      const isChatEvent = ['token', 'tool_start', 'tool_end', 'turn_done', 'turn_error'].includes(msg.type);
+      const isChatEvent = ['token', 'tool_start', 'tool_end', 'turn_done', 'turn_error', 'delivered'].includes(msg.type);
       if (isChatEvent && msg.session_id !== session) return;
       switch (msg.type) {
         case 'connected':
@@ -224,6 +224,9 @@ export default function App({ connection, setConnection }: { connection: Connect
         case 'tool_end':
           setActivity('');
           if (msg.tool_name === 'start_task') refreshState();
+          break;
+        case 'delivered':
+          refreshState();
           break;
         case 'turn_done':
           // Keep the draft in place until the saved reply replaces it. Removing
@@ -394,10 +397,13 @@ export default function App({ connection, setConnection }: { connection: Connect
         attachments.map((a) => a.name),
       );
       if (!id) return false;
-      setBusy(true);
-      setBusySince(Date.now());
-      reply.set('');
-      setActivity('Thinking…');
+      // While Breeze works, a message only joins what is already on screen.
+      if (!busy) {
+        setBusy(true);
+        setBusySince(Date.now());
+        reply.set('');
+        setActivity('Thinking…');
+      }
       try {
         await client.sendChat(text, target, tools, attachments, artifact, id, work);
         drafts.finish(id, 'received');
@@ -408,7 +414,7 @@ export default function App({ connection, setConnection }: { connection: Connect
         const rejected = !!status && status >= 400 && status < 500;
         drafts.finish(id, rejected ? 'unsent' : 'unknown');
         if (rejected) showToast(errorMessage(err, 'Send failed'));
-        if (activeSession.current === target) {
+        if (activeSession.current === target && !busy) {
           setBusy(false);
           setBusySince(null);
           setActivity('');
@@ -418,7 +424,7 @@ export default function App({ connection, setConnection }: { connection: Connect
         return !rejected;
       }
     },
-    [client, refreshState, showToast, session, drafts, reply],
+    [client, refreshState, showToast, session, drafts, reply, busy],
   );
 
   // Retrying and editing both answer again from a message already in the chat.
@@ -896,6 +902,13 @@ export default function App({ connection, setConnection }: { connection: Connect
                     </>
                   }
                   messages={state?.session_id === session ? state.messages : []}
+                  waiting={state?.session_id === session ? (state.waiting ?? []) : []}
+                  onSendWaiting={() => void redo(() => client.sendWaiting(session))}
+                  onTakeBack={async (m) => {
+                    if (!(await attempt(() => client.takeBack(session, m.id)))) return;
+                    drafts.update({ text: [m.body, drafts.text.get()].filter(Boolean).join('\n') });
+                    if (m.attachments?.length) showToast('Attach the files again before sending.');
+                  }}
                   busy={busy}
                   reply={reply}
                   activity={state?.session_id === session ? activity : ''}

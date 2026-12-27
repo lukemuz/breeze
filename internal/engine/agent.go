@@ -48,15 +48,15 @@ func (e *Engine) agentDir(chat string) (string, error) {
 
 // agentFolders returns what an agent may open: the chat's own folder, or in a
 // general chat every linked one.
-func (e *Engine) agentFolders(folder string) []linkedFolder {
+func (e *Engine) agentFolders(session, folder string) []linkedFolder {
 	if folder == "" {
 		return e.linkedFolders()
 	}
-	root, err := e.FolderPath(folder, true)
+	f, err := e.workFolder(session, folder)
 	if err != nil {
 		return nil
 	}
-	return []linkedFolder{{folder, folder, root}}
+	return []linkedFolder{f}
 }
 
 // stopUnlinked ends agents that work in a folder the user just unlinked. They
@@ -80,7 +80,7 @@ func (e *Engine) stopUnlinked() {
 func (e *Engine) stillLinked(folders []linkedFolder) bool {
 	return !slices.ContainsFunc(folders, func(f linkedFolder) bool {
 		now, err := e.FolderPath(f.folder, true)
-		return err != nil || now != f.root
+		return err != nil || now != cmp.Or(f.project, f.root)
 	})
 }
 
@@ -98,10 +98,10 @@ This is a general chat. You can read these folders the user linked, but not chan
 
 // agentPrompt describes the chat's folder to an agent. It reads the project's
 // own instructions itself.
-func (e *Engine) agentPrompt(folder string, opened []linkedFolder) string {
+func (e *Engine) agentPrompt(session, folder string, opened []linkedFolder) string {
 	switch {
 	case folder != "" && len(opened) > 0:
-		return agentToolsPrompt + fmt.Sprintf(agentProjectPrompt, e.Projects.DisplayPath(folder))
+		return agentToolsPrompt + fmt.Sprintf(agentProjectPrompt, e.Projects.DisplayPath(folder)) + e.copyPrompt(session)
 	case folder == "" && len(opened) > 0:
 		places := map[string]string{}
 		for _, f := range opened {
@@ -171,10 +171,24 @@ func (l *agentLog) step(name string, input json.RawMessage, result string, faile
 func (l *agentLog) end() ([]luft.Message, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.all()
+}
+
+func (l *agentLog) all() ([]luft.Message, string) {
 	if l.text == "" {
 		return l.out, ""
 	}
 	return append(l.out, luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: l.text}}}), l.text
+}
+
+// take returns everything so far and starts over.
+func (l *agentLog) take() ([]luft.Message, map[string]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out, _ := l.all()
+	surfaces := l.surfaces
+	l.text, l.out, l.surfaces = "", nil, map[string]string{}
+	return out, surfaces
 }
 
 // agentTurn is what an agent needs to answer in a chat.
@@ -189,7 +203,7 @@ type agentTurn struct {
 	tools        luft.Toolset
 }
 
-func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, req ChatRequest, history []luft.Message, a agentTurn, log *agentLog, stream func(luft.ContentBlock)) (*chats.NativeSession, error) {
+func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, req ChatRequest, history []luft.Message, a agentTurn, log *agentLog, stream func(luft.ContentBlock), deliver func([]chats.Queued) error) (*chats.NativeSession, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(e.context(), cancel)
@@ -233,19 +247,12 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 	}
 	prompt.WriteString(a.now)
 	prompt.WriteString("\nIt is " + time.Now().Format("Monday 2 January 2006 15:04 MST") + ". Current user message:\n")
-	var images []agents.Image
-	for _, b := range history[len(history)-1].Content {
-		if b.Type == luft.TypeImage {
-			kind, data, ok := strings.Cut(strings.TrimPrefix(b.Source, "data:"), ";base64,")
-			if !ok {
-				return nil, errors.New("this image cannot be shared with an installed agent. Attach it again")
-			}
-			images = append(images, agents.Image{MediaType: cmp.Or(b.MediaType, kind), Data: data})
-			continue
-		}
-		prompt.WriteString(b.Text)
-		prompt.WriteByte('\n')
+	current, err := agentMessage(history[len(history)-1])
+	if err != nil {
+		return nil, err
 	}
+	prompt.WriteString(current.Text)
+	images := current.Images
 	if prompt.Len() > 512<<10 {
 		return nil, errors.New("this chat is too large for the installed agent. Share a smaller selection")
 	}
@@ -299,6 +306,22 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 		Approve: func(ctx context.Context, s agents.Step) (bool, error) {
 			return e.approveStep(ctx, base.ID, a, s)
 		},
+		More: turn.more,
+		Next: func() (agents.Message, bool, error) {
+			waiting := e.waiting(ctx, turn, base.ID)
+			if len(waiting) == 0 {
+				return agents.Message{}, false, nil
+			}
+			m, err := agentMessage(joined(waiting))
+			if err != nil {
+				return m, false, nil // It is answered next.
+			}
+			err = deliver(waiting)
+			if errors.Is(err, chats.ErrQueued) {
+				return m, false, nil
+			}
+			return m, err == nil, err
+		},
 		Delta: func(text string) { stream(luft.ContentBlock{Type: luft.TypeText, Text: text}) },
 		Said: func(text string) {
 			log.say(text)
@@ -321,6 +344,23 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 		return nil, err
 	}
 	return &chats.NativeSession{ID: id, Scope: scope}, nil
+}
+
+// agentMessage is a message the way agents take it.
+func agentMessage(msg luft.Message) (agents.Message, error) {
+	var m agents.Message
+	for _, b := range msg.Content {
+		if b.Type == luft.TypeImage {
+			kind, data, ok := strings.Cut(strings.TrimPrefix(b.Source, "data:"), ";base64,")
+			if !ok {
+				return m, errors.New("this image cannot be shared with an installed agent. Attach it again")
+			}
+			m.Images = append(m.Images, agents.Image{MediaType: cmp.Or(b.MediaType, kind), Data: data})
+			continue
+		}
+		m.Text += b.Text + "\n"
+	}
+	return m, nil
 }
 
 // changesThings reports whether one of an agent's own tools may have done
@@ -347,6 +387,13 @@ func (e *Engine) approveStep(ctx context.Context, session string, a agentTurn, s
 	case "Edit", "MultiEdit", "Write", "NotebookEdit":
 		if !a.write {
 			return false, nil
+		}
+		// The user reviews a separate copy before it reaches the project.
+		if f := a.folder[0]; f.project != "" && !slices.ContainsFunc(strings.Split(args.file(), ", "), func(path string) bool {
+			_, err := inFolder(f.root, path)
+			return err != nil || path == ""
+		}) {
+			return true, nil
 		}
 		access, title, text = editAccess, a.agent.Name+" wants to change "+oneLine(shortPath(args.file()), 160), d.Diff
 	case "Bash":

@@ -5,7 +5,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -13,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lukemuz/breeze/internal/agenda"
 	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/briefing"
@@ -89,7 +87,6 @@ type WireEvent struct {
 
 // Engine ties together all subsystems.
 type Engine struct {
-	Agenda      *agenda.Store
 	Projects    *projects.Store
 	ChatGPT     *chatgpt.Manager
 	Connections *connectors.Manager
@@ -127,6 +124,8 @@ type Engine struct {
 
 	// sessionMu serializes changes to what a chat contains.
 	sessionMu sync.Mutex
+	// gitMu serializes commits, and making and merging separate copies.
+	gitMu sync.Mutex
 
 	ctx       context.Context
 	following sync.WaitGroup
@@ -153,7 +152,6 @@ func New(dataDir string) (*Engine, error) {
 
 	e := &Engine{
 		turns:        make(map[string]*chatTurn),
-		Agenda:       &agenda.Store{Dir: dataDir},
 		Projects:     projects.Open(dataDir),
 		ChatGPT:      chatgpt.New(dataDir),
 		Connections:  connectors.NewManager(dataDir),
@@ -200,12 +198,6 @@ func New(dataDir string) (*Engine, error) {
 	e.notify = e.Notify.Send
 	if e.Chats, err = chats.Open(filepath.Join(dataDir, "chats.db"), describeMessage); err != nil {
 		return nil, err
-	}
-	if err := e.importSessions(context.Background()); err != nil {
-		return nil, fmt.Errorf("import chats: %w", err)
-	}
-	if err := e.importGoals(context.Background()); err != nil {
-		return nil, fmt.Errorf("import goals: %w", err)
 	}
 	return e, nil
 }

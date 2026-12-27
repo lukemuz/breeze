@@ -66,7 +66,17 @@ type Task struct {
 	Parent string `json:"parent"`
 	// Running is set until the result was reported.
 	Running bool `json:"running,omitempty"`
+	// Copy is the commit that a separate copy of the project started from.
+	// It is empty while the task works in the project itself.
+	Copy string `json:"copy,omitempty"`
+	// Ended says what the user did with the copy.
+	Ended string `json:"ended,omitempty"`
 }
+
+const (
+	CopyBrought   = "brought"
+	CopyDiscarded = "discarded"
+)
 
 // Follow is something Breeze keeps doing in a chat on its own.
 type Follow struct {
@@ -127,6 +137,8 @@ type Message struct {
 	Details
 	// Text is what a person sees, without files or tool data.
 	Text string
+	// Waited lists the queued messages this one delivers.
+	Waited []string
 }
 
 // NativeSession belongs to exactly one assistant answer. It is consumed
@@ -168,15 +180,12 @@ type Saved struct {
 	Undone bool   `json:"undone,omitempty"`
 }
 
-// Suggestion is an optional save offered under a reply.
+// Suggestion offers to remember something, under a reply. Kind is always
+// "memory". Older chats may hold other kinds, which are no longer shown.
 type Suggestion struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
-	Title    string `json:"title,omitempty"`
-	Project  string `json:"project,omitempty"`
-	NoteID   string `json:"note_id,omitempty"`
 	Replaces string `json:"replaces,omitempty"`
-	Revision string `json:"revision,omitempty"`
 	Text     string `json:"text"`
 }
 
@@ -213,6 +222,13 @@ CREATE TABLE IF NOT EXISTS messages (
 	details TEXT NOT NULL,
 	text TEXT NOT NULL,
 	name TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS queue (
+	seq INTEGER PRIMARY KEY,
+	id TEXT NOT NULL UNIQUE,
+	chat TEXT NOT NULL REFERENCES chats(id) ON UPDATE CASCADE ON DELETE CASCADE,
+	at TEXT NOT NULL,
+	content TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS messages_parent ON messages(chat, parent, seq);
 CREATE TABLE IF NOT EXISTS display_content (
@@ -508,6 +524,11 @@ func (s *Store) Append(ctx context.Context, chat, parent, from string, msgs ...M
 					return ErrDelivery
 				}
 			}
+			for _, id := range m.Waited {
+				if err := takeQueued(ctx, q, chat, id); err != nil {
+					return err
+				}
+			}
 			m.Parent, parent = parent, m.ID
 			if err := s.insert(ctx, q, chat, m); err != nil {
 				return err
@@ -682,45 +703,4 @@ func (s *Store) lines(ctx context.Context, head string) ([]Line, error) {
 		out = append(out, l)
 	}
 	return out, rows.Err()
-}
-
-// Imported is a chat from the old one-file-per-chat format. Messages name
-// their own parents, and Head ends the version to show.
-type Imported struct {
-	Chat
-	Messages []Message
-}
-
-// Import adds chats in one step. The database remembers that it is done, so a
-// second call does nothing.
-func (s *Store) Import(ctx context.Context, all []Imported) error {
-	return s.tx(ctx, func(q queryer) error {
-		done, err := imported(ctx, q)
-		if err != nil || done {
-			return err
-		}
-		for _, c := range all {
-			if err := create(ctx, q, c.Chat); err != nil {
-				return err
-			}
-			for i := range c.Messages {
-				if err := s.insert(ctx, q, c.ID, &c.Messages[i]); err != nil {
-					return err
-				}
-			}
-			if err := show(ctx, q, c.ID, c.Head, time.Time{}); err != nil {
-				return err
-			}
-		}
-		_, err = q.ExecContext(ctx, "PRAGMA user_version = 1")
-		return err
-	})
-}
-
-func (s *Store) Imported(ctx context.Context) (bool, error) { return imported(ctx, s.db) }
-
-func imported(ctx context.Context, q queryer) (bool, error) {
-	var v int
-	err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v)
-	return v > 0, err
 }

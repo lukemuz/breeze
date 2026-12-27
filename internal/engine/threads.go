@@ -34,9 +34,11 @@ type Thread struct {
 	// Asking is set while something here waits for the user's approval.
 	Asking bool `json:"asking,omitempty"`
 	// Parent is the chat that started this one as a background task.
-	Parent  string      `json:"parent,omitempty"`
-	Running bool        `json:"running,omitempty"`
-	Follow  *ChatFollow `json:"follow,omitempty"`
+	Parent  string `json:"parent,omitempty"`
+	Running bool   `json:"running,omitempty"`
+	// Copy is set while the task works in a separate copy of the project.
+	Copy   bool        `json:"copy,omitempty"`
+	Follow *ChatFollow `json:"follow,omitempty"`
 }
 
 type Archive struct {
@@ -115,7 +117,7 @@ func (e *Engine) thread(c chats.Chat) Thread {
 		t.Title = "New chat"
 	}
 	if c.Task != nil {
-		t.Parent, t.Running = c.Task.Parent, c.Task.Running
+		t.Parent, t.Running, t.Copy = c.Task.Parent, c.Task.Running, c.Task.Copy != ""
 	}
 	if !c.Updated.IsZero() {
 		t.UpdatedAt = c.Updated.Format(time.RFC3339Nano)
@@ -232,6 +234,9 @@ func (e *Engine) DeleteThread(ctx context.Context, id, head string) error {
 	}
 	if err := e.Chats.Delete(ctx, id, id == MainSession); err != nil {
 		return err
+	}
+	if c.Task != nil && c.Task.Copy != "" {
+		e.removeCopy(ctx, c)
 	}
 	e.publish(WireEvent{Type: "state_changed", SessionID: id})
 	return nil

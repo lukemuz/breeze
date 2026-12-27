@@ -16,3 +16,13 @@ test('live replies reconcile overlapping snapshots and deltas within a session',
   assert.deepEqual(seen, ['Hi 🌱', 'Hi 🌱!', 'Hi 🌱!ok']);
   assert.equal(reply.get(), '');
 });
+
+test('a new part of the reply replaces the one before it', () => {
+  const reply = createReply();
+  reply.append('Look', 4);
+  reply.append('ing.', 8);
+  // Breeze read a message sent meanwhile, so positions start again.
+  reply.append('Blue', 4);
+  reply.append(' then.', 10);
+  assert.equal(reply.get(), 'Blue then.');
+});

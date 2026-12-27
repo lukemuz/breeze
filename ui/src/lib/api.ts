@@ -41,7 +41,26 @@ export interface ChatThread {
   /** The chat that started this one as a background task. */
   parent?: string;
   running?: boolean;
+  /** This task works in a separate copy of the project. */
+  copy?: boolean;
   follow?: ChatFollow;
+}
+
+/** What differs from the last commit, or from the start of a separate copy. */
+export interface ProjectChanges {
+  git: boolean;
+  branch?: string;
+  copy?: boolean;
+  files: FileChange[];
+  more?: number;
+}
+export interface FileChange {
+  path: string;
+  status: 'changed' | 'new' | 'deleted';
+  added: number;
+  removed: number;
+  diff?: string;
+  private?: boolean;
 }
 
 /** What Breeze keeps doing in a chat on its own. */
@@ -73,12 +92,9 @@ export interface NoteRef {
   title: string;
 }
 
+/** Something about the user that Breeze read elsewhere and may remember. */
 export interface SaveSuggestion {
   id: string;
-  kind: 'memory' | 'note';
-  title?: string;
-  project?: string;
-  note_id?: string;
   text: string;
 }
 
@@ -231,38 +247,8 @@ export type Note = {
   tasks: Task[];
   origin?: string;
 };
-export interface Grant {
-  mail: boolean;
-  drafts: boolean;
-  calendar: boolean;
-}
-export interface Mail {
-  thread: string;
-  set_aside?: boolean;
-  id: string;
-  subject: string;
-  from: string;
-  at: string;
-  text?: string;
-  promise?: boolean;
-}
-export interface Account {
-  key: string;
-  id: string;
-  address: string;
-  enabled: Grant;
-  available: Grant;
-  warning?: string;
-  checked?: string;
-  meetings: { all_day?: boolean; id: string; title: string; start: string; end?: string }[] | null;
-  messages: Mail[] | null;
-  follows: { message: string; title: string; due: string; reply?: string; correspondent: string }[] | null;
-}
 export interface BriefItem {
-  section?: 'agenda' | 'news' | 'needs' | 'health' | 'later';
-  all_day?: boolean;
-  message?: string;
-  account?: string;
+  section?: 'agenda' | 'news' | 'needs' | 'health';
   id: string;
   kind: string;
   title: string;
@@ -273,7 +259,6 @@ export interface BriefItem {
   revision?: string;
   line: number;
   due?: string;
-  source?: string;
   review?: string;
   until?: string;
 }
@@ -353,7 +338,7 @@ export interface ArtifactVersion {
   at: string;
 }
 
-export interface ArtifactFull extends ArtifactMeta {
+interface ArtifactFull extends ArtifactMeta {
   html: string;
 }
 
@@ -404,6 +389,8 @@ export interface BreezeState {
   chat_busy: boolean;
   live_draft: string;
   live_activity: string;
+  /** Sent while Breeze was working and not read yet. */
+  waiting?: ChatMessage[];
   approvals: ApprovalItem[];
   pending_count: number;
   inbox: InboxItem[];
@@ -422,6 +409,7 @@ export interface WireEvent {
   position?: number;
   type:
     | 'connected'
+    | 'delivered'
     | 'token'
     | 'tool_start'
     | 'tool_end'
@@ -538,6 +526,23 @@ export class BreezeClient {
   }
   models(agent?: string): Promise<{ models: ModelOption[]; problem?: string }> {
     return this.request('/api/models' + (agent ? '?' + new URLSearchParams({ agent }) : ''));
+  }
+  /** Sends what was left waiting when a reply stopped. */
+  sendWaiting(session: string): Promise<unknown> {
+    return this.post('/api/chat/waiting', { session_id: session });
+  }
+  takeBack(session: string, id: string): Promise<unknown> {
+    return this.post('/api/chat/waiting', { session_id: session, take_back: id });
+  }
+  changes(where: { folder: string } | { session: string }): Promise<ProjectChanges> {
+    return this.request('/api/changes?' + new URLSearchParams(where));
+  }
+  commit(folder: string, message: string, paths: string[]): Promise<{ commit: string }> {
+    return this.post('/api/changes/commit', { folder, message, paths });
+  }
+  /** Settles a task's separate copy. Conflicts mean that nothing happened yet. */
+  endCopy(session: string, action: 'bring' | 'combine' | 'discard'): Promise<{ conflicts?: string[] | null }> {
+    return this.post('/api/chat/copy', { session_id: session, action });
   }
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });
@@ -672,12 +677,6 @@ export class BreezeClient {
   }
   saveProject(p: Partial<Project>): Promise<Project> {
     return this.post('/api/projects', p);
-  }
-  accounts(key = '', id = ''): Promise<Account[]> {
-    return this.request('/api/accounts?' + new URLSearchParams({ account: key, message: id }));
-  }
-  account(key: string, action: string, data: Record<string, unknown> = {}) {
-    return this.post('/api/accounts', { ...data, key, action });
   }
   chatGPT(
     action: 'signin' | 'signout' | 'configure' | 'refresh' | 'cancel',

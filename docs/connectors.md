@@ -56,30 +56,6 @@ Breeze runs the tools in `read_only` without asking, even while you're away, so 
 
 If a tool's definition changes, choose **Refresh tools** and select it again. A call may take 45 seconds and return 12,000 bytes of text. A server can offer 256 tools, and a chat can use 32.
 
-## Local calendar and mail files
-
-If another program already syncs your calendar or mail to this computer, Breeze can show them in Today without any sign-in. Create `~/.breeze/accounts.json`, readable only by you:
-
-```json
-[
-  {
-    "id": "Personal",
-    "calendar": "/absolute/path/to/personal.ics",
-    "address": "you@example.org",
-    "maildir": "/absolute/path/to/Maildir",
-    "drafts": true
-  }
-]
-```
-
-Leave out `calendar`, or the three mail fields, if you don't need them. Then choose what to allow under **Settings → Local calendar and mail** and **Save access**.
-
-- **Calendar:** one iCalendar file up to 4 MB. Common repeating events work. Breeze warns about ones it can't read.
-- **Mail:** message headers from up to 1,000 files each in `new` and `cur`, and the text of plain messages. **Track reply** reminds you until the other person answers.
-- **Drafts:** a reply you approve is saved in the mailbox's `.Drafts` folder. Nothing is sent, though your sync program may upload it.
-
-To import a calendar file as tasks, or export a week of tasks, use **Library → Tasks → Week view**.
-
 ## Saving your OAuth apps
 
 Instead of choosing a file for each sign-in, you can put your OAuth apps in `~/.breeze/oauth-clients.json` with mode `0600`:

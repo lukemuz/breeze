@@ -25,6 +25,7 @@ import { useWorkspace } from '../lib/workspace';
 import { chatTitle } from '../lib/notes';
 import { errorMessage, relativeTime } from '../lib/format';
 import { inputClass, primaryButton, secondaryButton } from './Cards';
+import { Changes } from './Changes';
 import { Menu } from './Menu';
 import { Sheet } from './Sheet';
 
@@ -187,7 +188,7 @@ export function FolderTree({ nav, onNew }: { nav: FolderNav; onNew: () => void }
 }
 
 export type FileView = { path: string; folder: string; data: Preview };
-export function Directory({ nav, open }: { nav: FolderNav; open: (file: FileView) => void }) {
+function Directory({ nav, open }: { nav: FolderNav; open: (file: FileView) => void }) {
   const { client, notify } = useWorkspace();
   const folder = nav.current;
   const [working, setWorking] = useState(false);
@@ -352,6 +353,7 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
                 Open in file manager
               </button>
             )}
+            {p?.linked && <Changes key={p.name} folder={p.name} />}
           </div>
         )}
         {p?.linked && (

@@ -120,9 +120,9 @@ func (f *planFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		var stream string
 		switch i {
 		case 1:
-			items = []any{map[string]string{"type": "reasoning", "encrypted_content": "encrypted-step"}, funcCall("skill_read", `{"name":"briefing"}`)}
+			items = []any{map[string]string{"type": "reasoning", "encrypted_content": "encrypted-step"}, funcCall("briefing_read", `{}`)}
 		case 2:
-			if !strings.Contains(string(b), "encrypted-step") || !strings.Contains(string(b), "function_call_output") || !strings.Contains(string(b), "Lead with decisions") {
+			if !strings.Contains(string(b), "encrypted-step") || !strings.Contains(string(b), "function_call_output") || !strings.Contains(string(b), "as_of") {
 				f.t.Errorf("missing local tool result")
 			}
 			stream = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Ready.\"}\n\n"

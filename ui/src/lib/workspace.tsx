@@ -52,7 +52,7 @@ export function useNotebook(client: BreezeClient, notify: (text: string) => void
   return { notes, archived, problem, reload, save, toggle, daily, client, notify };
 }
 
-export interface Workspace extends ReturnType<typeof useNotebook> {
+interface Workspace extends ReturnType<typeof useNotebook> {
   state: BreezeState | null;
   folders: Project[];
   folderTitle: (name: string) => string;

@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lukemuz/breeze/internal/briefing"
+	"github.com/lukemuz/breeze/internal/chats"
+	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/luft"
 )
 
@@ -60,7 +63,7 @@ func (e *Engine) rememberBinding(session string) luft.ToolBinding {
 				if strings.TrimSpace(in.Text) == "" {
 					return "", errors.New("this reply used outside sources, so memory is locked. Ask the user to repeat the request in their next message")
 				}
-				if err := e.offer(ctx, session, Suggestion{Kind: "memory", Text: in.Text, Replaces: in.Replaces}); err != nil {
+				if err := e.offer(ctx, session, in.Text, in.Replaces); err != nil {
 					return "", err
 				}
 				return "Not saved yet. The user will see a button to confirm it. Finish your reply.", nil
@@ -81,16 +84,23 @@ func (e *Engine) rememberBinding(session string) luft.ToolBinding {
 	return luft.ToolBinding{Tool: t, Func: fn, Meta: luft.ToolMetadata{Source: "memory"}}
 }
 
-// offer prepares the one suggestion card a reply may carry.
-func (e *Engine) offer(ctx context.Context, session string, s Suggestion) error {
+type Suggestion = chats.Suggestion
+
+func fingerprint(s Suggestion) string {
+	return briefing.Key(s.Kind, "", strings.ToLower(strings.Join(strings.Fields(s.Text), " ")))
+}
+
+// offer prepares the one card a reply may carry, which asks the user whether
+// to remember something.
+func (e *Engine) offer(ctx context.Context, session, text, replaces string) error {
 	c, err := e.chat(ctx, session)
 	if err != nil {
 		return err
 	}
+	s := Suggestion{ID: rand.Text(), Kind: "memory", Text: strings.TrimSpace(text), Replaces: replaces}
 	if slices.Contains(c.Offered, fingerprint(s)) {
 		return errors.New("already suggested here. Do not repeat it")
 	}
-	s.ID, s.Text = rand.Text(), strings.TrimSpace(s.Text)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	turn := e.turns[session]
@@ -101,6 +111,55 @@ func (e *Engine) offer(ctx context.Context, session string, s Suggestion) error 
 		return errors.New("one suggestion is already offered. Finish your reply")
 	}
 	turn.suggestion = &s
+	return nil
+}
+
+// offered reports whether a card can still be accepted.
+func (e *Engine) offered(s *Suggestion) bool {
+	return s != nil && s.Kind == "memory" && !e.Memory.Known(s.Text) && (s.Replaces == "" || e.Memory.Known(s.Replaces))
+}
+
+// ResolveSuggestion saves or dismisses a card. Only the user can call it, and
+// what it replaces comes from the saved reply, never from the form.
+func (e *Engine) ResolveSuggestion(ctx context.Context, session, id, text string, save bool) error {
+	if id == "" {
+		return ErrSession
+	}
+	e.sessionMu.Lock()
+	defer e.sessionMu.Unlock()
+	c, err := e.chat(ctx, session)
+	if err != nil {
+		return err
+	}
+	path, err := e.Chats.Messages(ctx, c.Head)
+	if err != nil {
+		return err
+	}
+	at := slices.IndexFunc(path, func(m chats.Message) bool { return m.Suggestion != nil && m.Suggestion.ID == id })
+	if at < 0 {
+		return ErrSession
+	}
+	m, s := path[at], path[at].Suggestion
+	text = strings.TrimSpace(text)
+	if save && (text == "" || len(text) > 8192) {
+		return errors.New("enter a short sentence")
+	}
+	if save && !e.offered(s) {
+		return notebook.ErrConflict
+	}
+	// Take the card down first, so a second click cannot save twice.
+	m.Suggestion = nil
+	if err := e.Chats.SetDetails(ctx, m.ID, m.Details); err != nil {
+		return err
+	}
+	if save {
+		if _, err := e.Memory.Remember(text, s.Replaces); err != nil {
+			m.Suggestion = s
+			return errors.Join(err, e.Chats.SetDetails(context.WithoutCancel(ctx), m.ID, m.Details))
+		}
+		e.NotesChanged()
+	}
+	e.publish(WireEvent{Type: "state_changed", SessionID: c.ID})
 	return nil
 }
 

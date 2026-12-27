@@ -36,7 +36,10 @@ install-service: breezed ui
 	rm -rf "$(HOME)/.local/share/breeze/ui"
 	cp -r ui/dist "$(HOME)/.local/share/breeze/ui"
 	install -D -m 644 packaging/breezed.service "$(HOME)/.config/systemd/user/breezed.service"
-	@echo "Stop any other copy of breezed, then run systemctl --user daemon-reload and systemctl --user enable --now breezed.service"
+	@# A service starts without the shell's PATH, which is where agents are found.
+	install -d "$(HOME)/.config/systemd/user/breezed.service.d"
+	printf '[Service]\nEnvironment="PATH=%s"\n' "$$PATH" > "$(HOME)/.config/systemd/user/breezed.service.d/path.conf"
+	@echo "Stop any other copy of breezed, then run systemctl --user daemon-reload, systemctl --user enable breezed.service and systemctl --user restart breezed.service"
 
 vet:
 	gofmt -l cmd internal | (! grep .) || (echo "gofmt needed on the files above" && exit 1)

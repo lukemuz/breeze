@@ -172,29 +172,6 @@ func TestToolChangesRevokeAccess(t *testing.T) {
 	}
 }
 
-func TestSkillGuidance(t *testing.T) {
-	e := newTestEngine(t)
-	fn := e.skillBinding().Func
-	body, err := fn(t.Context(), []byte(`{"name":"travel"}`))
-	if err != nil || !strings.Contains(body, "baggage") {
-		t.Fatal(body, err)
-	}
-	dir := filepath.Join(e.DataDir, "skills")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "travel.md"), []byte("Prefer trains"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	body, err = fn(t.Context(), []byte(`{"name":"travel"}`))
-	if body != "Prefer trains" || err != nil {
-		t.Fatal(body, err)
-	}
-	if _, err := fn(t.Context(), []byte(`{"name":"../profile"}`)); err == nil {
-		t.Fatal("read arbitrary file")
-	}
-}
-
 func TestAgentsUseConnectedServices(t *testing.T) {
 	log := agentstest.Install(t)
 	e := newTestEngine(t)

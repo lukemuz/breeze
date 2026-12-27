@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { BriefItem, BriefingReport } from '../lib/api';
 import { AlertCircle, ChevronDown, RefreshCw } from 'lucide-react';
-import { briefingSections, clockTime, daySummary, greeting, nextMeeting, preview } from '../lib/today';
+import { briefingSections, clockTime, daySummary, greeting, preview } from '../lib/today';
 import { useWorkspace } from '../lib/workspace';
 import { dayLabel, errorMessage } from '../lib/format';
 import { secondaryButton } from './Cards';
 import { Select } from './Fields';
-import { Accounts } from './Accounts';
 import { Markdown } from './Markdown';
 const stamp = (v: string) => new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-function Entry({ it, day, reload, account }: { account: (item: BriefItem) => void; it: BriefItem; day: string; reload: () => void }) {
+function Entry({ it, day, reload }: { it: BriefItem; day: string; reload: () => void }) {
   const w = useWorkspace();
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -27,14 +26,11 @@ function Entry({ it, day, reload, account }: { account: (item: BriefItem) => voi
       reload();
     }
   };
-  const meeting = it.kind === 'meeting';
   const task = it.kind === 'task';
   const news = it.section === 'news';
   const needs = it.section === 'needs';
   const overdue = it.due && it.due < day;
-  const label = meeting ? (it.all_day ? 'All day' : clockTime(it.at))
-    : overdue ? 'Overdue' : it.kind === 'follow' ? 'Follow-up' : it.kind === 'possible' ? 'Possible promise'
-    : it.kind === 'failure' ? (needs ? 'Stopped' : 'Check failed') : needs ? 'Blocked' : '';
+  const label = overdue ? 'Overdue' : it.kind === 'failure' ? (needs ? 'Stopped' : 'Check failed') : needs ? 'Blocked' : '';
   const richText = news || needs;
   return (
     <article className="flex items-start gap-3 py-1">
@@ -50,7 +46,6 @@ function Entry({ it, day, reload, account }: { account: (item: BriefItem) => voi
       )}
       <details className="group/entry min-w-0 flex-1" onToggle={(e) => setExpanded(e.currentTarget.open)}>
         <summary className="flex cursor-pointer list-none items-start gap-2 py-3 hover:text-ink">
-          {meeting && <span className="w-20 shrink-0 pt-0.5 text-xs font-medium text-soft tabular-nums">{label}</span>}
           {news && <span className="mt-2 mr-1 size-1.5 shrink-0 rounded-full bg-news" />}
           <span className="min-w-0 flex-1 break-words">
             <span className="block text-sm font-medium leading-5">
@@ -58,34 +53,21 @@ function Entry({ it, day, reload, account }: { account: (item: BriefItem) => voi
             </span>
             {news && it.detail && <span className="mt-1 block text-xs text-dim group-open/entry:text-sm group-open/entry:text-ink">{it.title}</span>}
             {needs && it.detail && <span className="mt-1 line-clamp-2 text-sm leading-relaxed text-soft group-open/entry:hidden">{preview(it.detail)}</span>}
-            {it.section === 'later' && it.detail && <span className="mt-1 block text-xs text-dim">{it.detail}</span>}
             {it.until && <span className="block text-xs text-dim">Snoozed until {stamp(it.until)}</span>}
           </span>
-          {!meeting && label && <span className={'shrink-0 pt-0.5 text-xs ' + (overdue || needs ? 'text-accent' : 'text-dim')}>{label}</span>}
+          {label && <span className={'shrink-0 pt-0.5 text-xs ' + (overdue || needs ? 'text-accent' : 'text-dim')}>{label}</span>}
           <ChevronDown className="mt-0.5 size-4 shrink-0 text-faint group-open/entry:rotate-180" />
         </summary>
         <div className="space-y-3 pb-4 text-sm break-words text-soft">
-          {it.detail && it.section !== 'later' && (
+          {it.detail && (
             richText ? expanded && <Markdown content={it.detail} /> : <p className="whitespace-pre-wrap">{it.detail}</p>
           )}
           <p className="text-xs leading-relaxed text-dim">
-            {[
-              it.due ? 'Due ' + dayLabel(it.due) : !meeting && stamp(it.at),
-            ].filter(Boolean).join(' · ')}
+            {it.due ? 'Due ' + dayLabel(it.due) : stamp(it.at)}
           </p>
           <div className="flex flex-wrap items-center gap-3 text-xs link">
-            {it.account && <button onClick={() => account(it)}>Open account</button>}
-            {meeting && w.notes
-              .filter((n) => n.project && it.title.toLocaleLowerCase().includes(n.project.toLocaleLowerCase()))
-              .slice(0, 3)
-              .map((n) => (
-                <button key={n.id} onClick={() => w.openNote(n.id)}>Related · {n.title}</button>
-              ))}
             {it.note && <button onClick={() => w.openNote(it.note!)}>Open note</button>}
             {it.chat && <button onClick={() => w.openChat(it.chat!)}>Open chat</button>}
-            {it.source && /^https?:\/\//.test(it.source) && (
-              <a target="_blank" rel="noreferrer" className="max-w-56 truncate" href={it.source}>Source ↗</a>
-            )}
             {it.kind !== 'warning' && (it.review ? (
               <button className={secondaryButton} disabled={busy} onClick={() => void act('restore')}>Restore</button>
             ) : (
@@ -131,8 +113,8 @@ function More({ title, items, render, warning }: {
   );
 }
 
-function DailySummary({ report, fallback, meeting, reload }: {
-  report: BriefingReport; fallback: string; meeting: string; reload: () => void;
+function DailySummary({ report, fallback, reload }: {
+  report: BriefingReport; fallback: string; reload: () => void;
 }) {
   const { client, state } = useWorkspace();
   const [busy, setBusy] = useState(false);
@@ -170,7 +152,7 @@ function DailySummary({ report, fallback, meeting, reload }: {
   return (
     <div className="mt-3 space-y-2" aria-live="polite">
       <p className="text-[15px] leading-6 text-soft">
-        {summary?.text ? [summary.text, meeting].filter(Boolean).join(' ') : fallback}
+        {summary?.text || fallback}
       </p>
       {enabled && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
@@ -202,7 +184,6 @@ export function Briefing({ decisions, offline, children }: {
   decisions?: number; offline?: boolean; children?: React.ReactNode;
 } = {}) {
   const { client, state, notes } = useWorkspace();
-  const [account, setAccount] = useState<BriefItem>();
   const [report, setReport] = useState<BriefingReport>();
   const [problem, setProblem] = useState('');
   const [tick, setTick] = useState(0);
@@ -230,10 +211,10 @@ export function Briefing({ decisions, offline, children }: {
     };
   }, [client, state, tick, revision, reload]);
   const groups = briefingSections(report?.items ?? []);
-  const { needs, agenda, news, later, health, hidden } = groups;
+  const { needs, agenda, news, health, hidden } = groups;
   const inline = decisions === undefined;
   const render = (it: BriefItem) => (
-    <Entry account={setAccount} key={it.id} it={it} day={report!.day} reload={reload} />
+    <Entry key={it.id} it={it} day={report!.day} reload={reload} />
   );
   const now = report ? new Date(report.as_of) : new Date();
   const rows = 'divide-y divide-line';
@@ -253,8 +234,7 @@ export function Briefing({ decisions, offline, children }: {
           {!problem && !offline && report && (
             <DailySummary
               report={report}
-              fallback={daySummary(groups, decisions, report.day, report.as_of)}
-              meeting={nextMeeting(agenda, report.as_of)}
+              fallback={daySummary(groups, decisions, report.day)}
               reload={reload}
             />
           )}
@@ -288,22 +268,11 @@ export function Briefing({ decisions, offline, children }: {
       )}
       <div>
         <More title="Check issues" items={health} render={render} warning />
-        <More title="More from calendar and mail" items={later} render={render} />
         <More title="Snoozed and reviewed" items={hidden} render={render} />
         {report && !inline && !offline && !problem && (
           <p className="mt-3 text-xs text-faint">Updated {clockTime(report.as_of)}</p>
         )}
       </div>
-      {account && (
-        <div className="fixed inset-0 z-40 overflow-y-auto bg-scrim p-4" role="dialog" aria-label="Calendar and mail">
-          <div className="mx-auto max-w-2xl">
-            <button className={secondaryButton + ' mb-2'} onClick={() => { setAccount(undefined); reload(); }}>
-              Back to Today
-            </button>
-            <Accounts initial={account.account} message={account.message} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

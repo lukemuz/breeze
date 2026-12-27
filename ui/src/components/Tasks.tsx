@@ -15,6 +15,7 @@ function TaskStatus({ task }: { task: ChatThread }) {
         <Loader2 size={12} className="motion-safe:animate-spin" /> Working
       </span>
     );
+  if (task.copy) return <span className="shrink-0 text-xs text-accent">Changes to review</span>;
   return <span className="shrink-0 text-xs text-dim">Done · {relativeTime(task.updated_at)}</span>;
 }
 

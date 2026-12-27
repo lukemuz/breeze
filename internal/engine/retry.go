@@ -23,7 +23,7 @@ const jobReportMark = "[Background job report: "
 // retryable refuses to replay a turn that changed something. Repeating it
 // could create a second note or draft. Unknown tools count as changes.
 func retryable(replaced []chats.Message, tools luft.Toolset) error {
-	reads := map[string]bool{"web_fetch": true, "suggest_save": true, "skill_read": true, "remember": true, "follow_up": true, "stay_quiet": true}
+	reads := map[string]bool{"web_fetch": true, "skill_read": true, "remember": true, "follow_up": true, "stay_quiet": true}
 	for _, b := range tools.Bindings {
 		if b.Meta.ReadOnly {
 			reads[b.Tool.Name] = true

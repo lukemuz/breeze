@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lukemuz/breeze/internal/approvals"
+	"github.com/lukemuz/breeze/internal/chats"
+	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
 	"github.com/lukemuz/breeze/internal/shell"
 	"github.com/lukemuz/luft"
@@ -247,7 +251,7 @@ func TestProjectPermissions(t *testing.T) {
 
 func TestGeneralChatLooksThroughFolders(t *testing.T) {
 	e := newTestEngine(t)
-	linkedProject(t, e, map[string]string{"plan.txt": "Leave on Friday\n"})
+	root, _ := linkedProject(t, e, map[string]string{"plan.txt": "Leave on Friday\n"})
 	p := &scriptedProvider{turns: []luft.ProviderResponse{
 		call("list_directory", "a", map[string]string{}),
 		call("read_file", "b", map[string]string{"path": "Demo/plan.txt"}),
@@ -262,13 +266,85 @@ func TestGeneralChatLooksThroughFolders(t *testing.T) {
 	if !strings.Contains(got, "Linked folders: Demo") || !strings.Contains(got, "Leave on Friday") || !strings.Contains(got, "start the path with") {
 		t.Fatal(got)
 	}
-	for _, b := range e.fileBindings(MainSession, "") {
-		if !b.Meta.ReadOnly {
-			t.Fatal("a general chat can change files with", b.Tool.Name)
-		}
-	}
 	if !strings.Contains(p.systems[0], "linked: Demo") {
 		t.Fatal("the model does not know what is linked")
+	}
+	// It knows the other tools, but they only work in a chat in the folder.
+	if err := e.SetAuto(t.Context(), MainSession, true); err != nil {
+		t.Fatal(err)
+	}
+	plan := filepath.Join(root, "plan.txt")
+	refused := 0
+	for _, b := range e.fileBindings(MainSession, "") {
+		if b.Meta.ReadOnly {
+			continue
+		}
+		for _, path := range []string{"Demo/plan.txt", "plan.txt", plan} {
+			raw, _ := json.Marshal(map[string]any{"path": path, "content": "x", "command": "echo x > " + plan, "outside": true, "edits": []map[string]string{{"before": "Leave", "after": "x"}}})
+			if out, err := b.Func(t.Context(), raw); !errors.Is(err, errNoWork) {
+				t.Fatal("a general chat can change files with", b.Tool.Name, out, err)
+			}
+			refused++
+		}
+	}
+	if refused != 9 || len(e.Approvals.ListPending()) != 0 || contents(t, plan) != "Leave on Friday\n" {
+		t.Fatal("refused", refused)
+	}
+}
+
+// A model server reads what every chat starts with only once.
+func TestEveryChatStartsTheSame(t *testing.T) {
+	e, ctx := newTestEngine(t), t.Context()
+	_, project := linkedProject(t, e, map[string]string{"AGENTS.md": "Say PELICAN"})
+	if _, err := e.SaveFolder(projects.Project{Name: "Trip", Title: "Trip"}, true); err != nil {
+		t.Fatal(err)
+	}
+	trip, err := e.CreateInFolder(ctx, "Trip", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Notebook.Save(notebook.Note{Metadata: notebook.Metadata{Title: "Rule", Project: "Trip", Access: "always"}, Body: "No red-eye flights"}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := e.CreateInFolder(ctx, "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.changeChat(ctx, task.ID, func(c *chats.Chat) error { c.Task = &chats.Task{Parent: project}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	p := &replyProvider{}
+	e.SetCustomProvider(p)
+	start := ""
+	for chat, own := range map[string]string{MainSession: "linked: Demo", project: "PELICAN", trip.ID: "red-eye", task.ID: "background task itself"} {
+		for range 2 {
+			if _, err := e.SendMessage(ctx, chat, "Hello"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first, second := p.seen[len(p.seen)-2], p.seen[len(p.seen)-1]
+		tools, _ := json.Marshal(first.Tools)
+		if got := first.System + string(tools); start != "" && got != start {
+			t.Fatalf("this chat starts differently:\n%s\n\n%s", got, start)
+		} else {
+			start = got
+		}
+		// What belongs to this chat comes first and stays put.
+		text := luft.TextContent(first.Messages[0])
+		if !strings.HasPrefix(text, "<breeze>\n") || !strings.Contains(text, own) || !strings.HasSuffix(text, "Hello") {
+			t.Fatal(text)
+		}
+		if again := luft.TextContent(second.Messages[0]); again != text || luft.TextContent(second.Messages[2]) != "Hello" {
+			t.Fatal("the second message changed the first", again)
+		}
+		for _, m := range storedMessages(t, e, chat) {
+			if strings.Contains(luft.TextContent(m.Message), "<breeze>") {
+				t.Fatal("stored what only the model should see")
+			}
+		}
+	}
+	if _, err := e.startTask(ctx, task.ID, "demo", "More", "More", ModelChoice{}, false); err == nil {
+		t.Fatal("a task started a task")
 	}
 }
 

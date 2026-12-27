@@ -324,7 +324,7 @@ func TestBackgroundTasks(t *testing.T) {
 	if _, err := e.SendMessage(t.Context(), MainSession, "Tell me when it is all done"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.startTask(t.Context(), MainSession, "", "More", "Look around", cliChoice(e.Settings.Get(), "claude")); err != nil {
+	if _, err := e.startTask(t.Context(), MainSession, "", "More", "Look around", cliChoice(e.Settings.Get(), "claude"), false); err != nil {
 		t.Fatal(err)
 	}
 	e.Wait()
@@ -370,11 +370,11 @@ func TestTasksAreLimited(t *testing.T) {
 	e.mu.Unlock()
 	model := cliChoice(e.Settings.Get(), "claude")
 	for range maxTasks {
-		if _, err := e.startTask(ctx, MainSession, "", "Wait", "hang", model); err != nil {
+		if _, err := e.startTask(ctx, MainSession, "", "Wait", "hang", model, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.startTask(ctx, MainSession, "", "Wait", "hang", model); err == nil {
+	if _, err := e.startTask(ctx, MainSession, "", "Wait", "hang", model, false); err == nil {
 		t.Fatal("too many tasks")
 	}
 	cancel()
