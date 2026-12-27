@@ -133,6 +133,16 @@ export interface ModelOption extends ModelChoice {
   output_price?: number;
   images: boolean;
   created?: number;
+  /** How hard it can think, lowest first. "auto" leaves it to the agent. */
+  efforts?: string[];
+}
+
+/** One of an installed agent's own slash commands. */
+export interface AgentCommand {
+  name: string;
+  /** What can follow the name. */
+  hint?: string;
+  about: string;
 }
 
 export interface PushDevice {
@@ -419,7 +429,7 @@ export interface BreezeState {
   companion_name: string;
   session_id: string;
   threads?: ChatThread[];
-  chat_model?: ModelChoice & { default: boolean };
+  chat_model?: ModelChoice & { default: boolean; effort?: string };
   chat_notes?: NoteRef[];
   chat_follow?: ChatFollow;
   /** Connected tools that may act in this chat without asking. */
@@ -569,6 +579,14 @@ export class BreezeClient {
   }
   models(agent?: string): Promise<{ models: ModelOption[]; problem?: string }> {
     return this.request('/api/models' + (agent ? '?' + new URLSearchParams({ agent }) : ''));
+  }
+  /** Sets how hard the chat's model thinks. "auto" leaves it to the model. */
+  setChatEffort(session: string, effort: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/effort', { session_id: session, effort });
+  }
+  /** What the agent in this chat offers. It has no commands unless the chat works in a folder. */
+  agentCommands(session: string): Promise<{ commands: AgentCommand[]; efforts: string[] | null }> {
+    return this.request('/api/chat/commands?' + new URLSearchParams({ session }));
   }
   /** Sends what was left waiting when a reply stopped. */
   sendWaiting(session: string): Promise<unknown> {

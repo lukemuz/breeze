@@ -13,6 +13,8 @@ export function ModelSheet({
   title,
   current,
   agent,
+  effort,
+  onEffort,
   onPick,
   onReset,
 }: {
@@ -21,6 +23,9 @@ export function ModelSheet({
   title: string;
   current?: ModelChoice;
   agent?: string;
+  /** How hard the current model thinks, or nothing while it decides. */
+  effort?: string;
+  onEffort?: (level: string) => void;
   onPick: (m: ModelChoice) => void;
   onReset?: () => void;
 }) {
@@ -67,8 +72,28 @@ export function ModelSheet({
   };
   const groups = modelGroups(options ?? [], favorites, query);
   const paid = options?.some((o) => o.provider === 'openrouter');
+  const efforts = (onEffort && current && options?.find((o) => modelKey(o) === modelKey(current))?.efforts) || [];
   return (
     <Sheet open={open} title={title} onClose={onClose}>
+      {!!efforts.length && (
+        <div role="group" aria-label="Effort" className="mb-3 flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-xs font-medium text-dim">Effort</span>
+          {efforts.map((level) => (
+            <button
+              key={level}
+              type="button"
+              aria-pressed={level === (effort || 'auto')}
+              className={'min-h-9 rounded-lg px-2.5 text-sm ' + (level === (effort || 'auto') ? 'bg-primary/10 font-medium text-ink' : 'text-dim hover:bg-hover hover:text-ink')}
+              onClick={() => {
+                onClose();
+                onEffort!(level);
+              }}
+            >
+              {level}
+            </button>
+          ))}
+        </div>
+      )}
       <label className="flex items-center gap-2 rounded-xl border border-edge bg-well px-3 focus-within:border-primary/50">
         <Search size={15} className="shrink-0 text-faint" />
         <input

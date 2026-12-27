@@ -364,7 +364,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if cfg.Provider.IsCLI() {
 		var a agents.Agent
 		if a, err = e.agentFor(cfg.Provider); err == nil {
-			native = &agentTurn{agent: a, model: e.resolved(cfg)}
+			native = &agentTurn{agent: a, model: e.resolved(cfg), effort: stored.Effort.For(e.resolved(cfg))}
 		}
 	} else {
 		client, _, err = e.clientFor(cfg, recorder, chatReply, turn.wake)

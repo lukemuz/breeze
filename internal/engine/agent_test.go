@@ -207,6 +207,173 @@ func TestAgentsWorkInProjects(t *testing.T) {
 	}
 }
 
+func TestAgentCommands(t *testing.T) {
+	log := agentstest.Install(t)
+	for _, kind := range agentKinds {
+		t.Run(string(kind), func(t *testing.T) {
+			e := newTestEngine(t)
+			ctx := t.Context()
+			useAgents(t, e, true)
+			_, session := linkedProject(t, e, map[string]string{"a.txt": "old\n"})
+			agentChat(t, e, session, kind)
+			latest := func() agentstest.Run { return agentstest.Last(t, log, string(kind)) }
+			send := func(session, text string) agentstest.Run {
+				t.Helper()
+				if _, err := e.SendMessage(ctx, session, text); err != nil {
+					t.Fatal(err)
+				}
+				return latest()
+			}
+			last := func() string {
+				rows := said(t, e, session)
+				return rows[len(rows)-1]
+			}
+
+			if list, err := e.AgentCommands(ctx, session); err != nil || len(list) < 2 {
+				t.Fatal(list, err)
+			}
+			// A command goes without anything in front, next to what Breeze adds.
+			if run := send(session, "/check a.txt"); run.Command != "/check a.txt" || !strings.Contains(run.Prompt, "inside Breeze") || !strings.HasPrefix(last(), "assistant: Ran /check a.txt") {
+				t.Fatalf("%+v %s", run, last())
+			}
+			if run := send(session, "/compact"); run.Command != "/compact" || run.Resumed != "session-"+string(kind) || last() != "assistant: Compacted" {
+				t.Fatalf("%+v %s", run, last())
+			}
+			if run := send(session, "next"); run.Command != "" || run.Resumed != "session-"+string(kind) {
+				t.Fatalf("%+v", run)
+			}
+			// Anything else is a message, also while it works.
+			if run := send(session, "/clear"); run.Command != "" || !strings.Contains(run.Prompt, "Current user message:\n/clear") {
+				t.Fatalf("%+v", run)
+			}
+			idle := func() bool { return !e.SessionBusy(session) && len(e.Waiting(ctx, session)) == 0 }
+			if kind == config.ProviderClaudeCode {
+				while(t, e, session, "hear", "/reset", func([]ChatMessage) bool {
+					_, _, draft, _ := e.Messages(ctx, session)
+					return strings.Contains(draft, "Looking.")
+				})
+				eventually(t, "the reply", idle)
+				if !strings.Contains(last(), "Heard The user says:\n/reset") {
+					t.Fatal(last())
+				}
+			} else {
+				// These run a command once they are done.
+				while(t, e, session, "run something", "/check b.txt", func([]ChatMessage) bool { return len(e.Approvals.ListPending()) > 0 })
+				for _, a := range e.Approvals.ListPending() {
+					_, _ = e.Approvals.Resolve(a.ID, true)
+				}
+				eventually(t, "the reply", idle)
+				if latest().Command != "/check b.txt" || last() != "assistant: Ran /check b.txt" {
+					t.Fatal(latest(), last())
+				}
+			}
+
+			// Without a folder an agent only looks, so it has none.
+			agentChat(t, e, MainSession, kind)
+			if list, err := e.AgentCommands(ctx, MainSession); err != nil || list == nil || len(list) != 0 {
+				t.Fatal(list, err)
+			}
+			if run := send(MainSession, "/compact"); run.Command != "" {
+				t.Fatalf("%+v", run)
+			}
+		})
+	}
+}
+
+func TestChatEffort(t *testing.T) {
+	log := agentstest.Install(t)
+	for _, kind := range agentKinds {
+		t.Run(string(kind), func(t *testing.T) {
+			e := newTestEngine(t)
+			ctx := t.Context()
+			useAgents(t, e, true)
+			agentChat(t, e, MainSession, kind)
+			send := func(text string) agentstest.Run {
+				t.Helper()
+				if _, err := e.SendMessage(ctx, MainSession, text); err != nil {
+					t.Fatal(err)
+				}
+				return agentstest.Last(t, log, string(kind))
+			}
+			if run := send("one"); run.Effort != "" {
+				t.Fatalf("%+v", run)
+			}
+			if err := e.SetChatEffort(ctx, MainSession, "huge"); err == nil || !strings.Contains(err.Error(), "auto, low, high") {
+				t.Fatal(err)
+			}
+			// It holds for every reply, in the same session.
+			if err := e.SetChatEffort(ctx, MainSession, "high"); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if run := send("two"); run.Effort != "high" || run.Resumed == "" {
+					t.Fatalf("%+v", run)
+				}
+			}
+			if m := e.ChatModel(ctx, MainSession); m.Effort != "high" {
+				t.Fatalf("%+v", m)
+			}
+			// An agent's session remembers it, so going back needs another one.
+			if err := e.SetChatEffort(ctx, MainSession, "auto"); err != nil {
+				t.Fatal(err)
+			}
+			if run := send("three"); run.Effort != "" || run.Resumed != "" || !strings.Contains(run.Prompt, "two") {
+				t.Fatalf("%+v", run)
+			}
+			if run := send("four"); run.Resumed == "" {
+				t.Fatalf("%+v", run)
+			}
+			if kind == config.ProviderAntigravity {
+				// Most of its models have one level, so another is another model.
+				if err := e.SetChatEffort(ctx, MainSession, "low"); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.SetChatModel(ctx, MainSession, ModelChoice{Provider: kind, Model: "example-high"}); err != nil {
+					t.Fatal(err)
+				}
+				if m := e.ChatModel(ctx, MainSession); m.Effort != "high" {
+					t.Fatalf("%+v", m)
+				}
+				if err := e.SetChatEffort(ctx, MainSession, "auto"); err == nil {
+					t.Fatal("its level is fixed")
+				}
+				if err := e.SetChatEffort(ctx, MainSession, "low"); err != nil {
+					t.Fatal(err)
+				}
+				if m := e.ChatModel(ctx, MainSession); m.Model != "example-low" || m.Effort != "low" {
+					t.Fatalf("%+v", m)
+				}
+				if run := send("five"); run.Effort != "" || !slices.Contains(run.Args, "example-low") {
+					t.Fatalf("%+v", run)
+				}
+			}
+			if kind != config.ProviderClaudeCode {
+				return
+			}
+			// It goes along to another model that has the level, and no other.
+			effort := func(m ModelChoice) string {
+				t.Helper()
+				if err := e.SetChatModel(ctx, MainSession, m); err != nil {
+					t.Fatal(err)
+				}
+				return e.ChatModel(ctx, MainSession).Effort
+			}
+			if err := e.SetChatEffort(ctx, MainSession, "high"); err != nil {
+				t.Fatal(err)
+			}
+			if got := effort(ModelChoice{Provider: kind, Model: "sonnet"}); got != "high" {
+				t.Fatal(got)
+			}
+			if got := effort(ModelChoice{Provider: kind, Model: "opus"}); got != "" {
+				t.Fatal(got)
+			}
+			if got := effort(ModelChoice{Provider: config.ProviderCodex, Model: "gpt-large"}); got != "" {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
 func TestApproveForMeWithAgents(t *testing.T) {
 	log := agentstest.Install(t)
 	e := newTestEngine(t)

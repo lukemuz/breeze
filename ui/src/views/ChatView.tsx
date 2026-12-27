@@ -1,7 +1,7 @@
 import type { useDraft } from '../lib/useDraft';
 import { useWorkspace } from '../lib/workspace';
 import type { createReply } from '../lib/reply';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -17,7 +17,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { ApprovalItem, AttachmentInput, ChatMessage, Lasting, ModelChoice, NoteRef } from '../lib/api';
+import type { AgentCommand, ApprovalItem, AttachmentInput, ChatMessage, Lasting, ModelChoice, NoteRef } from '../lib/api';
 import { Access } from '../components/Access';
 import { ApprovalCard } from '../components/Cards';
 import { Steps } from '../components/Steps';
@@ -189,6 +189,7 @@ function ChatTranscript({ empty, sent, calm, children }: { empty: boolean; sent:
 }
 
 export function ChatView({
+  session,
   messages,
   waiting,
   onSendWaiting,
@@ -222,6 +223,7 @@ export function ChatView({
   onNotes,
   switching,
   onModel,
+  onEffort,
   onStop,
   onResolveApproval,
   onOpenToday,
@@ -232,6 +234,7 @@ export function ChatView({
   pickingModel,
   setPickingModel,
 }: {
+  session: string;
   messages: ChatMessage[];
   /** Sent while Breeze was working and not read yet. */
   waiting: ChatMessage[];
@@ -273,6 +276,7 @@ export function ChatView({
   onNotes: (ids: string[]) => void;
   switching: boolean;
   onModel: (model?: ModelChoice) => void;
+  onEffort: (level: string) => void;
   onStop: () => void;
   onResolveApproval: (id: string, approved: boolean, edit?: string, lasting?: Lasting) => void;
   onOpenToday: () => void;
@@ -327,8 +331,41 @@ export function ChatView({
       drafts.update({ files: next.map((a) => a.name) });
     }
   };
-  const commands: SlashCommand[] = [
+  // An agent has its own commands only where it works in a folder. They differ
+  // between folders and can change, so ask again whenever one is typed.
+  const slash = useSyncExternalStore(drafts.text.subscribe, () => drafts.text.get().startsWith('/'));
+  const [offered, setOffered] = useState<{ where: string; commands: AgentCommand[]; efforts: string[] }>();
+  const where = agent && model ? modelKey(model) + ':' + place : '';
+  useEffect(() => {
+    if (!slash || !where) return;
+    let active = true;
+    w.client
+      .agentCommands(session)
+      .then((r) => active && setOffered({ where, commands: r.commands, efforts: r.efforts ?? [] }))
+      .catch(() => {}); // Breeze's own still work.
+    return () => {
+      active = false;
+    };
+  }, [slash, where, session, w.client]);
+  // Some models have one level, which is part of their name.
+  const effort = model?.effort && !model.model.endsWith('-' + model.effort) ? ' · ' + model.effort : '';
+  const offer = where && offered?.where === where ? offered : undefined;
+  const typeEffort = () => {
+    setComposer('/effort ');
+    composerRef.current?.focus();
+  };
+  const breezeCommands: SlashCommand[] = [
     { name: '/model', label: 'Switch model', run: () => setPickingModel(true) },
+    ...(offer?.efforts.length
+      ? [
+          { name: '/effort', label: 'Choose how hard it thinks', run: typeEffort },
+          ...offer.efforts.map((level) => ({
+            name: '/effort ' + level,
+            label: level === (model?.effort || 'auto') ? 'In use' : level === 'auto' ? 'Use its own setting' : '',
+            run: () => onEffort(level),
+          })),
+        ]
+      : []),
     { name: '/new', label: 'New chat' + (folder ? ' in this folder' : ''), run: onNewChat },
     { name: '/library', label: 'Browse folders and notes', run: onLibrary },
     { name: '/search', label: 'Find a chat or note', run: () => { window.location.hash = 'search'; } },
@@ -337,14 +374,33 @@ export function ChatView({
     { name: '/notes', label: 'Attach notes', run: () => setPickingNotes(true) },
     { name: '/attach', label: 'Choose a file', run: () => fileInputRef.current?.click() },
   ];
-  const runCommand = (command: SlashCommand) => {
+  const commands = [
+    ...breezeCommands,
+    ...(offer?.commands ?? [])
+      .filter((c) => !breezeCommands.some((b) => b.name === '/' + c.name))
+      .map((c): SlashCommand => ({ name: '/' + c.name, label: c.about, hint: c.hint, from: modelName({ provider: provider!, model: '' }) })),
+  ];
+  const runCommand = (command: SlashCommand, complete = false) => {
     if (drafts.draft.pending || drafts.draft.recovered || busy || !ready) return;
-    setComposer('');
-    command.run();
+    if (command.run) {
+      setComposer('');
+      return command.run();
+    }
+    // The agent runs it as a message. Leave room to add to it first.
+    if (!complete && drafts.text.get() === command.name) return void send();
+    setComposer(command.name + ' ');
+    composerRef.current?.focus();
   };
   const send = async (overrideText?: string) => {
     const t = (overrideText ?? drafts.text.get()).trim();
-    const command = commands.find((c) => c.name === t.toLowerCase());
+    const level = /^\/effort(?:\s+(\S+))?$/i.exec(t);
+    if (level) {
+      // Also before the levels are known, or while the model works.
+      if (!level[1]) return typeEffort();
+      setComposer('');
+      return onEffort(level[1].toLowerCase());
+    }
+    const command = breezeCommands.find((c) => c.name === t.toLowerCase());
     if (command) return runCommand(command);
     if (t === '/') return composerRef.current?.focus();
     const pending = attachments;
@@ -644,6 +700,7 @@ export function ChatView({
             composerRef={composerRef}
             commands={busy || !ready ? [] : commands}
             onCommand={runCommand}
+            commandNote={agent && !place ? modelName({ provider: provider!, model: '' }) + '’s own commands work once this chat is in a folder.' : ''}
             welcome={welcome || inlineHome}
             alongside={alongside}
             workShown={!!workView}
@@ -682,13 +739,14 @@ export function ChatView({
             {model && (
               <button
                 type="button"
-                aria-label={'Change model. Now using ' + modelName(model)}
+                aria-label={'Change model. Now using ' + modelName(model) + effort}
                 title="Change model"
                 disabled={switching}
                 className="inline-flex h-9 min-w-0 items-center gap-1 rounded-xl px-2 text-xs font-medium text-dim hover:bg-hover hover:text-ink"
                 onClick={() => setPickingModel(true)}
               >
                 <span className="truncate">{switching ? 'Switching…' : modelName(model) || 'Choose a model'}</span>
+                {!switching && effort && <span className="shrink-0">{effort.trim()}</span>}
                 <ChevronDown size={13} className="shrink-0 opacity-70" />
               </button>
             )}
@@ -752,6 +810,8 @@ export function ChatView({
           onClose={() => setPickingModel(false)}
           title="Model for this chat"
           current={model}
+          effort={model?.effort}
+          onEffort={onEffort}
           onPick={onModel}
           onReset={model && !model.default ? () => onModel() : undefined}
         />
@@ -853,15 +913,18 @@ export function ChatView({
   );
 }
 
-type SlashCommand = { name: string; label: string; run: () => void };
+/** Breeze runs its own commands. Those from an agent are sent to it. */
+type SlashCommand = { name: string; label: string; hint?: string; from?: string; run?: () => void };
 
 function ComposerInput({
-  commands, onCommand, calm,
+  commands, onCommand, commandNote, calm,
   drafts, composerRef, welcome, alongside, workShown, busy, artifact, addFiles, send,
 }: {
   drafts: ReturnType<typeof useDraft>;
   commands: SlashCommand[];
-  onCommand: (command: SlashCommand) => void;
+  /** Runs a command, or only completes its name. */
+  onCommand: (command: SlashCommand, complete?: boolean) => void;
+  commandNote: string;
   calm: boolean;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   welcome: boolean;
@@ -875,9 +938,10 @@ function ComposerInput({
   const composer = useSyncExternalStore(drafts.text.subscribe, drafts.text.get);
   const [cursor, setCursor] = useState(0);
   const [dismissed, dismiss] = useState(false);
-  const matches = !dismissed && /^\/[a-z]*$/i.test(composer)
-    ? commands.filter((c) => c.name.startsWith(composer.toLowerCase()))
+  const matches = !dismissed && /^\/(effort )?[\w.:-]*$/i.test(composer)
+    ? commands.filter((c) => c.name.startsWith(composer.toLowerCase()) && c.name.includes(' ') === composer.includes(' ')).sort((a, b) => +(b.name === composer) - +(a.name === composer))
     : [];
+  const hint = composer === '/' ? commandNote : commands.find((c) => c.name + ' ' === composer)?.hint;
   const selected = matches[cursor] ?? matches[0];
   const highlighted = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -892,29 +956,37 @@ function ComposerInput({
   return (
     <div className="field">
       {selected && (
-        <div role="listbox" aria-label="Slash commands" id="slash-commands" className="mb-1 max-h-[26dvh] overflow-auto border-b border-line pb-2">
-          {matches.map((c) => (
-            <button
-              type="button"
-              role="option"
-              id={'cmd-' + c.name.slice(1)}
-              key={c.name}
-              ref={selected === c ? highlighted : null}
-              aria-selected={selected === c}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onCommand(c)}
-              className={'flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-hover ' + (selected === c ? 'bg-active' : '')}
-            >
-              <span className="w-20 font-medium text-ink">{c.name}</span>
-              <span className="text-dim">{c.label}</span>
-            </button>
+        <div role="listbox" aria-label="Slash commands" id="slash-commands" className="mb-1 max-h-[26dvh] overflow-auto sm:max-h-[clamp(8rem,70dvh-14rem,28rem)] border-b border-line pb-2">
+          {matches.map((c, i) => (
+            <Fragment key={c.name}>
+              {c.from && c.from !== matches[i - 1]?.from && (
+                <div role="presentation" className="px-3 pt-3 pb-1 text-xs text-faint">
+                  {c.from}
+                </div>
+              )}
+              <button
+                type="button"
+                role="option"
+                id={'cmd-' + c.name.slice(1).replace(' ', '-')}
+                ref={selected === c ? highlighted : null}
+                aria-selected={selected === c}
+                title={c.from ? c.label : undefined}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onCommand(c)}
+                className={'flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-hover ' + (selected === c ? 'bg-active' : '')}
+              >
+                <span className="min-w-20 shrink-0 font-medium text-ink">{c.name}</span>
+                <span className="min-w-0 truncate text-dim">{c.label}</span>
+              </button>
+            </Fragment>
           ))}
         </div>
       )}
+      {hint && <div className="truncate px-2 pb-1 text-xs text-faint">{hint}</div>}
       <textarea
         ref={composerRef}
         aria-controls={selected ? 'slash-commands' : undefined}
-        aria-activedescendant={selected ? 'cmd-' + selected.name.slice(1) : undefined}
+        aria-activedescendant={selected ? 'cmd-' + selected.name.slice(1).replace(' ', '-') : undefined}
         rows={welcome ? 2 : 1}
         value={composer}
         onChange={(e) => {
@@ -950,7 +1022,7 @@ function ComposerInput({
             }
             if (e.key === 'Enter' || e.key === 'Tab') {
               e.preventDefault();
-              onCommand(selected);
+              onCommand(selected, e.key === 'Tab');
               return;
             }
           }

@@ -215,6 +215,7 @@ func (l *agentLog) take() ([]luft.Message, map[string]string) {
 type agentTurn struct {
 	agent  agents.Agent
 	model  ModelChoice
+	effort string
 	folder []linkedFolder
 	write  bool
 	// context changes rarely. A different one starts a new session. now is
@@ -226,6 +227,40 @@ type agentTurn struct {
 	// message.
 	moved bool
 	done  []luft.Message
+}
+
+// AgentCommands lists the commands the agent that answers in a chat has of its
+// own. It takes them only where it works in a folder.
+func (e *Engine) AgentCommands(ctx context.Context, session string) ([]agents.Command, error) {
+	stored, err := e.chat(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	cfg := stored.Model.Apply(e.Settings.Get())
+	folders, work := e.agentFolders(session)
+	if !work || !cfg.Provider.IsCLI() {
+		return []agents.Command{}, nil
+	}
+	agent, err := e.agentFor(cfg.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return agent.Commands(ctx, folders[0].root)
+}
+
+// command splits a message that runs one of the agent's own commands
+// from what is attached to it. Anything else stays a message.
+func (a agentTurn) command(ctx context.Context, msg luft.Message) (string, luft.Message) {
+	if !a.write || len(msg.Content) == 0 || msg.Content[0].Type != luft.TypeText || !strings.HasPrefix(msg.Content[0].Text, "/") {
+		return "", msg
+	}
+	text := msg.Content[0].Text
+	list, _ := a.agent.Commands(ctx, a.folder[0].root)
+	if !slices.ContainsFunc(list, func(c agents.Command) bool { return c.Is(text) }) {
+		return "", msg
+	}
+	msg.Content = msg.Content[1:]
+	return text, msg
 }
 
 func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, req ChatRequest, history []luft.Message, a agentTurn, log *agentLog, stream func(luft.ContentBlock), deliver func([]chats.Queued) error) (*chats.NativeSession, error) {
@@ -250,7 +285,10 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 	resume := ""
 	if last := len(base.path) - 1; last > 0 && !a.moved && !req.Retry && req.Edit == "" {
 		prev := base.path[last-1]
-		if prev.Native != nil && prev.Native.Scope == scope && prev.Model != nil && *prev.Model == a.model {
+		// A session keeps the last effort it was given, so only a new one goes
+		// back to the agent's own.
+		reset := prev.Native != nil && prev.Native.Effort != "" && a.effort == ""
+		if prev.Native != nil && !reset && prev.Native.Scope == scope && prev.Model != nil && *prev.Model == a.model {
 			resume = prev.Native.ID
 			// Forget it first. The agent may add to its session even if the
 			// user stops this turn or Breeze ends before saving.
@@ -270,10 +308,19 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 		}
 	}
 	prompt.WriteString(a.now)
-	prompt.WriteString("\nIt is " + time.Now().Format("Monday 2 January 2006 15:04 MST") + ". Current user message:\n")
-	current, err := agentMessage(history[len(history)-1])
+	message, command := history[len(history)-1], ""
+	if !turn.wake && !a.moved && len(req.waited) < 2 {
+		command, message = a.command(ctx, message)
+	}
+	current, err := agentMessage(message)
 	if err != nil {
 		return nil, err
+	}
+	prompt.WriteString("\nIt is " + time.Now().Format("Monday 2 January 2006 15:04 MST") + ". ")
+	if command == "" {
+		prompt.WriteString("Current user message:\n")
+	} else {
+		prompt.WriteString("The user runs one of your own commands.\n")
 	}
 	prompt.WriteString(current.Text)
 	if len(a.done) > 0 {
@@ -365,7 +412,7 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 	}
 	id, err := a.agent.Run(ctx, agents.Turn{
 		Dir: dir, Write: a.write, Auto: func() bool { return e.Auto(ctx, base.ID) }, Look: look,
-		Resume: resume, Model: a.model.Model, Prompt: prompt.String(), Images: images, Tools: tools,
+		Resume: resume, Model: a.model.Model, Effort: a.effort, Prompt: prompt.String(), Images: images, Command: command, Tools: tools,
 		Approve: func(ctx context.Context, s agents.Step) (bool, error) {
 			if err := context.Cause(ctx); err != nil {
 				return false, err // It is about to go on in another folder.
@@ -378,10 +425,18 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 			if len(waiting) == 0 {
 				return agents.Message{}, false, nil
 			}
-			m, err := agentMessage(joined(waiting))
+			message, command := joined(waiting), ""
+			if len(waiting) == 1 {
+				command, message = a.command(ctx, message)
+			}
+			if command != "" && a.agent.Kind != config.ProviderClaudeCode {
+				return agents.Message{}, false, nil // The others run it as a reply of its own.
+			}
+			m, err := agentMessage(message)
 			if err != nil {
 				return m, false, nil // It is answered next.
 			}
+			m.Command = command
 			err = deliver(waiting)
 			if errors.Is(err, chats.ErrQueued) {
 				return m, false, nil
@@ -419,7 +474,7 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 	if err != nil {
 		return nil, err
 	}
-	return &chats.NativeSession{ID: id, Scope: scope}, nil
+	return &chats.NativeSession{ID: id, Scope: scope, Effort: a.effort}, nil
 }
 
 const movedPrompt = `

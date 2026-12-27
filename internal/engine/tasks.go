@@ -139,7 +139,7 @@ func (e *Engine) startTask(ctx context.Context, parent, folder, title, brief str
 		return "", err
 	}
 	if err := e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
-		c.Task, c.Model = &chats.Task{Parent: from.ID, Running: true}, model
+		c.Task, c.Model, c.Effort = &chats.Task{Parent: from.ID, Running: true}, model, from.Effort
 		// In a folder where this chat may work, it asks when this chat does.
 		// Another one has its own setting.
 		if _, ok := from.Places[folder]; ok || from.Folder == folder {

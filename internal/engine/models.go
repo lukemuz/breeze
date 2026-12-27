@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,8 @@ type ModelChoice = config.ModelChoice
 type ChatModel struct {
 	ModelChoice
 	Default bool `json:"default"`
+	// Effort is empty while the model decides.
+	Effort string `json:"effort,omitempty"`
 }
 
 // ModelOption is a model the user can pick. Prices are US dollars per million tokens.
@@ -37,7 +40,9 @@ type ModelOption struct {
 	OutputPrice float64 `json:"output_price,omitempty"`
 	Images      bool    `json:"images"`
 	Created     int64   `json:"created,omitempty"`
-	tools       bool
+	// Efforts are the levels of how hard it can think, lowest first.
+	Efforts []string `json:"efforts,omitempty"`
+	tools   bool
 }
 
 const openRouterModels = "https://openrouter.ai/api/v1/models"
@@ -183,10 +188,62 @@ func (e *Engine) AgentModels(ctx context.Context, provider config.ProviderKind) 
 		c.next = time.Now().Add(10 * time.Second)
 	} else {
 		for _, model := range models {
-			c.items = append(c.items, ModelOption{ModelChoice: ModelChoice{Provider: provider, Model: model.ID}, Name: model.Name, Images: true})
+			if base, _ := agents.SplitEffort(provider, model.ID); base == "" && len(model.Efforts) > 0 {
+				model.Efforts = append([]string{autoEffort}, model.Efforts...)
+			}
+			if model.ID == agents.Default {
+				c.items[0].Efforts = model.Efforts
+				continue
+			}
+			c.items = append(c.items, ModelOption{ModelChoice: ModelChoice{Provider: provider, Model: model.ID}, Name: model.Name, Images: true, Efforts: model.Efforts})
 		}
 	}
 	return c.items, c.err
+}
+
+// autoEffort leaves the effort to the agent. A model that has only one level
+// does not offer it.
+const autoEffort = "auto"
+
+// efforts lists the levels a model offers. Only installed agents say.
+func (e *Engine) efforts(ctx context.Context, m ModelChoice) []string {
+	if !m.Provider.IsCLI() {
+		return nil
+	}
+	list, _ := e.AgentModels(ctx, m.Provider)
+	for _, o := range list {
+		if o.ModelChoice == m {
+			return o.Efforts
+		}
+	}
+	return nil
+}
+
+// ChatEfforts lists the levels of the model a chat uses.
+func (e *Engine) ChatEfforts(ctx context.Context, session string) []string {
+	return e.efforts(ctx, e.ChatModel(ctx, session).ModelChoice)
+}
+
+// SetChatEffort sets how hard a chat's model thinks from the next reply on.
+func (e *Engine) SetChatEffort(ctx context.Context, session, level string) error {
+	model := e.ChatModel(ctx, session).ModelChoice
+	levels := e.efforts(ctx, model)
+	if len(levels) == 0 {
+		return errors.New("this model has no effort levels to choose from")
+	}
+	if !slices.Contains(levels, level) {
+		return fmt.Errorf("choose one of %s", strings.Join(levels, ", "))
+	}
+	if base, _ := agents.SplitEffort(model.Provider, model.Model); base != "" {
+		return e.SetChatModel(ctx, session, ModelChoice{Provider: model.Provider, Model: base + "-" + level})
+	}
+	return e.changeChat(ctx, session, func(chat *chats.Chat) error {
+		chat.Effort = config.Effort{}
+		if level != autoEffort {
+			chat.Effort = config.Effort{Model: model, Level: level}
+		}
+		return nil
+	})
 }
 
 func (e *Engine) checkChoice(ctx context.Context, c ModelChoice) error {
@@ -231,15 +288,23 @@ func (e *Engine) SetChatModel(ctx context.Context, session string, c ModelChoice
 	if c.Provider == config.ProviderLocal {
 		c.Model = "" // Always the local model in Settings.
 	}
+	// The effort goes along to another model of the same agent.
+	model := e.resolved(c.Apply(e.Settings.Get()))
+	levels := e.efforts(ctx, model)
 	return e.changeChat(ctx, session, func(chat *chats.Chat) error {
 		chat.Model = c
+		if chat.Effort.Model.Provider == model.Provider && slices.Contains(levels, autoEffort) && slices.Contains(levels, chat.Effort.Level) {
+			chat.Effort.Model = model
+		}
 		return nil
 	})
 }
 
 func (e *Engine) ChatModel(ctx context.Context, session string) ChatModel {
 	chat, _ := e.chat(ctx, session)
-	return ChatModel{e.resolved(chat.Model.Apply(e.Settings.Get())), chat.Model.Provider == ""}
+	model := e.resolved(chat.Model.Apply(e.Settings.Get()))
+	_, level := agents.SplitEffort(model.Provider, model.Model)
+	return ChatModel{model, chat.Model.Provider == "", cmp.Or(level, chat.Effort.For(model))}
 }
 
 // modelProblem turns a provider failure into something the user can act on.

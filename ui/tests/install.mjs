@@ -38,10 +38,6 @@ echo '{"type":"result","subtype":"success","session_id":"claude-chat","result":"
 await fs.writeFile(
   home + '/agy',
   `#!/bin/sh
-if [ "$1" = models ]; then
-  printf 'example-high\\tExample (High)\\n'
-  exit 0
-fi
 [ "$1" = acp ] || exit 1
 exec "${process.execPath}" "$HOME/acp.cjs"
 `,
@@ -55,7 +51,7 @@ let prompt;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params, result } = JSON.parse(line);
   fs.appendFileSync(process.env.HOME + '/agy.input', line + '\\n');
-  if (method === 'session/new') return send({ id, result: { sessionId } });
+  if (method === 'session/new') return send({ id, result: { sessionId, models: { availableModels: [{ modelId: 'example-high', name: 'Example (High)' }] } } });
   if (method === 'session/prompt') {
     prompt = id;
     return send({ id: 'review', method: 'session/request_permission', params: {

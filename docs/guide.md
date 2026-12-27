@@ -44,6 +44,10 @@ Breeze can use Claude Code, Codex and Antigravity if they are installed on the c
 
 An agent keeps its own tools, instructions, sign-in and usage limits. Breeze adds your notes, chats, artifacts, web search and connected services. In a project, Claude Code also loads your own settings, hooks, skills and MCP servers, as it does in a terminal. Read [Anthropic's terms for running Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before distributing it with a product.
 
+In a folder, type `/` to see the agent's own commands and your skills under Breeze's, such as `/compact` or Claude Code's `/code-review`. Pick one, add to it if you like, and send it. Breeze leaves out commands that only make sense in a terminal, such as `/clear`, and ones that change an agent's own settings. Codex shares only `/review`, `/compact` and its skills with other apps.
+
+`/effort high` sets how hard the model thinks in that chat until you change it. `/effort auto` goes back to the agent's own setting. Most Antigravity models have one level each, so there it switches to the matching model. The levels are also at the top of the model picker, and the message box shows the one in use.
+
 Until a chat [works in a folder](#work-on-files), agents can only look. Claude Code and Codex are limited to your linked folders.
 
 ## Folders

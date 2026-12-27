@@ -1,47 +1,86 @@
 package agents
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-func (a Agent) claudeModels(ctx context.Context) ([]Model, error) {
-	p, err := a.open(ctx, "", nil, "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk", "--disable-slash-commands")
+// claudeOffer is what Claude Code says about itself before the first prompt.
+type claudeOffer struct {
+	Models []struct {
+		Value, DisplayName    string
+		SupportedEffortLevels []string
+	}
+	Commands []struct {
+		Name, Description, MenuDescription, ArgumentHint string
+		Aliases                                          []string
+	}
+}
+
+func (a Agent) claudeOffer(ctx context.Context, dir string, args ...string) (claudeOffer, error) {
+	args = append([]string{"--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk"}, args...)
+	p, err := a.open(ctx, dir, nil, args...)
 	if err != nil {
-		return nil, err
+		return claudeOffer{}, err
 	}
 	defer p.done()
-	if err := p.send(object{"type": "control_request", "request_id": "models", "request": object{"subtype": "initialize"}}); err != nil {
-		return nil, err
+	if err := p.send(object{"type": "control_request", "request_id": "offer", "request": object{"subtype": "initialize"}}); err != nil {
+		return claudeOffer{}, err
 	}
 	for {
 		var e struct {
 			Type     string
-			Response struct {
-				Response struct {
-					Models []struct{ Value, DisplayName string }
-				}
-			}
+			Response struct{ Response claudeOffer }
 		}
 		if err := p.next(&e); err != nil {
-			return nil, err
+			return claudeOffer{}, err
 		}
-		if e.Type != "control_response" {
-			continue
+		if e.Type == "control_response" {
+			return e.Response.Response, nil
 		}
-		var out []Model
-		for _, m := range e.Response.Response.Models {
-			out = append(out, Model{m.Value, m.DisplayName})
-		}
-		return out, nil
 	}
+}
+
+func (a Agent) claudeModels(ctx context.Context) ([]Model, error) {
+	offer, err := a.claudeOffer(ctx, "", "--restricted", "--disable-slash-commands")
+	var out []Model
+	for _, m := range offer.Models {
+		out = append(out, Model{m.Value, m.DisplayName, m.SupportedEffortLevels})
+	}
+	return out, err
+}
+
+// claudeOmits are commands that would mislead here. Some set up a session in
+// a terminal, but Breeze starts Claude Code again for each message. Breeze has
+// its own way to clear a chat, switch models and set the effort. The rest
+// change Claude Code's own settings without asking, which belongs in a terminal.
+var claudeOmits = strings.Fields(`
+	clear model effort fast advisor color focus rename loop mcp reload-skills reload-plugins
+	agents extra-usage heapdump workflow-launch-exec
+	config output-style autocompact auto-mode-setup import`)
+
+func (a Agent) claudeCommands(ctx context.Context, dir string) ([]Command, error) {
+	// Looking at the list must not run the user's hooks.
+	offer, err := a.claudeOffer(ctx, dir, "--settings", `{"disableAllHooks":true}`)
+	var out []Command
+	for _, c := range offer.Commands {
+		if !slices.Contains(claudeOmits, c.Name) {
+			out = append(out, Command{Name: c.Name, Hint: c.ArgumentHint, About: cmp.Or(c.MenuDescription, c.Description), Aliases: c.Aliases})
+		}
+	}
+	return out, err
 }
 
 type claudeEvent struct {
 	Type, Subtype, Result string
+	UUID                  string
 	Session               string `json:"session_id"`
 	Error                 bool   `json:"is_error"`
 	Replay                bool   `json:"isReplay"`
@@ -51,6 +90,7 @@ type claudeEvent struct {
 		Delta struct{ Type, Text string }
 	}
 	Message struct {
+		Model   string
 		Content json.RawMessage
 	}
 	ID      string `json:"request_id"`
@@ -87,6 +127,23 @@ func plain(content json.RawMessage) string {
 	return strings.Join(parts, "\n")
 }
 
+// keepLines keeps the lines of what a command printed for a terminal apart.
+// Some print Markdown, which has its own.
+func keepLines(text string) string {
+	if strings.HasPrefix(text, "#") || strings.Contains(text, "\n#") || strings.Contains(text, "\n|") {
+		return text
+	}
+	return strings.ReplaceAll(text, "\n", "  \n")
+}
+
+// messageID is a random UUID, the only kind of ID Claude Code takes.
+func messageID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
 func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 	auto := t.Auto()
 	mode := func() string {
@@ -115,6 +172,9 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 	if t.Model != "" {
 		args = append(args, "--model", t.Model)
 	}
+	if t.Effort != "" {
+		args = append(args, "--effort", t.Effort)
+	}
 	if t.Resume != "" {
 		args = append(args, "--resume", t.Resume)
 	}
@@ -142,17 +202,29 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 	}
 	defer p.done()
 	// Claude repeats each message when it reads it. One it did not get to
-	// before its reply ended gets a reply of its own.
-	unread := 0
+	// before its reply ended gets a reply of its own. It repeats a command only
+	// if that has an ID, and also what a command prints, under another.
+	unread := map[string]bool{}
 	tell := func(m Message) error {
-		unread++
-		content := []object{{"type": "text", "text": m.Text}}
+		if m.Command == "" && strings.HasPrefix(m.Text, "/") {
+			m.Text = "The user says:\n" + m.Text // Or it would run as a command.
+		}
+		var content []object
+		if m.Text != "" {
+			content = append(content, object{"type": "text", "text": m.Text})
+		}
 		for _, img := range m.Images {
 			content = append(content, object{"type": "image", "source": object{"type": "base64", "media_type": img.MediaType, "data": img.Data}})
 		}
-		return p.send(object{"type": "user", "message": object{"role": "user", "content": content}})
+		if m.Command != "" {
+			// It looks for a command at the start of the last block.
+			content = append(content, object{"type": "text", "text": m.Command})
+		}
+		id := messageID()
+		unread[id] = true
+		return p.send(object{"type": "user", "uuid": id, "message": object{"role": "user", "content": content}})
 	}
-	if err := tell(Message{t.Prompt, t.Images}); err != nil {
+	if err := tell(Message{t.Prompt, t.Images, t.Command}); err != nil {
 		return "", err
 	}
 	// It changes when to ask in the middle of a turn.
@@ -165,6 +237,7 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 	}
 	steps := map[string]Step{}
 	said, talking, more := false, false, false
+	printed := "" // By a command that ends without a reply, such as /compact.
 	for {
 		var e claudeEvent
 		signaled, err := p.wait(&e, t.More)
@@ -201,7 +274,11 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 			}
 		case "assistant", "user":
 			if e.Replay {
-				unread--
+				delete(unread, e.UUID)
+				if _, out, ok := strings.Cut(plain(e.Message.Content), "<local-command-stdout>"); ok {
+					out, _, _ = strings.Cut(out, "</local-command-stdout>")
+					printed = strings.TrimSpace(out)
+				}
 				continue
 			}
 			talking = false
@@ -212,6 +289,9 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 				case "text":
 					if e.Type == "assistant" && strings.TrimSpace(b.Text) != "" {
 						said = true
+						if e.Message.Model == "<synthetic>" {
+							b.Text = keepLines(b.Text)
+						}
 						t.Said(b.Text)
 					}
 				case "tool_use":
@@ -250,13 +330,13 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 			if e.Error || e.Subtype != "success" {
 				return "", a.failed(e.Result)
 			}
-			if !said && strings.TrimSpace(e.Result) != "" {
-				t.Said(e.Result)
+			if text := cmp.Or(strings.TrimSpace(e.Result), printed); !said && text != "" {
+				t.Said(text)
 			}
-			if unread <= 0 {
+			if len(unread) == 0 {
 				return e.Session, nil
 			}
-			said, talking = false, false
+			said, talking, printed = false, false, ""
 		}
 	}
 }

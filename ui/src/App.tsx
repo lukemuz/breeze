@@ -723,6 +723,17 @@ export default function App({ connection, setConnection }: { connection: Connect
     }
     setSwitching(false);
   };
+  const setModel = async (change: () => Promise<unknown>) => {
+    setSwitching(true);
+    try {
+      await change();
+      if (activeSession.current === session) await loadState();
+    } catch (err) {
+      showToast(errorMessage(err, 'Could not change models'));
+    } finally {
+      setSwitching(false);
+    }
+  };
   const place = (id: string, noteID = '', nextFile?: FileView) => {
     openChat(id);
     setTarget(noteID);
@@ -1262,6 +1273,7 @@ export default function App({ connection, setConnection }: { connection: Connect
                 )}
                 <ChatView
                   key={session}
+                  session={session}
                   drafts={drafts}
                   ready={ready}
                   folder={folder}
@@ -1461,17 +1473,8 @@ export default function App({ connection, setConnection }: { connection: Connect
                     return redo(() => client.editChat(session, id, text, tools, inPanel?.slug, work.workFor()));
                   }}
                   switching={switching}
-                  onModel={async (model) => {
-                    setSwitching(true);
-                    try {
-                      await client.setChatModel(session, model);
-                      if (activeSession.current === session) await loadState();
-                    } catch (err) {
-                      showToast(errorMessage(err, 'Could not change models'));
-                    } finally {
-                      setSwitching(false);
-                    }
-                  }}
+                  onModel={(model) => void setModel(() => client.setChatModel(session, model))}
+                  onEffort={(level) => void setModel(() => client.setChatEffort(session, level))}
                   onStop={() => void attempt(() => client.cancelChat(session), 'Stopped')}
                   onResolveApproval={resolveApproval}
                   onNewChat={() => void startChat()}

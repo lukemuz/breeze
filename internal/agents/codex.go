@@ -1,14 +1,17 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // rpc is a JSON-RPC message in either direction. Codex leaves out the version.
@@ -120,6 +123,8 @@ func (a Agent) codexModels(ctx context.Context) ([]Model, error) {
 		Data []struct {
 			ID, DisplayName string
 			Hidden          bool
+			IsDefault       bool
+			Efforts         []struct{ ReasoningEffort string } `json:"supportedReasoningEfforts"`
 		}
 	}
 	if err := c.call("model/list", object{}, &list); err != nil {
@@ -127,11 +132,59 @@ func (a Agent) codexModels(ctx context.Context) ([]Model, error) {
 	}
 	var out []Model
 	for _, m := range list.Data {
+		var efforts []string
+		for _, level := range m.Efforts {
+			efforts = append(efforts, level.ReasoningEffort)
+		}
 		if !m.Hidden {
-			out = append(out, Model{m.ID, m.DisplayName})
+			out = append(out, Model{m.ID, m.DisplayName, efforts})
+		}
+		if m.IsDefault {
+			out = append(out, Model{Default, "Default", efforts})
 		}
 	}
 	return out, nil
+}
+
+type codexSkill struct {
+	Name, Path, Description, ShortDescription string
+	Enabled                                   bool
+	Interface                                 struct{ ShortDescription string }
+}
+
+func (c *caller) skills(dir string) ([]codexSkill, error) {
+	var list struct {
+		Data []struct{ Skills []codexSkill }
+	}
+	err := c.call("skills/list", object{"cwds": []string{dir}}, &list)
+	var out []codexSkill
+	for _, d := range list.Data {
+		for _, s := range d.Skills {
+			if s.Enabled {
+				out = append(out, s)
+			}
+		}
+	}
+	return out, err
+}
+
+// codexCommands lists the skills Codex has, and those commands of its terminal
+// app that it also offers to other apps.
+func (a Agent) codexCommands(ctx context.Context, dir string) ([]Command, error) {
+	c, err := a.codex(ctx, dir, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer c.done()
+	skills, err := c.skills(dir)
+	out := []Command{
+		{Name: "compact", About: "Free up context by summarizing the conversation so far"},
+		{Name: "review", Hint: "[what to look at]", About: "Review the uncommitted changes, or what you describe"},
+	}
+	for _, s := range skills {
+		out = append(out, Command{Name: s.Name, About: cmp.Or(s.Interface.ShortDescription, s.ShortDescription, s.Description)})
+	}
+	return out, err
 }
 
 type codexItem struct {
@@ -222,8 +275,9 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 		return false
 	}
 	now := rules{t: t, auto: t.Auto()}
-	var finished, stopped, talking bool
+	var finished, stopped, talking, spoke bool
 	var failure string
+	var turn struct{ Turn struct{ ID string } }
 	approve := func(m rpc, step Step) error {
 		now.stopping = now.stopping || now.loosened()
 		if now.stopping {
@@ -244,12 +298,14 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 			Delta, Command, ItemID, Reason string
 			Item                           codexItem
 			Turn                           struct {
-				Status string
-				Error  *struct{ Message string }
+				ID, Status string
+				Error      *struct{ Message string }
 			}
 		}
 		_ = json.Unmarshal(m.Params, &e)
 		switch m.Method {
+		case "turn/started":
+			turn.Turn.ID = cmp.Or(turn.Turn.ID, e.Turn.ID) // Compacting does not return it.
 		case "item/agentMessage/delta":
 			talking = true
 			t.Delta(e.Delta)
@@ -279,6 +335,7 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 			if e.Item.Type == "agentMessage" {
 				talking = false
 				if strings.TrimSpace(e.Item.Text) != "" {
+					spoke = true
 					t.Said(e.Item.Text)
 				}
 			}
@@ -375,9 +432,8 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 	if !t.Write && started.Profile.ID != limited {
 		return "", errors.New("this version of Codex cannot be kept to a chat's folders. Update Codex, then retry")
 	}
-	var turn struct{ Turn struct{ ID string } }
-	tell := func(method string, m Message) error {
-		input := []object{{"type": "text", "text": m.Text}}
+	tell := func(method string, m Message, more ...object) error {
+		input := append([]object{{"type": "text", "text": m.Text}}, more...)
 		for _, img := range m.Images {
 			input = append(input, object{"type": "image", "url": "data:" + img.MediaType + ";base64," + img.Data})
 		}
@@ -388,9 +444,48 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 		}
 		finished, stopped, talking, failure = false, false, false, ""
 		params["approvalPolicy"] = policy()
+		if t.Effort != "" {
+			params["effort"] = t.Effort // It also holds for later turns.
+		}
 		return c.call(method, params, &turn)
 	}
-	if err := tell("turn/start", Message{t.Prompt, t.Images}); err != nil {
+	// It reads no messages while it reviews or compacts. They are answered next.
+	deaf := false
+	begin := func() error {
+		if t.Command == "" {
+			return tell("turn/start", Message{Text: t.Prompt, Images: t.Images})
+		}
+		background := object{"type": "message", "role": "user", "content": []object{{"type": "input_text", "text": t.Prompt}}}
+		if err := c.call("thread/inject_items", object{"threadId": started.Thread.ID, "items": []object{background}}, nil); err != nil {
+			return err
+		}
+		name, rest := strings.TrimPrefix(t.Command, "/"), ""
+		if at := strings.IndexFunc(name, unicode.IsSpace); at >= 0 {
+			name, rest = name[:at], strings.TrimSpace(name[at:])
+		}
+		switch name {
+		case "compact":
+			deaf = true
+			return c.call("thread/compact/start", object{"threadId": started.Thread.ID}, nil)
+		case "review":
+			deaf = true
+			target := object{"type": "uncommittedChanges"}
+			if rest != "" {
+				target = object{"type": "custom", "instructions": rest}
+			}
+			return c.call("review/start", object{"threadId": started.Thread.ID, "target": target}, &turn)
+		}
+		skills, err := c.skills(t.Dir)
+		if err != nil {
+			return err
+		}
+		at := slices.IndexFunc(skills, func(s codexSkill) bool { return s.Name == name })
+		if at < 0 {
+			return errors.New("there is no skill called " + name)
+		}
+		return tell("turn/start", Message{Text: strings.TrimSpace("$" + name + " " + rest), Images: t.Images}, object{"type": "skill", "name": name, "path": skills[at].Path})
+	}
+	if err := begin(); err != nil {
 		return "", a.failed(err.Error())
 	}
 	for !finished || stopped {
@@ -417,6 +512,9 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 			}
 			continue
 		}
+		if signaled && deaf {
+			continue
+		}
 		if signaled {
 			m, ok, err := t.Next()
 			if err != nil {
@@ -438,6 +536,9 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 	}
 	if failure != "" {
 		return "", a.failed(failure)
+	}
+	if t.Command != "" && !spoke {
+		t.Said(quiet(t.Command))
 	}
 	return started.Thread.ID, nil
 }

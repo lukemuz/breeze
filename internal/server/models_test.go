@@ -14,6 +14,9 @@ func TestModelEndpoints(t *testing.T) {
 		want         int
 	}{
 		{"GET", "/api/models", nil, 200},
+		{"GET", "/api/chat/commands?session=main", nil, 200},
+		{"GET", "/api/chat/commands?session=chat-missing", nil, 404},
+		{"POST", "/api/chat/effort", map[string]any{"effort": "high"}, 400},
 		{"POST", "/api/chat/retry", map[string]any{"session_id": "main"}, 400},
 		{"POST", "/api/chat/model", map[string]any{"provider": "openrouter", "model": "not a model"}, 400},
 		{"POST", "/api/chat/model", map[string]any{"session_id": "chat-missing", "provider": "local"}, 404},
