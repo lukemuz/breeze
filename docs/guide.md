@@ -69,7 +69,7 @@ Chats in a linked folder can read, search and edit its files and run commands, w
 
 | Setting | What happens |
 | --- | --- |
-| **Ask me first** | Breeze shows each edit as a diff, and each command, before it happens. **Always in this chat** stops asking about that one thing. |
+| **Ask me first** | Breeze shows each edit as a diff, and each command, before it happens. **Always in this chat** stops asking about that one thing. Antigravity edits files in the project without asking, so this reads **Ask before commands** for it. Agents also skip questions about what you already allowed in their own settings. |
 | **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. A paired phone can't turn this on. |
 
 - **Sandbox:** on Linux with `bubblewrap` installed, commands from models without their own tools can change only the project, have no network and can't see the rest of your home folder. Breeze always asks before running one outside the sandbox, such as `git commit`. Without a sandbox, it asks about every command.

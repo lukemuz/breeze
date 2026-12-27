@@ -205,6 +205,14 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 			report(id, verb, subject, text, ok)
 		case "tool":
 			name, args, _ := strings.Cut(rest, " ")
+			// Antigravity reports these like any other step and asks first.
+			if f.kind == "agy" {
+				ok := ask(id, verb, name, args)
+				report(id, verb, name, args, ok)
+				if !ok {
+					continue
+				}
+			}
 			result := f.rpc("tools/call", object{"name": name, "arguments": json.RawMessage(args)})
 			blocks, _ := at(result, "result", "content").([]any)
 			if len(blocks) > 0 {
@@ -379,9 +387,13 @@ func (f *fake) acp() {
 			text("Looking.")
 			answer := f.act(func(id, kind, subject, body string) bool {
 				call := object{"toolCallId": id, "title": subject, "kind": "edit", "status": "pending"}
-				if kind == "run" {
-					call["kind"], call["rawInput"] = "execute", object{"command": subject}
-				} else {
+				switch kind {
+				case "run":
+					call["kind"], call["name"], call["rawInput"] = "execute", "run_command", object{"CommandLine": subject}
+				case "tool":
+					call["kind"], call["name"], call["title"] = "execute", "call_mcp_tool", "MCP Tool "+subject
+					call["rawInput"] = object{"ServerName": "breeze", "ToolName": subject, "Arguments": json.RawMessage(body)}
+				default:
 					call["content"] = []object{{"type": "diff", "path": subject, "oldText": "", "newText": body}}
 				}
 				u := object{"sessionUpdate": "tool_call"}

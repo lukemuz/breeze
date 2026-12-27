@@ -498,7 +498,7 @@ export function ChatView({
             )}
             {(!welcome || linked) && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {linked && !unconfigured && <Access folder={folder} agent={agent} disabled={busy || !ready} />}
+                {linked && !unconfigured && <Access folder={folder} provider={provider} disabled={busy || !ready} />}
                 {!welcome && <div className={'min-w-0 ' + (linked ? '' : 'flex-1')}>{contextBar}</div>}
               </div>
             )}

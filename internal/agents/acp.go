@@ -10,6 +10,7 @@ import (
 
 type acpTool struct {
 	ID       string `json:"toolCallId"`
+	Name     string // Antigravity adds this to what ACP defines.
 	Title    string
 	Kind     string
 	Status   string
@@ -63,9 +64,15 @@ func (a acpTool) step() Step {
 }
 
 // own reports whether a call is for one of Breeze's tools, which ask for
-// themselves. ACP gives only a title, so nothing less than the exact name
+// themselves. Antigravity names the server and tool, and calls it a command.
+// Otherwise ACP gives only a title, so nothing less than the exact name
 // counts, and never for a file or a command.
 func (t Turn) own(call acpTool) bool {
+	if call.Name == "call_mcp_tool" {
+		var in struct{ ServerName, ToolName string }
+		_ = json.Unmarshal(call.RawInput, &in)
+		return in.ServerName == serverName && slices.ContainsFunc(t.Tools, func(tool Tool) bool { return tool.Name == in.ToolName })
+	}
 	if call.Kind == "edit" || call.Kind == "delete" || call.Kind == "move" || call.Kind == "execute" ||
 		slices.ContainsFunc(call.Content, func(c acpContent) bool { return c.Type == "diff" }) {
 		return false

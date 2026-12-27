@@ -1,11 +1,12 @@
 import { FolderGit2 } from 'lucide-react';
 import { permissionLabel } from '../lib/chat';
 import { errorMessage } from '../lib/format';
+import { isAgent } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { Menu } from './Menu';
 
 /** Whether this chat asks before it changes files or runs commands in its folder. */
-export function Access({ folder, agent, disabled }: { folder: string; agent: boolean; disabled: boolean }) {
+export function Access({ folder, provider, disabled }: { folder: string; provider?: string; disabled: boolean }) {
   const w = useWorkspace();
   const session = w.state?.session_id ?? '';
   const auto = !!w.state?.chat_auto;
@@ -37,7 +38,7 @@ export function Access({ folder, agent, disabled }: { folder: string; agent: boo
       <select
         aria-label="Permission to change files and run commands"
         title={
-          agent
+          isAgent(provider)
             ? 'The agent decides which steps are safe and still asks about the others.'
             : 'Commands run in a sandbox limited to this folder. Anything outside it always asks.'
         }
@@ -46,7 +47,8 @@ export function Access({ folder, agent, disabled }: { folder: string; agent: boo
         value={auto ? 'auto' : 'ask'}
         onChange={(e) => void attempt(w.client.setAuto(session, e.target.value === 'auto'))}
       >
-        <option value="ask">Ask me first</option>
+        {/* Antigravity edits files in its project without asking. */}
+        <option value="ask">{provider === 'agy' ? 'Ask before commands' : 'Ask me first'}</option>
         {/* A phone can take this permission away, but not give it. */}
         <option value="auto" disabled={!!w.state?.device && !auto}>
           Approve for me

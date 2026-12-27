@@ -212,4 +212,17 @@ func TestOnlyBreezeToolsSkipApproval(t *testing.T) {
 	if turn.own(acpTool{Title: "breeze/save", Content: []acpContent{{Type: "diff"}}}) {
 		t.Error("diff")
 	}
+	// Antigravity's own words for a call to a tool, and for commands.
+	for input, want := range map[string]bool{
+		`{"ServerName":"breeze","ToolName":"save","Arguments":{}}`:  true,
+		`{"ServerName":"breeze","ToolName":"other","Arguments":{}}`: false,
+		`{"ServerName":"mail","ToolName":"save","Arguments":{}}`:    false,
+	} {
+		if turn.own(acpTool{Name: "call_mcp_tool", Title: "MCP Tool save", Kind: "execute", RawInput: json.RawMessage(input)}) != want {
+			t.Error(input)
+		}
+		if turn.own(acpTool{Name: "run_command", Title: "MCP Tool save", Kind: "execute", RawInput: json.RawMessage(input)}) {
+			t.Error("a command counted as a Breeze tool")
+		}
+	}
 }
