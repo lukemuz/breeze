@@ -23,6 +23,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     token = crypto.randomUUID() + crypto.randomUUID();
   const requests = [];
   const model = http.createServer(async (req, res) => {
+    if (req.method !== 'POST') return res.writeHead(404).end(); // Only llama.cpp says how much it can read.
     let data = '';
     for await (const part of req) data += part;
     requests.push(JSON.parse(data));

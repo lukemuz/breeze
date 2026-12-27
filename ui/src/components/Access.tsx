@@ -3,6 +3,7 @@ import { permissionLabel } from '../lib/chat';
 import { errorMessage } from '../lib/format';
 import { isAgent } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
+import { Changes } from './Changes';
 import { Menu } from './Menu';
 
 /** Whether this chat asks before it changes files or runs commands in its folder. */
@@ -54,6 +55,7 @@ export function Access({ folder, provider, disabled }: { folder: string; provide
           Approve for me
         </option>
       </select>
+      {session && <Changes key={session} folder={folder} session={session} />}
     </div>
   );
 }

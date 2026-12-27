@@ -53,6 +53,7 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 		Brief  string `json:"brief"`
 		Folder string `json:"folder"`
 		Model  string `json:"model"`
+		Copy   bool   `json:"copy"`
 	}
 	fields := []luft.Property{
 		luft.String("title", "A few words the user will recognize", luft.Required()),
@@ -68,6 +69,9 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 			keys[i] = f.key
 		}
 		fields = append(fields, luft.String("folder", "The linked folder to work in. Leave out for research and other work without files.", luft.Enum(keys...)))
+	}
+	if len(places) > 0 || e.canCopy(folder) {
+		fields = append(fields, luft.Boolean("copy", "Work in a separate copy of the project (Git only). Use it whenever two tasks may change the same project at once, or when this chat goes on changing it. The user reviews the result and brings it into the project."))
 	}
 	var others []any
 	for _, a := range agents.Installed() {
@@ -100,7 +104,7 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 				}
 				model = cliChoice(cfg, kind)
 			}
-			id, err := e.startTask(ctx, session, where, title, brief, model)
+			id, err := e.startTask(ctx, session, where, title, brief, model, in.Copy)
 			if err != nil {
 				return "", err
 			}
@@ -109,7 +113,7 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 	return luft.ToolBinding{Tool: t, Func: fn, Meta: luft.ToolMetadata{Source: "tasks"}}
 }
 
-func (e *Engine) startTask(ctx context.Context, parent, folder, title, brief string, model ModelChoice) (string, error) {
+func (e *Engine) startTask(ctx context.Context, parent, folder, title, brief string, model ModelChoice, copied bool) (string, error) {
 	from, err := e.chat(ctx, parent)
 	if err != nil {
 		return "", err
@@ -144,6 +148,13 @@ func (e *Engine) startTask(ctx context.Context, parent, folder, title, brief str
 	}); err != nil {
 		return "", err
 	}
+	if copied {
+		if err := e.makeCopy(ctx, c.ID, folder); err != nil {
+			_ = e.Chats.Delete(context.WithoutCancel(ctx), c.ID, false)
+			e.Changed()
+			return "", err
+		}
+	}
 	started = true
 	e.following.Go(func() {
 		defer func() {
@@ -169,7 +180,7 @@ func (e *Engine) taskDone(id, answer string, failed error) {
 		if c.Task == nil || !c.Task.Running {
 			return ErrSession
 		}
-		c.Task = &chats.Task{Parent: c.Task.Parent}
+		c.Task.Running = false
 		parent, title = c.Task.Parent, c.Name()
 		return nil
 	}); err != nil {
@@ -182,7 +193,7 @@ func (e *Engine) taskDone(id, answer string, failed error) {
 	case failed != nil:
 		outcome, answer = "ran into a problem", modelProblem(failed)
 	}
-	answer = clip(cmp.Or(strings.TrimSpace(answer), "It ended without an answer. Open it to see what it did."), maxReport)
+	answer = clip(cmp.Or(strings.TrimSpace(answer), "It ended without an answer. Open it to see what it did."), maxReport) + e.copyReport(ctx, id)
 	heading := strings.NewReplacer("[", "(", "]", ")").Replace(title) + " " + outcome
 	report := luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: jobReportMark + heading + ", " + id + "]\n\n" + answer}}}
 	if err := e.appendToChat(ctx, parent, report); err != nil {

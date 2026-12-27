@@ -310,7 +310,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if cfg.Provider.IsCLI() {
 		var a agents.Agent
 		if a, err = e.agentFor(cfg.Provider); err == nil {
-			native = &agentTurn{agent: a, model: e.resolved(cfg), folder: e.agentFolders(stored.Folder)}
+			native = &agentTurn{agent: a, model: e.resolved(cfg), folder: e.agentFolders(sessionID, stored.Folder)}
 			native.write = stored.Folder != "" && len(native.folder) > 0 && !(req.Retry && req.Model.Provider != "")
 			e.mu.Lock()
 			turn.opened = native.folder
@@ -329,9 +329,9 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	var system string
 	if native == nil {
-		system = e.chatPromptFor(cfg) + libraryPrompt + e.filesPrompt(stored.Folder) + focus
+		system = e.chatPromptFor(cfg) + libraryPrompt + e.filesPrompt(sessionID, stored.Folder) + focus
 	} else {
-		system = e.chatPromptFor(cfg) + libraryPrompt + e.agentPrompt(stored.Folder, native.folder) + focus
+		system = e.chatPromptFor(cfg) + libraryPrompt + e.agentPrompt(sessionID, stored.Folder, native.folder) + focus
 	}
 	if stored.Folder != "" {
 		system += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))

@@ -41,7 +41,26 @@ export interface ChatThread {
   /** The chat that started this one as a background task. */
   parent?: string;
   running?: boolean;
+  /** This task works in a separate copy of the project. */
+  copy?: boolean;
   follow?: ChatFollow;
+}
+
+/** What differs from the last commit, or from the start of a separate copy. */
+export interface ProjectChanges {
+  git: boolean;
+  branch?: string;
+  copy?: boolean;
+  files: FileChange[];
+  more?: number;
+}
+export interface FileChange {
+  path: string;
+  status: 'changed' | 'new' | 'deleted';
+  added: number;
+  removed: number;
+  diff?: string;
+  private?: boolean;
 }
 
 /** What Breeze keeps doing in a chat on its own. */
@@ -548,6 +567,16 @@ export class BreezeClient {
   }
   takeBack(session: string, id: string): Promise<unknown> {
     return this.post('/api/chat/waiting', { session_id: session, take_back: id });
+  }
+  changes(where: { folder: string } | { session: string }): Promise<ProjectChanges> {
+    return this.request('/api/changes?' + new URLSearchParams(where));
+  }
+  commit(folder: string, message: string, paths: string[]): Promise<{ commit: string }> {
+    return this.post('/api/changes/commit', { folder, message, paths });
+  }
+  /** Settles a task's separate copy. Conflicts mean that nothing happened yet. */
+  endCopy(session: string, action: 'bring' | 'combine' | 'discard'): Promise<{ conflicts?: string[] | null }> {
+    return this.post('/api/chat/copy', { session_id: session, action });
   }
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });

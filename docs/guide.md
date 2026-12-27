@@ -44,7 +44,7 @@ Breeze can use Claude Code, Codex and Antigravity if they are installed on the c
 
 An agent keeps its own tools, instructions, sign-in and usage limits. Breeze adds your notes, chats, artifacts, web search and connected services. In a project, Claude Code also loads your own settings, hooks, skills and MCP servers, as it does in a terminal. Read [Anthropic's terms for running Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before distributing it with a product.
 
-Outside a project, agents can only look. Claude Code is limited to your linked folders. Codex runs in its read-only sandbox, which can still read other files on the computer.
+Outside a project, agents can only look. Claude Code and Codex are limited to your linked folders.
 
 ## Folders
 
@@ -75,9 +75,11 @@ Chats in a linked folder can read, search and edit its files and run commands, w
 - **Sandbox:** on Linux with `bubblewrap` installed, commands from models without their own tools can change only the project, have no network and can't see the rest of your home folder. Breeze always asks before running one outside the sandbox, such as `git commit`. Without a sandbox, it asks about every command.
 - **Steps:** open the steps above an answer to see each diff and command output.
 - **Undo** is under the reply for edits made with Breeze's tools. Installed agents edit files themselves, so use Git to go back.
+- **Changed files:** in a Git repository, this button above the message box and on the folder's page shows everything that is not committed yet, whoever changed it. Pick files, write a message and **Commit**. Files that may hold passwords start out unselected. Breeze never pushes from here.
 
 ## Chat
 
+- **Add something while Breeze works.** Just send it. Breeze reads it after the current step, and Antigravity after its reply. **Take back** returns it to the message box until then. After **Stop**, unread messages wait for you to send them.
 - Type `/` at the start of the composer to see Breeze commands. Use the arrow keys and Enter or click a command. Escape dismisses the list. Try `/model`, `/new`, `/library`, `/search`, `/today`, `/settings`, `/notes` or `/attach`.
 - In the chat’s **…** menu, **Archive** keeps the conversation for later. **Delete chat** permanently removes its messages, alternate versions, attachments and scheduled checks from Breeze after confirmation. To delete an archived chat, open it under **Archived chats**. Saved notes, memory and artifacts remain. External services and installed agents may retain their own history.
 - **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and document titles and searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
@@ -115,6 +117,8 @@ Each check uses your model's allowance. A chat checks at most every five minutes
 ### Background tasks
 
 For longer work, such as research or a change in a project, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. **Library → Ongoing** lists them.
+
+When several tasks may change the same Git project, each works in a separate copy, which starts from your files as they are. Edits there don't ask first, because nothing reaches the project until you open the task, look at the changed files and choose **Bring into the project**. That commits nothing. If the project changed the same lines meanwhile, **Combine both** lets the task sort it out, and you review it again.
 
 ### Notifications
 

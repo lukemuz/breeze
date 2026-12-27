@@ -25,6 +25,7 @@ import { useWorkspace } from '../lib/workspace';
 import { chatTitle } from '../lib/notes';
 import { errorMessage, relativeTime } from '../lib/format';
 import { inputClass, primaryButton, secondaryButton } from './Cards';
+import { Changes } from './Changes';
 import { Menu } from './Menu';
 import { Sheet } from './Sheet';
 
@@ -352,6 +353,7 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
                 Open in file manager
               </button>
             )}
+            {p?.linked && <Changes key={p.name} folder={p.name} />}
           </div>
         )}
         {p?.linked && (

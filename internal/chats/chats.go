@@ -66,7 +66,17 @@ type Task struct {
 	Parent string `json:"parent"`
 	// Running is set until the result was reported.
 	Running bool `json:"running,omitempty"`
+	// Copy is the commit that a separate copy of the project started from.
+	// It is empty while the task works in the project itself.
+	Copy string `json:"copy,omitempty"`
+	// Ended says what the user did with the copy.
+	Ended string `json:"ended,omitempty"`
 }
+
+const (
+	CopyBrought   = "brought"
+	CopyDiscarded = "discarded"
+)
 
 // Follow is something Breeze keeps doing in a chat on its own.
 type Follow struct {

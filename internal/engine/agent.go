@@ -48,15 +48,15 @@ func (e *Engine) agentDir(chat string) (string, error) {
 
 // agentFolders returns what an agent may open: the chat's own folder, or in a
 // general chat every linked one.
-func (e *Engine) agentFolders(folder string) []linkedFolder {
+func (e *Engine) agentFolders(session, folder string) []linkedFolder {
 	if folder == "" {
 		return e.linkedFolders()
 	}
-	root, err := e.FolderPath(folder, true)
+	f, err := e.workFolder(session, folder)
 	if err != nil {
 		return nil
 	}
-	return []linkedFolder{{folder, folder, root}}
+	return []linkedFolder{f}
 }
 
 // stopUnlinked ends agents that work in a folder the user just unlinked. They
@@ -80,7 +80,7 @@ func (e *Engine) stopUnlinked() {
 func (e *Engine) stillLinked(folders []linkedFolder) bool {
 	return !slices.ContainsFunc(folders, func(f linkedFolder) bool {
 		now, err := e.FolderPath(f.folder, true)
-		return err != nil || now != f.root
+		return err != nil || now != cmp.Or(f.project, f.root)
 	})
 }
 
@@ -98,10 +98,10 @@ This is a general chat. You can read these folders the user linked, but not chan
 
 // agentPrompt describes the chat's folder to an agent. It reads the project's
 // own instructions itself.
-func (e *Engine) agentPrompt(folder string, opened []linkedFolder) string {
+func (e *Engine) agentPrompt(session, folder string, opened []linkedFolder) string {
 	switch {
 	case folder != "" && len(opened) > 0:
-		return agentToolsPrompt + fmt.Sprintf(agentProjectPrompt, e.Projects.DisplayPath(folder))
+		return agentToolsPrompt + fmt.Sprintf(agentProjectPrompt, e.Projects.DisplayPath(folder)) + e.copyPrompt(session)
 	case folder == "" && len(opened) > 0:
 		places := map[string]string{}
 		for _, f := range opened {
@@ -387,6 +387,13 @@ func (e *Engine) approveStep(ctx context.Context, session string, a agentTurn, s
 	case "Edit", "MultiEdit", "Write", "NotebookEdit":
 		if !a.write {
 			return false, nil
+		}
+		// The user reviews a separate copy before it reaches the project.
+		if f := a.folder[0]; f.project != "" && !slices.ContainsFunc(strings.Split(args.file(), ", "), func(path string) bool {
+			_, err := inFolder(f.root, path)
+			return err != nil || path == ""
+		}) {
+			return true, nil
 		}
 		access, title, text = editAccess, a.agent.Name+" wants to change "+oneLine(shortPath(args.file()), 160), d.Diff
 	case "Bash":

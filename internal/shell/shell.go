@@ -34,8 +34,9 @@ type Command struct {
 	// Cache is a directory that stands in for ~/.cache in the sandbox, so
 	// builds stay fast without touching the real one.
 	Cache string
-	// Hide lists more directories the sandbox must not see.
-	Hide []string
+	// Hide lists more directories the sandbox must not see. Look lists some it
+	// may read.
+	Hide, Look []string
 }
 
 type Result struct {
@@ -97,10 +98,6 @@ func sandboxArgs(c Command, home string) []string {
 			args = append(args, "--bind", c.Cache, filepath.Join(home, ".cache"))
 		}
 	}
-	args = append(args, "--bind", c.Dir, c.Dir)
-	// A hook or setting written here would run later, outside the sandbox.
-	git := filepath.Join(c.Dir, ".git")
-	args = append(args, "--ro-bind-try", git, git)
 	for _, dir := range c.Hide {
 		if rel, err := filepath.Rel(home, dir); home != "" && err == nil && filepath.IsLocal(rel) {
 			continue // Already hidden with the rest of the home folder.
@@ -108,6 +105,13 @@ func sandboxArgs(c Command, home string) []string {
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			args = append(args, "--tmpfs", dir)
 		}
+	}
+	args = append(args, "--bind", c.Dir, c.Dir)
+	// A hook or setting written here would run later, outside the sandbox.
+	git := filepath.Join(c.Dir, ".git")
+	args = append(args, "--ro-bind-try", git, git)
+	for _, dir := range c.Look {
+		args = append(args, "--ro-bind-try", dir, dir)
 	}
 	return append(args, "--chdir", c.Dir)
 }

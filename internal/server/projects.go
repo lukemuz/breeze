@@ -132,3 +132,48 @@ func (s *Server) handleWorkFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]string{"name": p.Name})
 }
+
+// handleChanges shows what changed in a project, or in a chat's separate copy.
+func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	changes, err := s.engine.ProjectChanges(r.Context(), q.Get("folder"), q.Get("session"))
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, changes)
+}
+
+func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Folder, Message string
+		Paths           []string
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	commit, err := s.engine.CommitChanges(r.Context(), req.Folder, req.Message, req.Paths)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	writeOK(w, 200, map[string]any{"commit": commit})
+}
+
+func (s *Server) handleChatCopy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		Action    string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Action != "bring" && req.Action != "combine" && req.Action != "discard" {
+		writeError(w, 400, "choose what to do with the copy")
+		return
+	}
+	conflicts, err := s.engine.EndCopy(r.Context(), req.SessionID, req.Action)
+	if err != nil {
+		turnError(w, err, 200)
+		return
+	}
+	writeOK(w, 200, map[string]any{"conflicts": conflicts})
+}

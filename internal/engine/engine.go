@@ -127,6 +127,8 @@ type Engine struct {
 
 	// sessionMu serializes changes to what a chat contains.
 	sessionMu sync.Mutex
+	// gitMu serializes commits, and making and merging separate copies.
+	gitMu sync.Mutex
 
 	ctx       context.Context
 	following sync.WaitGroup
