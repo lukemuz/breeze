@@ -515,11 +515,17 @@ func (e *Engine) runBinding(session string) luft.ToolBinding {
 			cmd := shell.Command{
 				Dir: f.root, Text: in.Command, Sandbox: sandbox, Timeout: time.Duration(in.Seconds) * time.Second,
 				Cache: filepath.Join(e.DataDir, "cache", "sandbox"), Hide: []string{e.DataDir},
+				OnOutput: func(tail string) { e.streamOutput(session, runTool, tail) },
 			}
 			if f.project != "" {
 				cmd.Look = []string{filepath.Join(f.project, ".git")} // Git keeps a copy's history there.
 			}
 			r, err := shell.Run(ctx, cmd)
+			e.mu.Lock()
+			if turn := e.turns[session]; turn != nil {
+				turn.output = ""
+			}
+			e.mu.Unlock()
 			if err != nil {
 				return "", err
 			}

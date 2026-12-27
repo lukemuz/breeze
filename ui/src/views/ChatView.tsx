@@ -184,6 +184,7 @@ export function ChatView({
   busy,
   reply,
   activity,
+  liveOutput,
   busySince,
   approvals,
   approvalBusy,
@@ -223,6 +224,7 @@ export function ChatView({
   busy: boolean;
   reply: ReturnType<typeof createReply>;
   activity: string;
+  liveOutput?: string;
   busySince: number | null;
   approvals: ApprovalItem[];
   approvalBusy: boolean;
@@ -476,6 +478,7 @@ export function ChatView({
                 <LiveReply
                   reply={reply}
                   activity={activity}
+                  liveOutput={liveOutput}
                   busy={busy}
                   busySince={busySince}
                   unanswered={unanswered}
@@ -820,10 +823,11 @@ function ComposerInput({
 }
 
 function LiveReply({
-  reply, activity, busy, busySince, unanswered, retry,
+  reply, activity, liveOutput, busy, busySince, unanswered, retry,
 }: {
   reply: ReturnType<typeof createReply>;
   activity: string;
+  liveOutput?: string;
   busy: boolean;
   busySince: number | null;
   unanswered: boolean;
@@ -849,18 +853,25 @@ function LiveReply({
       )}
 
       {(busy || draft || activity) && (
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-2">
           {draft ? (
             <>
               <Markdown content={draft} />
               <span className="inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
             </>
           ) : (
-            <div className="inline-flex items-center gap-2 text-sm text-dim">
-              <Loader2 size={15} className="animate-spin text-faint" />
-              <span>{activity || 'Thinking…'}</span>
-              {elapsedSec > 0 && <span className="text-faint tabular-nums">{elapsedSec}s</span>}
-            </div>
+            <>
+              <div className="inline-flex items-center gap-2 text-sm text-dim">
+                <Loader2 size={15} className="animate-spin text-faint" />
+                <span>{activity || 'Thinking…'}</span>
+                {elapsedSec > 0 && <span className="text-faint tabular-nums">{elapsedSec}s</span>}
+              </div>
+              {liveOutput && (
+                <pre className="max-h-40 overflow-auto rounded-xl border border-line bg-well px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap text-soft">
+                  {liveOutput}
+                </pre>
+              )}
+            </>
           )}
         </div>
       )}

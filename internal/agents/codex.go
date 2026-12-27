@@ -212,6 +212,7 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 	defer c.done()
 
 	changes := map[string]codexItem{}
+	var lastOut time.Time
 	working := func() bool {
 		for _, i := range changes {
 			if i.Type == "mcpToolCall" || len(i.steps()) > 0 {
@@ -252,6 +253,23 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 		case "item/agentMessage/delta":
 			talking = true
 			t.Delta(e.Delta)
+		case "item/commandExecution/outputDelta":
+			if e.Delta != "" {
+				item := changes[e.ItemID]
+				item.Output += e.Delta
+				if len(item.Output) > 2400 {
+					item.Output = strings.ToValidUTF8(item.Output[len(item.Output)-1200:], "")
+				}
+				changes[e.ItemID] = item
+				if t.Output != nil && time.Since(lastOut) >= 350*time.Millisecond {
+					lastOut = time.Now()
+					tail := item.Output
+					if len(tail) > 1200 {
+						tail = strings.ToValidUTF8(tail[len(tail)-1200:], "")
+					}
+					t.Output(tail)
+				}
+			}
 		case "item/started":
 			changes[e.Item.ID] = e.Item
 			for _, s := range e.Item.steps() {

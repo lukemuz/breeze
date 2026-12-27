@@ -37,6 +37,8 @@ type Command struct {
 	// Hide lists more directories the sandbox must not see. Look lists some it
 	// may read.
 	Hide, Look []string
+	// OnOutput receives periodic tails of combined stdout/stderr while running.
+	OnOutput func(tail string)
 }
 
 type Result struct {
@@ -167,7 +169,33 @@ func Run(ctx context.Context, c Command) (Result, error) {
 	var out ends
 	cmd.Stdout, cmd.Stderr = &out, &out
 	Group(cmd)
+	var stopTail chan struct{}
+	var tailDone chan struct{}
+	if c.OnOutput != nil {
+		stopTail, tailDone = make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(tailDone)
+			ticker := time.NewTicker(350 * time.Millisecond)
+			defer ticker.Stop()
+			last := 0
+			for {
+				select {
+				case <-stopTail:
+					return
+				case <-ticker.C:
+					if total, tail := out.Snapshot(1200); total > last && tail != "" {
+						last = total
+						c.OnOutput(tail)
+					}
+				}
+			}
+		}()
+	}
 	err = cmd.Run()
+	if stopTail != nil {
+		close(stopTail)
+		<-tailDone
+	}
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
@@ -184,11 +212,14 @@ func Run(ctx context.Context, c Command) (Result, error) {
 
 // ends keeps the start and end of a stream. Errors are usually at one of them.
 type ends struct {
+	mu         sync.Mutex
 	head, tail []byte
 	total      int
 }
 
 func (e *ends) Write(p []byte) (int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	n := len(p)
 	e.total += n
 	if room := keep - len(e.head); room > 0 {
@@ -203,7 +234,31 @@ func (e *ends) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// Snapshot returns the total bytes seen and the last limit bytes of output.
+func (e *ends) Snapshot(limit int) (int, string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.total == 0 {
+		return 0, ""
+	}
+	var raw []byte
+	if len(e.tail) >= limit {
+		raw = e.tail[len(e.tail)-limit:]
+	} else {
+		need := limit - len(e.tail)
+		h := e.head[max(0, len(e.head)-need):]
+		raw = append(append([]byte(nil), h...), e.tail...)
+	}
+	text := string(raw)
+	if !utf8.ValidString(text) {
+		text = strings.ToValidUTF8(text, "")
+	}
+	return e.total, text
+}
+
 func (e *ends) String() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	tail := e.tail[max(0, len(e.tail)-keep):]
 	text := string(e.head)
 	if cut := e.total - len(e.head) - len(tail); cut > 0 {

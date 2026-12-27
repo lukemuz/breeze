@@ -13,7 +13,7 @@ export function useWork(
   folder: string,
   place: string,
   note: Note | undefined,
-  file: { path: string; data: { revision?: string; diff?: string } } | undefined,
+  file: { folder: string; path: string; data: { revision?: string; diff?: string } } | undefined,
 ) {
   const live = notes.filter(
     (n) =>
@@ -25,7 +25,7 @@ export function useWork(
     const destination = model ?? state?.chat_model;
     return (
       destination && {
-        folder,
+        folder: file ? file.folder : folder,
         destination,
         diff: !!file?.data.diff,
         note: note?.id,

@@ -207,6 +207,12 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
 
 export function FilePreview({ file, update }: { file: FileView; update: (f: FileView) => void }) {
   const w = useWorkspace();
+  const markdown = /\.(md|markdown)$/i.test(file.path);
+  const tasks = file.data.tasks ?? [];
+  const completed = tasks.filter((t) => t.done).length;
+  const [draft, setDraft] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
   const refresh = async (diff = !!file.data.diff) => {
     try {
       update({ ...file, data: await w.client.preview(file.folder, file.path, diff) });
@@ -214,10 +220,49 @@ export function FilePreview({ file, update }: { file: FileView; update: (f: File
       w.notify(errorMessage(e, 'File unavailable'));
     }
   };
+  const save = async () => {
+    if (draft === undefined || busy || !file.data.revision) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const next = await w.client.saveFolderFile(file.folder, file.path, file.data.revision, draft);
+      update({ ...file, data: next });
+      setDraft(undefined);
+    } catch (e) {
+      setProblem(errorMessage(e, 'Could not save file'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggleTask = async (line: number, done: boolean) => {
+    if (busy || !file.data.revision) return;
+    setBusy(true);
+    try {
+      const next = await w.client.toggleFolderTask(file.folder, file.path, file.data.revision, line, done);
+      update({ ...file, data: next });
+    } catch (e) {
+      w.notify(errorMessage(e, 'Could not update task'));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <article className="p-5">
-      <div className="flex items-center gap-2">
+    <article className={markdown && !file.data.diff ? 'document mx-auto w-full max-w-3xl px-5 py-4 sm:px-8 sm:py-7' : 'p-5'}>
+      <div className="flex flex-wrap items-center gap-2">
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{file.path}</h1>
+        {!file.data.diff && file.data.revision && (
+          <button
+            type="button"
+            className={secondaryButton}
+            onClick={() => {
+              setProblem('');
+              setDraft(file.data.text ?? '');
+            }}
+          >
+            <Pencil size={14} />
+            Edit
+          </button>
+        )}
         <button className={secondaryButton} onClick={() => void refresh(!file.data.diff)}>
           {file.data.diff ? 'File' : 'Git diff'}
         </button>
@@ -227,7 +272,59 @@ export function FilePreview({ file, update }: { file: FileView; update: (f: File
         </button>
       </div>
       <p className="my-3 text-xs text-dim">The model reads this version with your next message · {file.data.revision?.slice(0, 8)}</p>
-      <pre className="overflow-auto rounded-xl bg-well p-4 text-sm">{file.data.diff || file.data.text}</pre>
+      {markdown && !file.data.diff && tasks.length > 0 && (
+        <div className="mb-3 flex items-center gap-2 text-xs text-dim" role="status">
+          <span className="progress-track h-1.5 w-20 overflow-hidden rounded-full bg-active">
+            <span className="block h-full rounded-full bg-good" style={{ width: (completed / tasks.length) * 100 + '%' }} />
+          </span>
+          {completed === tasks.length ? (
+            <span className="all-done inline-flex items-center gap-1 text-good">
+              <CheckCheck size={14} /> All done
+            </span>
+          ) : (
+            completed + ' of ' + tasks.length + ' done'
+          )}
+        </div>
+      )}
+      {file.data.diff ? (
+        <pre className="overflow-auto rounded-xl bg-well p-4 text-sm">{file.data.diff}</pre>
+      ) : markdown ? (
+        <Markdown content={file.data.text ?? ''} tasks={tasks} onToggle={(t) => void toggleTask(t.line, !t.done)} />
+      ) : (
+        <pre className="overflow-auto rounded-xl bg-well p-4 text-sm">{file.data.text}</pre>
+      )}
+      <Sheet open={draft !== undefined} title={'Edit ' + file.path} onClose={() => setDraft(undefined)}>
+        {draft !== undefined && (
+          <form
+            className="flex min-h-0 flex-col gap-3 overflow-auto"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <textarea
+              autoFocus
+              className={inputClass + ' h-[45dvh] min-h-32 font-mono text-sm leading-6'}
+              aria-label="File text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            {problem && (
+              <p role="alert" className="text-danger">
+                {problem}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button type="button" className={secondaryButton} onClick={() => setDraft(undefined)}>
+                Cancel
+              </button>
+              <button disabled={busy} className={primaryButton}>
+                Save file
+              </button>
+            </div>
+          </form>
+        )}
+      </Sheet>
     </article>
   );
 }

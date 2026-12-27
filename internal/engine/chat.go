@@ -29,15 +29,15 @@ type chatTurn struct {
 	target string
 	// folder is where the chat is kept. place is the linked folder it works
 	// in, which can change during the turn. moves counts how often it did.
-	folder, place   string
-	moves           int
-	revisionMu      sync.Mutex
-	revisions       map[string]string
-	sources         map[string]string
-	suggestion      *Suggestion
-	cancel          context.CancelCauseFunc
-	done            chan struct{}
-	draft, activity string
+	folder, place           string
+	moves                   int
+	revisionMu              sync.Mutex
+	revisions               map[string]string
+	sources                 map[string]string
+	suggestion              *Suggestion
+	cancel                  context.CancelCauseFunc
+	done                    chan struct{}
+	draft, activity, output string
 	// live are the steps finished so far, shown until the turn is saved.
 	live []ChatMessage
 	// gap is set when what is written next starts a new passage.
@@ -154,6 +154,33 @@ func (e *Engine) IsBusy() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.turns) > 0
+}
+
+// LiveOutput returns the latest streamed command output for a busy chat.
+func (e *Engine) LiveOutput(id string) string {
+	if id == "" {
+		id = MainSession
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t := e.turns[id]; t.busy() {
+		return t.output
+	}
+	return ""
+}
+
+func (e *Engine) streamOutput(session, tool, tail string) {
+	e.mu.Lock()
+	turn := e.turns[session]
+	wake := turn != nil && turn.wake
+	if turn != nil {
+		turn.touched = time.Now()
+		turn.output = tail
+	}
+	e.mu.Unlock()
+	if !wake {
+		e.publish(WireEvent{Type: "tool_output", SessionID: session, ToolName: tool, Text: tail})
+	}
 }
 
 // SessionBusy reports whether a chat is answering. A check Breeze started

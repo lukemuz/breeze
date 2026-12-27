@@ -447,3 +447,58 @@ func TestWorkInOneProject(t *testing.T) {
 		t.Fatal("access survived parent unlink")
 	}
 }
+
+func TestFolderMarkdownEditToggleAndFiles(t *testing.T) {
+	e, ctx := newTestEngine(t), t.Context()
+	root, _ := repo(t, e, map[string]string{
+		"README.md":  "# Plan\n- [ ] Ship feature\n- [x] Done item\n",
+		"src/app.go": "package app\n",
+		".env":       "SECRET=1\n",
+		".gitignore": "ignored.log\n",
+	})
+	put(t, filepath.Join(root, "ignored.log"), "noise\n")
+
+	p, err := e.Preview("demo", "README.md")
+	if err != nil || len(p.Tasks) != 2 || p.Tasks[0].Done || !p.Tasks[1].Done {
+		t.Fatalf("unexpected markdown preview: %+v %v", p, err)
+	}
+	// Toggling a checkbox writes cleanly with zero Breeze metadata header.
+	toggled, err := e.ToggleFolderTask(ctx, "demo", "README.md", p.Revision, p.Tasks[0].Line, true)
+	if err != nil || len(toggled.Tasks) != 2 || !toggled.Tasks[0].Done {
+		t.Fatalf("toggle failed: %+v %v", toggled, err)
+	}
+	disk := got(t, filepath.Join(root, "README.md"))
+	if strings.Contains(disk, "<!-- breeze") || !strings.Contains(disk, "- [x] Ship feature") {
+		t.Fatalf("unexpected file on disk: %q", disk)
+	}
+	// Stale revision fails with conflict.
+	if _, err := e.SaveFolderFile(ctx, "demo", "README.md", p.Revision, "overwrite"); !errors.Is(err, notebook.ErrConflict) {
+		t.Fatalf("expected conflict on stale revision, got %v", err)
+	}
+	// Direct save updates file cleanly.
+	saved, err := e.SaveFolderFile(ctx, "demo", "README.md", toggled.Revision, "# Plan\nUpdated text\n")
+	if err != nil || saved.Text != "# Plan\nUpdated text\n" || got(t, filepath.Join(root, "README.md")) != "# Plan\nUpdated text\n" {
+		t.Fatalf("save failed: %+v %v", saved, err)
+	}
+	// Private and hidden files are refused.
+	if _, err := e.SaveFolderFile(ctx, "demo", ".env", "any", "x"); err == nil {
+		t.Fatal("allowed writing private .env")
+	}
+
+	// FolderFiles lists visible repo files (excluding .env, .gitignore, ignored.log).
+	files, err := e.FolderFiles(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(files, ",") != "README.md,src/app.go" {
+		t.Fatalf("unexpected repo file list: %v", files)
+	}
+
+	// Also works in a non-Git linked folder.
+	plain := linkFolder(t, e, "Plain", map[string]string{"notes.md": "hello\n", "sub/a.txt": "a\n", ".hidden": "x\n"})
+	_ = plain
+	plainFiles, err := e.FolderFiles(ctx, "plain")
+	if err != nil || strings.Join(plainFiles, ",") != "notes.md,sub/a.txt" {
+		t.Fatalf("unexpected plain folder file list: %v %v", plainFiles, err)
+	}
+}

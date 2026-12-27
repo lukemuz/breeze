@@ -286,7 +286,7 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 
 	progress := func(text string) {
 		e.mu.Lock()
-		turn.touched, turn.activity = time.Now(), text
+		turn.touched, turn.activity, turn.output = time.Now(), text, ""
 		e.mu.Unlock()
 		if !turn.wake {
 			e.publish(WireEvent{Type: "tool_start", SessionID: base.ID, Text: text})
@@ -296,7 +296,7 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 		log.step(name, input, result, failed)
 		_, done := step(name, input)
 		e.mu.Lock()
-		turn.touched, turn.activity, turn.gap = time.Now(), "Thinking…", true
+		turn.touched, turn.activity, turn.output, turn.gap = time.Now(), "Thinking…", "", true
 		turn.outside = turn.outside || readsOutside(name)
 		if done != "" {
 			turn.finished(rand.Text(), name, done, failed)
@@ -414,6 +414,7 @@ func (e *Engine) runAgent(ctx context.Context, turn *chatTurn, base turnBase, re
 			}
 			finished(s.Name, s.Input, s.Result, s.Failed)
 		},
+		Output: func(tail string) { e.streamOutput(base.ID, "Bash", tail) },
 	})
 	if err != nil {
 		return nil, err
