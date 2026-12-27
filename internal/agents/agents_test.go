@@ -118,8 +118,8 @@ func TestAgents(t *testing.T) {
 					t.Fatal(args)
 				}
 			case config.ProviderCodex:
-				if !strings.HasSuffix(look.Mode, "read-only") {
-					t.Fatal(look.Mode)
+				if !slices.Contains(look.Reads, "/some/project") || !slices.Contains(look.Reads, dir) || slices.Contains(look.Reads, "/") || look.Reviewer != "user" {
+					t.Fatalf("%+v", look)
 				}
 			case config.ProviderAntigravity:
 				if look.Mode != "plan" || !strings.Contains(args, "--add-dir /some/project") {

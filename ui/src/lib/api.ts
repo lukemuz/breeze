@@ -404,6 +404,8 @@ export interface BreezeState {
   chat_busy: boolean;
   live_draft: string;
   live_activity: string;
+  /** Sent while Breeze was working and not read yet. */
+  waiting?: ChatMessage[];
   approvals: ApprovalItem[];
   pending_count: number;
   inbox: InboxItem[];
@@ -422,6 +424,7 @@ export interface WireEvent {
   position?: number;
   type:
     | 'connected'
+    | 'delivered'
     | 'token'
     | 'tool_start'
     | 'tool_end'
@@ -538,6 +541,13 @@ export class BreezeClient {
   }
   models(agent?: string): Promise<{ models: ModelOption[]; problem?: string }> {
     return this.request('/api/models' + (agent ? '?' + new URLSearchParams({ agent }) : ''));
+  }
+  /** Sends what was left waiting when a reply stopped. */
+  sendWaiting(session: string): Promise<unknown> {
+    return this.post('/api/chat/waiting', { session_id: session });
+  }
+  takeBack(session: string, id: string): Promise<unknown> {
+    return this.post('/api/chat/waiting', { session_id: session, take_back: id });
   }
   cancelChat(session = MAIN_SESSION): Promise<{ ok: boolean; stopped: boolean }> {
     return this.post('/api/chat/cancel', { session_id: session });

@@ -13,6 +13,7 @@ import (
 	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chatgpt"
+	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/engine"
@@ -45,6 +46,7 @@ type StateResponse struct {
 	ChatBusy       bool                    `json:"chat_busy"`
 	LiveDraft      string                  `json:"live_draft"`
 	LiveActivity   string                  `json:"live_activity"`
+	Waiting        []engine.ChatMessage    `json:"waiting"`
 	Approvals      []approvals.Item        `json:"approvals"`
 	PendingCount   int                     `json:"pending_count"`
 	Inbox          []inbox.Item            `json:"inbox"`
@@ -109,6 +111,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		ChatFollow:    s.engine.Following(r.Context(), sessionID),
 		ChatAllowed:   s.engine.Allowed(r.Context(), sessionID),
 		Messages:      msgs,
+		Waiting:       s.engine.Waiting(r.Context(), sessionID),
 		ChatBusy:      busy,
 		LiveDraft:     draft,
 		LiveActivity:  activity,
@@ -266,10 +269,6 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if duplicate() {
 		return
 	}
-	if s.engine.SessionBusy(req.SessionID) {
-		writeError(w, http.StatusConflict, engine.ErrBusy.Error())
-		return
-	}
 	chatReq := engine.ChatRequest{
 		Work:        req.Work,
 		RequestID:   req.RequestID,
@@ -280,7 +279,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		Artifact:    req.Artifact,
 	}
 	if !req.Sync {
-		if err := s.engine.StartChatRequest(context.Background(), chatReq); err != nil {
+		queued, err := s.engine.Send(r.Context(), chatReq)
+		if err != nil {
 			if duplicate() {
 				return
 			}
@@ -291,7 +291,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			writeError(w, code, err.Error())
 			return
 		}
-		writeOK(w, http.StatusAccepted, map[string]any{"status": "accepted"})
+		status := "accepted"
+		if queued {
+			status = "waiting"
+		}
+		writeOK(w, http.StatusAccepted, map[string]any{"status": status})
 		return
 	}
 	reply, err := s.engine.SendChatRequest(r.Context(), chatReq)
@@ -359,6 +363,30 @@ func (s *Server) handleChatCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, 200, map[string]any{"stopped": s.engine.CancelChat(req.SessionID)})
+}
+
+// handleChatWaiting takes back a message that was not read yet, or sends the
+// ones left when a reply stopped.
+func (s *Server) handleChatWaiting(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		TakeBack  string `json:"take_back"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	err := error(nil)
+	if req.TakeBack != "" {
+		err = s.engine.TakeBack(r.Context(), req.SessionID, req.TakeBack)
+	} else {
+		err = s.engine.AnswerQueued(r.Context(), req.SessionID)
+	}
+	if errors.Is(err, chats.ErrQueued) {
+		writeError(w, 409, "Breeze already read this message.")
+		return
+	}
+	turnError(w, err, 200)
 }
 
 func (s *Server) handleArchives(w http.ResponseWriter, r *http.Request) {

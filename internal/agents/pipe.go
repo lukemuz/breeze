@@ -18,7 +18,7 @@ type pipe struct {
 	stop context.CancelCauseFunc
 	cmd  *exec.Cmd
 	in   *json.Encoder
-	out  *bufio.Scanner
+	out  chan []byte
 	done func()
 }
 
@@ -55,8 +55,19 @@ func (a Agent) open(ctx context.Context, dir string, env []string, args ...strin
 		return nil, errors.New("could not start " + a.Name)
 	}
 	unblock := context.AfterFunc(ctx, func() { _ = out.Close() })
-	p := &pipe{ctx: ctx, stop: stop, cmd: cmd, in: json.NewEncoder(in), out: bufio.NewScanner(out)}
-	p.out.Buffer(nil, 32<<20) // One line can hold a whole file or image.
+	p := &pipe{ctx: ctx, stop: stop, cmd: cmd, in: json.NewEncoder(in), out: make(chan []byte)}
+	go func() {
+		defer close(p.out)
+		lines := bufio.NewScanner(out)
+		lines.Buffer(nil, 32<<20) // One line can hold a whole file or image.
+		for lines.Scan() {
+			select {
+			case p.out <- bytes.Clone(lines.Bytes()):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	p.done = sync.OnceFunc(func() {
 		_ = in.Close()
 		unblock()
@@ -68,12 +79,25 @@ func (a Agent) open(ctx context.Context, dir string, env []string, args ...strin
 
 // next reads the following object and skips anything else.
 func (p *pipe) next(v any) error {
-	for p.out.Scan() {
-		if line := p.out.Bytes(); len(line) > 0 && line[0] == '{' && json.Unmarshal(line, v) == nil {
-			return nil
+	_, err := p.wait(v, nil)
+	return err
+}
+
+// wait is next, unless more is signaled first.
+func (p *pipe) wait(v any, more <-chan struct{}) (signaled bool, err error) {
+	for {
+		select {
+		case <-more:
+			return true, nil
+		case line, ok := <-p.out:
+			if !ok {
+				return false, p.failure()
+			}
+			if len(line) > 0 && line[0] == '{' && json.Unmarshal(line, v) == nil {
+				return false, nil
+			}
 		}
 	}
-	return p.failure()
 }
 
 func (p *pipe) send(v any) error {

@@ -58,6 +58,10 @@ type chatTurn struct {
 	// that it may.
 	acted   bool
 	touched time.Time
+	// stopped is set when the user ends the turn.
+	stopped bool
+	// more tells an installed agent about a message sent while it works.
+	more chan struct{}
 }
 
 // quietTool hides bookkeeping that has its own display or none.
@@ -207,6 +211,8 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	var err error
 	if req.wake != nil {
 		userMsg = wakeMessage(req.wake.follow, req.wake.due, req.wake.now)
+	} else if len(req.waited) > 0 {
+		userMsg = joined(req.waited)
 	} else if !req.Retry && req.Edit == "" {
 		if userMsg, err = buildUserMessage(ctx, req.Text, req.Attachments); err != nil {
 			return ChatMessage{}, err
@@ -224,7 +230,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	started := time.Now()
 	turnCtx, cancel := context.WithCancelCause(ctx)
-	turn := &chatTurn{folder: stored.Folder, sources: map[string]string{}, revisions: map[string]string{}, cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0 || req.task, tools: ids, wake: req.wake != nil, touched: started}
+	turn := &chatTurn{folder: stored.Folder, sources: map[string]string{}, revisions: map[string]string{}, cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0 || req.task, tools: ids, wake: req.wake != nil, touched: started, more: make(chan struct{}, 1)}
 	for {
 		e.mu.Lock()
 		if e.turns[sessionID] == nil {
@@ -243,9 +249,14 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		cancel(nil)
 		e.mu.Lock()
 		delete(e.turns, sessionID)
+		stopped := turn.stopped
 		e.mu.Unlock()
 		close(turn.done)
 		e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
+		// After a stop or a problem the user decides what to do with the rest.
+		if !stopped && (turnErr == nil || turn.wake) {
+			e.answerQueued(sessionID)
+		}
 	}()
 
 	fail := func(err error) (ChatMessage, error) {
@@ -426,7 +437,8 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		System:  system + now,
 		Tools:   tools,
 		Context: luft.ContextManager{MaxTokens: limit, KeepRecent: 20, TokenCounter: countTokens},
-		MaxIter: iterations,
+		// One step at a time, so that a message can join between them.
+		MaxIter: 1,
 	}
 
 	position := 0
@@ -487,30 +499,75 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			recorder.lastModel = nil
 		}
 	}
+	model := e.resolved(cfg)
+	// deliver saves what was said so far and adds the messages sent meanwhile.
+	deliver := func(waiting []chats.Queued, take func() ([]luft.Message, map[string]string)) error {
+		next, err := e.deliver(turnCtx, turn, base, func() []chats.Message {
+			said, surfaces := take()
+			return segment(said, model, surfaces)
+		}, shortened, waiting)
+		if err == nil {
+			base, shortened, position = next, condensed{}, 0
+		}
+		return err
+	}
 	var said string
 	var stepErr error
 	var session *chats.NativeSession
 	if native != nil {
 		native.context, native.now, native.tools = system, now, tools
 		log := &agentLog{surfaces: surfaces}
-		session, stepErr = e.runAgent(turnCtx, turn, base, req, history, *native, log, onToken)
+		session, stepErr = e.runAgent(turnCtx, turn, base, req, history, *native, log, onToken, func(waiting []chats.Queued) error { return deliver(waiting, log.take) })
 		newTurns, said = log.end()
+		surfaces = log.surfaces
 		if stepErr == nil && len(newTurns) == 0 && turn.quiet == nil {
 			stepErr = errors.New("the agent returned nothing")
 		}
 	} else {
-		var result luft.LoopResult
-		result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
-		if stepErr != nil && len(newTurns) == 0 && len(tools.ProviderTools) > 0 && searchProblem(stepErr) {
-			// Answer with Breeze's own search instead.
-			e.refuseSearch(cfg)
-			agent.Tools = buildTools()
+		for step := 1; ; step++ {
+			var result luft.LoopResult
 			result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
+			if stepErr != nil && step == 1 && len(newTurns) == 0 && len(tools.ProviderTools) > 0 && searchProblem(stepErr) {
+				// Answer with Breeze's own search instead.
+				e.refuseSearch(cfg)
+				agent.Tools = buildTools()
+				result, stepErr = agent.StepStream(turnCtx, history, onToken, saveResults)
+			}
+			unfinished := errors.Is(stepErr, luft.ErrMaxIter)
+			if stepErr != nil && (!unfinished || step >= iterations) {
+				break
+			}
+			stepErr = nil
+			if !unfinished && recorder.lastModel != nil {
+				newTurns = append(newTurns, *recorder.lastModel)
+				recorder.lastModel = nil
+			}
+			history, said = result.Messages, result.FinalText()
+			agent.Context = luft.ContextManager{} // It would drop the question itself.
+			waiting := e.waiting(turnCtx, turn, sessionID)
+			if len(waiting) > 0 {
+				stepErr = deliver(waiting, func() ([]luft.Message, map[string]string) {
+					said, links := newTurns, surfaces
+					newTurns, surfaces = nil, map[string]string{}
+					return said, links
+				})
+				if stepErr == nil {
+					msg := joined(waiting)
+					if !images {
+						msg = withoutImages([]luft.Message{msg})[0]
+					}
+					history = append(history, msg)
+				} else if !errors.Is(stepErr, chats.ErrQueued) {
+					break
+				} else {
+					waiting, stepErr = nil, nil // The user took it back just now.
+				}
+			}
+			if !unfinished && len(waiting) == 0 {
+				break
+			}
+			history = withinLimit(history, limit)
 		}
-		if stepErr == nil && recorder.lastModel != nil {
-			newTurns = append(newTurns, *recorder.lastModel)
-		}
-		said = result.FinalText()
 	}
 	e.mu.Lock()
 	saves := turn.saves
@@ -542,18 +599,9 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		}
 	}
 
-	replies := make([]chats.Message, len(newTurns))
-	model := e.resolved(cfg)
-	for i, m := range newTurns {
-		replies[i].Message = m
-		if m.Role == luft.RoleAssistant {
-			replies[i].Model = &model
-		}
-	}
+	replies := segment(newTurns, model, surfaces)
 	last := &replies[len(replies)-1]
-	last.Native = session
-	last.Surfaces = surfaces
-	last.Saved = saves
+	last.Native, last.Saved = session, saves
 	if stepErr == nil && turn.suggestion != nil && said != "" {
 		last.Suggestion = turn.suggestion
 	}
@@ -658,7 +706,7 @@ func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, stored chats.Cha
 		details.Remembered = base.path[at].Remembered
 		base.path = base.path[:at]
 	}
-	added, err := e.Chats.Append(ctx, c.ID, parent, c.Head, chats.Message{Message: msg, Details: details})
+	added, err := e.Chats.Append(ctx, c.ID, parent, c.Head, chats.Message{Message: msg, Details: details, Waited: queuedIDs(req.waited)})
 	if err != nil {
 		return base, err
 	}
@@ -709,6 +757,9 @@ func (e *Engine) CancelChat(id string) bool {
 	if turn == nil {
 		return false
 	}
+	e.mu.Lock()
+	turn.stopped = true
+	e.mu.Unlock()
 	turn.cancel(nil)
 	return true
 }

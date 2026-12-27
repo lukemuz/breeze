@@ -127,6 +127,8 @@ type Message struct {
 	Details
 	// Text is what a person sees, without files or tool data.
 	Text string
+	// Waited lists the queued messages this one delivers.
+	Waited []string
 }
 
 // NativeSession belongs to exactly one assistant answer. It is consumed
@@ -213,6 +215,13 @@ CREATE TABLE IF NOT EXISTS messages (
 	details TEXT NOT NULL,
 	text TEXT NOT NULL,
 	name TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS queue (
+	seq INTEGER PRIMARY KEY,
+	id TEXT NOT NULL UNIQUE,
+	chat TEXT NOT NULL REFERENCES chats(id) ON UPDATE CASCADE ON DELETE CASCADE,
+	at TEXT NOT NULL,
+	content TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS messages_parent ON messages(chat, parent, seq);
 CREATE TABLE IF NOT EXISTS display_content (
@@ -506,6 +515,11 @@ func (s *Store) Append(ctx context.Context, chat, parent, from string, msgs ...M
 				}
 				if n, err := res.RowsAffected(); err != nil || n != 1 {
 					return ErrDelivery
+				}
+			}
+			for _, id := range m.Waited {
+				if err := takeQueued(ctx, q, chat, id); err != nil {
+					return err
 				}
 			}
 			m.Parent, parent = parent, m.ID

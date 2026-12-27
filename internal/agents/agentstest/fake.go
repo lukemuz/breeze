@@ -4,6 +4,8 @@
 //	edit <path> <text>   ask, then write the file
 //	run <command>        ask, then report the command without running it
 //	tool <name> <json>   call one of Breeze's tools
+//	hear                 work until the user says something else
+//	late                 the same, but finish the reply before reading it
 //	fail, signin, hang   end badly
 package agentstest
 
@@ -13,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,6 +34,8 @@ type Run struct {
 	Images    int
 	Resumed   string
 	Mode      string
+	Reviewer  string
+	Reads     []string
 	Tools     []string
 	Decisions []bool
 	Leaked    []string
@@ -108,6 +113,9 @@ type fake struct {
 	version     bool
 	calls       int
 	session     string
+	// hear waits for a message during a step and returns it.
+	hear func() string
+	late object
 }
 
 func (f *fake) save() {
@@ -184,7 +192,10 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 	f.listTools()
 	f.save()
 	defer f.save()
-	_, message, _ := strings.Cut(f.log.Prompt, "Current user message:\n")
+	_, message, ok := strings.Cut(f.log.Prompt, "Current user message:\n")
+	if !ok {
+		message = f.log.Prompt
+	}
 	answer := f.kind + " answer"
 	for line := range strings.SplitSeq(message, "\n") {
 		verb, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
@@ -218,6 +229,12 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 			if len(blocks) > 0 {
 				answer += ". " + str(blocks[0], "text")
 			}
+		case "hear":
+			if f.hear != nil {
+				answer += ". Heard " + strings.TrimSpace(f.hear())
+			}
+		case "late":
+			f.late = f.read()
 		case "signin":
 			fmt.Fprintln(os.Stderr, "Error: authentication required. private diagnostic")
 			time.Sleep(time.Minute)
@@ -240,24 +257,39 @@ func (f *fake) claude() {
 		f.url = str(cfg, "mcpServers", "breeze", "url")
 		f.secret = strings.TrimPrefix(str(cfg, "mcpServers", "breeze", "headers", "Authorization"), "Bearer ")
 	}
+	take := func(m object) string {
+		content, _ := at(m, "message", "content").([]any)
+		var text string
+		for _, b := range content {
+			if str(b, "type") == "image" {
+				f.log.Images++
+			}
+			text += str(b, "text")
+		}
+		if slices.Contains(f.log.Args, "--replay-user-messages") {
+			m["isReplay"] = true
+			f.send(m)
+		}
+		return text
+	}
 	first := f.read()
 	if str(first, "type") == "control_request" {
 		f.send(object{"type": "control_response", "response": object{"response": object{"models": []object{{"value": "sonnet", "displayName": "Sonnet"}, {"value": "opus", "displayName": "Opus"}}}}})
 		return
 	}
-	content, _ := at(first, "message", "content").([]any)
-	for _, b := range content {
-		if str(b, "type") == "image" {
-			f.log.Images++
-		}
-		f.log.Prompt += str(b, "text")
-	}
+	f.log.Prompt = take(first)
 	say := func(role string, block object) {
 		f.send(object{"type": role, "message": object{"role": role, "content": []object{block}}})
 	}
 	text := func(s string) {
 		f.send(object{"type": "stream_event", "event": object{"type": "content_block_delta", "delta": object{"type": "text_delta", "text": s}}})
 		say("assistant", object{"type": "text", "text": s})
+	}
+	f.hear = func() string {
+		say("assistant", object{"type": "tool_use", "id": "slow", "name": "Bash", "input": object{"command": "make slow"}})
+		heard := f.read()
+		say("user", object{"type": "tool_result", "tool_use_id": "slow", "content": "made", "is_error": false})
+		return take(heard)
 	}
 	text("Looking.")
 	answer := f.act(func(id, kind, subject, body string) bool {
@@ -277,6 +309,12 @@ func (f *fake) claude() {
 	}
 	text(answer)
 	f.send(object{"type": "result", "subtype": "success", "session_id": "session-claude", "result": answer})
+	if f.late != nil {
+		answer = "Also " + strings.TrimSpace(take(f.late))
+		text(answer)
+		f.send(object{"type": "result", "subtype": "success", "session_id": "session-claude", "result": answer})
+	}
+	f.read() // It waits for more until Breeze closes it.
 }
 
 var tomlString = regexp.MustCompile(`(url|bearer_token_env_var)="([^"]+)"`)
@@ -300,7 +338,11 @@ func (f *fake) codex() {
 		case "thread/start", "thread/resume":
 			f.log.Resumed = str(m, "params", "threadId")
 			f.log.Mode = str(m, "params", "approvalPolicy") + " " + str(m, "params", "sandbox")
-			reply(object{"thread": object{"id": "session-codex"}})
+			profile := str(m, "params", "config", "default_permissions")
+			files, _ := at(m, "params", "config", "permissions", profile, "filesystem").(object)
+			f.log.Reads = slices.Sorted(maps.Keys(files))
+			f.log.Reviewer = str(m, "params", "approvalsReviewer")
+			reply(object{"thread": object{"id": "session-codex"}, "activePermissionProfile": object{"id": profile}})
 		case "turn/start":
 			input, _ := at(m, "params", "input").([]any)
 			for _, b := range input {
@@ -321,6 +363,24 @@ func (f *fake) codex() {
 				}
 				return object{"type": "fileChange", "id": id, "status": status, "changes": []object{{"path": subject, "kind": object{"type": "update"}, "diff": "@@ -1,0 +1,1 @@\n+" + body + "\n"}}}
 			}
+			steer := func(m object, ok bool) string {
+				if str(m, "method") != "turn/steer" || str(m, "params", "expectedTurnId") != "t" {
+					return ""
+				}
+				if !ok {
+					f.send(object{"id": m["id"], "error": object{"message": "no active turn"}})
+					return ""
+				}
+				f.send(object{"id": m["id"], "result": object{"turnId": "t"}})
+				input, _ := at(m, "params", "input").([]any)
+				return str(input[0], "text")
+			}
+			f.hear = func() string {
+				slow := item("slow", "run", "make slow", "", "completed")
+				note("item/started", object{"item": slow})
+				defer note("item/completed", object{"item": slow})
+				return steer(f.read(), true)
+			}
 			text("Looking.")
 			answer := f.act(func(id, kind, subject, body string) bool {
 				note("item/started", object{"item": item(id, kind, subject, body, "inProgress")})
@@ -339,6 +399,10 @@ func (f *fake) codex() {
 			}
 			text(answer)
 			note("turn/completed", object{"turn": object{"status": "completed"}})
+			if f.late != nil {
+				steer(f.late, false)
+				f.late, f.log.Prompt = nil, ""
+			}
 		}
 	}
 }

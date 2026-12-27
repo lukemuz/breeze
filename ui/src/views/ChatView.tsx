@@ -37,6 +37,7 @@ import { Menu } from '../components/Menu';
 import { Remembered } from '../components/Remembered';
 import { Saved } from '../components/Saved';
 import { UserMessage } from '../components/UserMessage';
+import { Waiting } from '../components/Waiting';
 import { activeAgents, isAgent, modelName } from '../lib/models';
 import { VoiceButton } from '../components/VoiceButton';
 import {
@@ -167,6 +168,9 @@ function ChatTranscript({ empty, sent, children }: { empty: boolean; sent: numbe
 
 export function ChatView({
   messages,
+  waiting,
+  onSendWaiting,
+  onTakeBack,
   folder,
   ready,
   workView,
@@ -197,6 +201,10 @@ export function ChatView({
   onLibrary,
 }: {
   messages: ChatMessage[];
+  /** Sent while Breeze was working and not read yet. */
+  waiting: ChatMessage[];
+  onSendWaiting: () => void;
+  onTakeBack: (message: ChatMessage) => void;
   folder: string;
   ready: boolean;
   workView?: React.ReactNode;
@@ -294,7 +302,7 @@ export function ChatView({
     if (command) return runCommand(command);
     if (t === '/') return composerRef.current?.focus();
     const pending = attachments;
-    if (!ready || drafts.draft.pending || drafts.draft.recovered || (!t && !pending.length) || busy || unconfigured) return;
+    if (!ready || drafts.draft.pending || drafts.draft.recovered || (!t && !pending.length) || unconfigured) return;
     const payload = pending.map(({ name, media_type, data }) => ({ name, media_type, data }));
     setSent((n) => n + 1);
     if (await onSend(t, tools, payload)) setAttachments([]);
@@ -451,6 +459,7 @@ export function ChatView({
                   unanswered={unanswered}
                   retry={<RetryMenu busy={busy || unconfigured || !ready} onRetry={retry} />}
                 />
+                <Waiting messages={waiting} busy={busy} laterOnly={provider === 'agy'} onTakeBack={onTakeBack} onSend={onSendWaiting} />
               </ChatTranscript>
             </div>
           )}
@@ -553,6 +562,7 @@ export function ChatView({
                 welcome={welcome}
                 alongside={alongside}
                 workShown={!!workView}
+                busy={busy}
                 artifact={artifact}
                 addFiles={addFiles}
                 send={send}
@@ -560,7 +570,6 @@ export function ChatView({
               <div className="flex items-center gap-0.5">
                 <Menu
                   label="Add files or notes"
-                  disabled={busy}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-dim transition hover:bg-hover hover:text-ink disabled:opacity-40"
                   items={[
                     {
@@ -569,7 +578,7 @@ export function ChatView({
                       disabled: attachments.length >= MAX_ATTACHMENTS,
                       onSelect: () => fileInputRef.current?.click(),
                     },
-                    { label: 'Notes', icon: NotebookText, onSelect: () => setPickingNotes(true) },
+                    { label: 'Notes', icon: NotebookText, disabled: busy, onSelect: () => setPickingNotes(true) },
                   ]}
                 >
                   <Plus className="h-5 w-5" />
@@ -590,21 +599,19 @@ export function ChatView({
                 {!unconfigured && <ToolPicker disabled={busy} value={tools} change={setTools} />}
                 <span className="flex-1" />
                 {welcome && contextBar}
-                {!busy && (
-                  <VoiceButton
-                    disabled={busy || unconfigured || !ready}
-                    onTranscript={(text, autoSend) => {
-                      const composer = drafts.text.get();
-                      const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
-                      if (autoSend && ready && !navigator.maxTouchPoints) void send(combined);
-                      else {
-                        setComposer(combined);
-                        composerRef.current?.focus();
-                      }
-                    }}
-                  />
-                )}
-                {busy ? (
+                <VoiceButton
+                  disabled={unconfigured || !ready}
+                  onTranscript={(text, autoSend) => {
+                    const composer = drafts.text.get();
+                    const combined = composer.trim() ? `${composer.trim()} ${text}` : text;
+                    if (autoSend && ready && !navigator.maxTouchPoints) void send(combined);
+                    else {
+                      setComposer(combined);
+                      composerRef.current?.focus();
+                    }
+                  }}
+                />
+                {busy && (
                   <button
                     type="button"
                     onClick={onStop}
@@ -613,7 +620,8 @@ export function ChatView({
                     <Square className="h-3 w-3 fill-current" />
                     Stop
                   </button>
-                ) : (
+                )}
+                {(!busy || !!drafts.draft.text?.trim() || !!attachments.length) && (
                   <button
                     type="button"
                     disabled={
@@ -680,7 +688,7 @@ type SlashCommand = { name: string; label: string; run: () => void };
 
 function ComposerInput({
   commands, onCommand,
-  drafts, composerRef, welcome, alongside, workShown, artifact, addFiles, send,
+  drafts, composerRef, welcome, alongside, workShown, busy, artifact, addFiles, send,
 }: {
   drafts: ReturnType<typeof useDraft>;
   commands: SlashCommand[];
@@ -689,6 +697,7 @@ function ComposerInput({
   welcome: boolean;
   alongside: boolean;
   workShown: boolean;
+  busy: boolean;
   artifact?: string;
   addFiles: (files: File[]) => Promise<void>;
   send: () => Promise<void>;
@@ -780,7 +789,7 @@ function ComposerInput({
             void send();
           }
         }}
-        placeholder={artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…  / for commands'}
+        placeholder={busy ? 'Add something while Breeze works…' : artifact ? `Ask Breeze, or change ${artifact}…` : 'Ask Breeze…  / for commands'}
         aria-label="Message Breeze"
         className="block max-h-36 min-h-9 w-full resize-none bg-transparent px-2 py-1.5 text-base sm:text-[15px] text-ink placeholder:text-faint focus:outline-none"
       />

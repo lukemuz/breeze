@@ -2,9 +2,12 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -64,7 +67,59 @@ func (e *Engine) chatLimit(ctx context.Context, cfg config.Settings) (limit int,
 		}
 		return unknown, true
 	}
+	if window, images := localWindow(ctx, cfg.LocalBaseURL); window > 0 {
+		// Reading a long chat again takes minutes on a personal computer.
+		return min(40_000, max(8_000, min(window-chatReply-12_000, window*5/6))), images
+	}
 	return local, true
+}
+
+// localWindow asks a llama.cpp server how much it can read and whether it
+// sees pictures. Other servers do not say.
+func localWindow(ctx context.Context, base string) (tokens int, images bool) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")+"/props", nil)
+	if err != nil {
+		return 0, true
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, true
+	}
+	defer resp.Body.Close()
+	var props struct {
+		Settings struct {
+			Window int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+		Modalities struct{ Vision bool }
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&props) != nil {
+		return 0, true
+	}
+	return props.Settings.Window, props.Modalities.Vision
+}
+
+// withinLimit shortens what tools returned earlier in a long turn. The model
+// can look again, and the stored conversation keeps everything.
+func withinLimit(history []luft.Message, limit int) []luft.Message {
+	size, _ := countTokens(history)
+	if size <= limit {
+		return history
+	}
+	out := slices.Clone(history)
+	for i := 0; i < len(out)-6 && size > limit*2/3; i++ {
+		for j, b := range out[i].Content {
+			if b.Type != luft.TypeToolResult || len(b.Content) < 400 {
+				continue
+			}
+			size -= len(b.Content) / 4
+			b.Content = strings.ToValidUTF8(b.Content[:200], "") + "\n… (shortened to make room. Look again if you need the rest.)"
+			out[i].Content = slices.Clone(out[i].Content)
+			out[i].Content[j] = b
+		}
+	}
+	return out
 }
 
 func countTokens(msgs []luft.Message) (int, error) {

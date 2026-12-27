@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -164,7 +166,11 @@ func (i codexItem) steps() []Step {
 // unwrap shows the command itself, not the shell Codex runs it with.
 func unwrap(command string) string {
 	for _, shell := range []string{"/usr/bin/bash", "/bin/bash", "/usr/bin/zsh", "/bin/zsh", "bash", "zsh", "/bin/sh", "/usr/bin/sh", "sh"} {
-		if rest, ok := strings.CutPrefix(command, shell+" -lc "); ok {
+		rest, ok := strings.CutPrefix(command, shell+" -lc ")
+		if !ok {
+			rest, ok = strings.CutPrefix(command, shell+" -c ")
+		}
+		if ok {
 			if len(rest) > 1 && (rest[0] == '\'' || rest[0] == '"') && rest[len(rest)-1] == rest[0] {
 				rest = rest[1 : len(rest)-1]
 			}
@@ -194,7 +200,7 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 	defer c.done()
 
 	changes := map[string]codexItem{}
-	var finished bool
+	var finished, talking bool
 	var failure string
 	approve := func(m rpc, step Step) error {
 		ok, err := t.Approve(c.ctx, step)
@@ -219,6 +225,7 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 		_ = json.Unmarshal(m.Params, &e)
 		switch m.Method {
 		case "item/agentMessage/delta":
+			talking = true
 			t.Delta(e.Delta)
 		case "item/started":
 			changes[e.Item.ID] = e.Item
@@ -226,9 +233,13 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 				t.Doing(s)
 			}
 		case "item/completed":
-			if e.Item.Type == "agentMessage" && strings.TrimSpace(e.Item.Text) != "" {
-				t.Said(e.Item.Text)
+			if e.Item.Type == "agentMessage" {
+				talking = false
+				if strings.TrimSpace(e.Item.Text) != "" {
+					t.Said(e.Item.Text)
+				}
 			}
+			delete(changes, e.Item.ID)
 			for _, s := range e.Item.steps() {
 				t.Did(s)
 			}
@@ -252,6 +263,16 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 			return approve(m, Step{ID: e.ItemID, Name: "Edit", Input: raw(object{"file_path": strings.Join(paths, ", "), "diff": strings.Join(diffs, "\n")})})
 		case "turn/completed":
 			finished = true
+			// A new message can make it move on from a command it started.
+			for _, item := range changes {
+				if item.Type == "commandExecution" {
+					item.Output = "(Codex did not wait for the result.)"
+					for _, s := range item.steps() {
+						t.Did(s)
+					}
+				}
+			}
+			clear(changes)
 			if e.Turn.Status != "completed" {
 				failure = "stopped early"
 				if e.Turn.Error != nil {
@@ -264,16 +285,28 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 		return nil
 	}
 
-	// Asking covers every edit and command. Auto works freely inside Codex's
-	// own sandbox and asks to leave it.
-	policy, sandbox := "untrusted", "workspace-write"
+	// Asking covers every edit and command, and it is the user who answers.
+	// Codex would otherwise let a model of its own decide. Auto works freely
+	// inside Codex's own sandbox and asks to leave it.
+	params := object{"cwd": t.Dir, "approvalPolicy": "untrusted", "approvalsReviewer": "user"}
 	if t.Auto {
-		policy = "on-request"
+		params["approvalPolicy"] = "on-request"
 	}
-	if !t.Write {
-		sandbox = "read-only"
+	const limited = "breeze"
+	if t.Write {
+		params["sandbox"] = "workspace-write"
+	} else {
+		// Its read-only sandbox can read every file the user can. This one
+		// sees the system, itself and the linked folders.
+		files := object{":minimal": "read", t.Dir: "read"}
+		if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", c.cmd.Process.Pid)); err == nil {
+			files[filepath.Dir(exe)] = "read"
+		}
+		for _, dir := range t.Look {
+			files[dir] = "read"
+		}
+		params["config"] = object{"default_permissions": limited, "permissions": object{limited: object{"filesystem": files}}}
 	}
-	params := object{"cwd": t.Dir, "approvalPolicy": policy, "sandbox": sandbox}
 	if t.Model != "" {
 		params["model"] = t.Model
 	}
@@ -282,21 +315,55 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 		method = "thread/resume"
 		params["threadId"], params["excludeTurns"] = t.Resume, true
 	}
-	var started struct{ Thread struct{ ID string } }
+	var started struct {
+		Thread  struct{ ID string }
+		Profile struct{ ID string } `json:"activePermissionProfile"`
+	}
 	if err := c.call(method, params, &started); err != nil {
 		return "", a.failed(err.Error())
 	}
-	input := []object{{"type": "text", "text": t.Prompt}}
-	for _, img := range t.Images {
-		input = append(input, object{"type": "image", "url": "data:" + img.MediaType + ";base64," + img.Data})
+	if !t.Write && started.Profile.ID != limited {
+		return "", errors.New("this version of Codex cannot be kept to a chat's folders. Update Codex, then retry")
 	}
-	if err := c.call("turn/start", object{"threadId": started.Thread.ID, "input": input}, nil); err != nil {
+	var turn struct{ Turn struct{ ID string } }
+	tell := func(method string, m Message) error {
+		input := []object{{"type": "text", "text": m.Text}}
+		for _, img := range m.Images {
+			input = append(input, object{"type": "image", "url": "data:" + img.MediaType + ";base64," + img.Data})
+		}
+		params := object{"threadId": started.Thread.ID, "input": input}
+		if method == "turn/steer" {
+			params["expectedTurnId"] = turn.Turn.ID
+			return c.call(method, params, nil)
+		}
+		finished, failure = false, ""
+		return c.call(method, params, &turn)
+	}
+	if err := tell("turn/start", Message{t.Prompt, t.Images}); err != nil {
 		return "", a.failed(err.Error())
 	}
 	for !finished {
+		more := t.More
+		if talking {
+			more = nil // Let it finish the sentence.
+		}
 		var m rpc
-		if err := c.next(&m); err != nil {
+		signaled, err := c.wait(&m, more)
+		if err != nil {
 			return "", err
+		}
+		if signaled {
+			m, ok, err := t.Next()
+			if err != nil {
+				return "", err
+			}
+			if ok && tell("turn/steer", m) != nil {
+				// It just finished, so this is a new question.
+				if err := tell("turn/start", m); err != nil {
+					return "", a.failed(err.Error())
+				}
+			}
+			continue
 		}
 		if m.Method != "" {
 			if err := c.handle(m); err != nil {
