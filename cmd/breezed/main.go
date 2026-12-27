@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/agents"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/desktop"
 	"github.com/lukemuz/breeze/internal/engine"
@@ -46,15 +47,13 @@ func run() error {
 	if v := os.Getenv("BREEZE_DATA_DIR"); v != "" {
 		defaultData = v
 	}
-	cwd, _ := os.Getwd()
 
 	addr := flag.String("addr", envOr("BREEZE_ADDR", "127.0.0.1:8787"), "HTTP listen address")
 	dataDir := flag.String("data", defaultData, "Directory for chats, memory, settings and the API token")
-	workspace := flag.String("workspace", envOr("BREEZE_WORKSPACE", cwd), "Workspace root for CLI workers (first run only; change it later in Settings)")
 	token := flag.String("token", os.Getenv("BREEZE_TOKEN"), "Bearer token for /api/* (default: generated and stored in <data>/token)")
 	staticDir := flag.String("static", os.Getenv("BREEZE_STATIC_DIR"), "Optional directory containing the built web UI (ui/dist)")
 	allowOrigins := flag.String("allow-origin", os.Getenv("BREEZE_ALLOW_ORIGINS"), "Comma-separated extra browser origins allowed to call the API (e.g. https://breeze.tailnet.ts.net)")
-	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (chatgpt | local | openrouter | claude | agy)")
+	providerFlag := flag.String("provider", "", "Set the provider on startup and save it (chatgpt | local | openrouter | claude | codex | agy)")
 	background := flag.Bool("background", false, "Serve without opening a browser")
 	flag.Parse()
 	if *providerFlag != "" && !config.ProviderKind(*providerFlag).Valid() {
@@ -82,12 +81,6 @@ func run() error {
 			child := exec.Command(exe, os.Args[1:]...)
 			child.Env = append(os.Environ(), "BREEZE_LAUNCHED=1")
 			return child.Start()
-		}
-		if *workspace == cwd && os.Getenv("BREEZE_WORKSPACE") == "" {
-			*workspace, err = desktop.Workspace(home)
-			if err != nil {
-				return err
-			}
 		}
 	}
 
@@ -118,7 +111,7 @@ func run() error {
 	defer listener.Close()
 	*addr = listener.Addr().String()
 
-	eng, err := engine.New(*dataDir, *workspace)
+	eng, err := engine.New(*dataDir)
 	if err != nil {
 		return fmt.Errorf("breezed: init engine: %v", err)
 	}
@@ -165,14 +158,13 @@ func run() error {
 
 	go func() {
 		<-ctx.Done()
-		eng.Workers.CancelAll()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
 
 	settings := eng.Settings.Get()
-	log.Printf("breezed listening on http://%s (provider=%s, data=%s, workspace=%s)", *addr, settings.Provider, *dataDir, settings.WorkspaceRoot)
+	log.Printf("breezed listening on http://%s (provider=%s, data=%s)", *addr, settings.Provider, *dataDir)
 	if isApp {
 		if !*background {
 			ticket := app.Ticket()
@@ -187,10 +179,8 @@ func run() error {
 	} else {
 		log.Printf("  API token is in %s", filepath.Join(*dataDir, config.TokenFile))
 	}
-	for _, w := range eng.Workers.Detect(settings) {
-		if w.Installed {
-			log.Printf("  detected worker: %-6s (%s) enabled=%v mode=%s", w.ID, w.BinaryPath, w.Enabled, w.Mode)
-		}
+	for _, a := range agents.Installed() {
+		log.Printf("  found %s (on=%v)", a.Name, settings.Agents[string(a.Kind)].On)
 	}
 
 	if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {

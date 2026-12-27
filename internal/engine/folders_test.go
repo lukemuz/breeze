@@ -59,10 +59,6 @@ func TestLisbonHandoff(t *testing.T) {
 	p.turns = []luft.ProviderResponse{call(saveTool, "move", args{"id": n.ID, "before": "Saturday museum", "text": "Sunday afternoon museum"}), say("Moved")}
 	w := &Work{Note: n.ID, Revision: n.Revision, Folder: n.Project, Destination: m}
 	req := ChatRequest{Text: "Move the museum to Sunday", Work: w}
-	if _, err = e.SendChatRequest(ctx, req); err == nil || len(p.turns) != 2 {
-		t.Fatal("sent before consent", err)
-	}
-	w.Shared = true
 	if _, err = e.SendChatRequest(ctx, req); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +94,32 @@ func TestLisbonHandoff(t *testing.T) {
 	if !strings.Contains(p.systems[len(p.systems)-1], decision.Body) {
 		t.Fatal("no context in new chat")
 	}
-	other, _ := e.CreateThread(ctx, "Other")
+	// A chat without a folder finds everything the user shared.
+	general, err := e.CreateThread(ctx, "General")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.libraryLookup(general.ID, "notebook_search", lookup{}); err != nil || !strings.Contains(got, n.ID) {
+		t.Fatal(got, err)
+	}
+	if _, err := e.SaveFolder(projects.Project{Name: "Porto", Title: "Porto"}, true); err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.CreateInFolder(ctx, "Porto", "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	about, err := e.Memory.Remember("Hates mornings", "")
+	if err != nil || about.ID == "" {
+		t.Fatal(err)
+	}
+	p.turns = []luft.ProviderResponse{say("Hi")}
+	if _, err = e.SendMessage(ctx, other.ID, "Hello"); err != nil {
+		t.Fatal(err)
+	}
+	if sys := p.systems[len(p.systems)-1]; !strings.Contains(sys, "Hates mornings") || strings.Contains(sys, decision.Body) {
+		t.Fatal("About me belongs in every chat, and a folder's context only there")
+	}
 	ts := e.buildChatToolset(other.ID, e.Settings.Get()).Dispatch()
 	if _, err = ts["notebook_read"](ctx, []byte(`{"id":"`+n.ID+`"}`)); err == nil {
 		t.Fatal("read across folders")
@@ -155,10 +176,6 @@ func TestExternalFileReview(t *testing.T) {
 	e.SetCustomProvider(model)
 	w := &Work{File: "demo.go", Folder: p.Name, Revision: v.Revision, Destination: e.ChatModel(ctx, session.ID).ModelChoice}
 	req := ChatRequest{Text: "Review", SessionID: session.ID, Work: w}
-	if _, err = e.SendChatRequest(ctx, req); err == nil {
-		t.Fatal("shared without consent")
-	}
-	w.Shared = true
 	if err = os.WriteFile(file, []byte("version two"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -266,9 +283,16 @@ func TestArchivedArtifactStaysInFolder(t *testing.T) {
 	if err := e.ArchiveThread(ctx, MainSession); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.SaveFolder(projects.Project{Name: "Work", Title: "Work"}, true); err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.CreateInFolder(ctx, "Work", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	art, err := e.Artifacts.Get("trip")
-	if err != nil || e.artifactIn(MainSession, art.Meta) || e.artifactIn(MainSession, artifacts.Meta{Chat: "missing"}) {
-		t.Fatal("new default chat inherited the archived artifact", err)
+	if err != nil || e.artifactIn(other.ID, art.Meta) || e.artifactIn(other.ID, artifacts.Meta{Chat: "missing"}) {
+		t.Fatal("another folder reached the archived artifact", err)
 	}
 	fresh, err := e.CreateInFolder(ctx, "Trip", "")
 	if err != nil || !e.artifactIn(fresh.ID, art.Meta) {
@@ -337,7 +361,7 @@ func TestWorkInOneProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	team, err := e.Projects.Get(alpha.Parent)
-	if err != nil || team.Parent != parent.Name || team.Title != "team" || team.AgentWorkspace || !alpha.AgentWorkspace {
+	if err != nil || team.Parent != parent.Name || team.Title != "team" {
 		t.Fatal(team, err)
 	}
 	if all, err := e.ProjectList(); err != nil || len(all) != 3 {
@@ -379,7 +403,7 @@ func TestWorkInOneProject(t *testing.T) {
 		t.Fatal("chat still present")
 	}
 	art, err := e.Artifacts.Get("project")
-	if err != nil || art.Chat != "" || art.Folder != alpha.Name || e.artifactIn(MainSession, art.Meta) {
+	if err != nil || art.Chat != "" || art.Folder != alpha.Name || !e.artifactIn(MainSession, art.Meta) {
 		t.Fatal("lost artifact scope", err)
 	}
 	parent.Root = ""

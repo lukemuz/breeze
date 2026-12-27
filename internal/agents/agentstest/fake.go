@@ -1,0 +1,417 @@
+// Package agentstest stands in for the installed agents in tests. It speaks
+// each one's protocol and does what the last message says, one line at a time:
+//
+//	edit <path> <text>   ask, then write the file
+//	run <command>        ask, then report the command without running it
+//	tool <name> <json>   call one of Breeze's tools
+//	fail, signin, hang   end badly
+package agentstest
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Run is what an agent saw during its latest turn.
+type Run struct {
+	Args      []string
+	Dir       string
+	Prompt    string
+	Images    int
+	Resumed   string
+	Mode      string
+	Tools     []string
+	Decisions []bool
+	Leaked    []string
+}
+
+// Main turns the test binary into an agent when an installed script asks for
+// it. Call it first in TestMain.
+func Main() {
+	kind := os.Getenv("FAKE_AGENT")
+	if kind == "" {
+		return
+	}
+	f := &fake{kind: kind, in: bufio.NewScanner(os.Stdin)}
+	f.in.Buffer(nil, 32<<20)
+	f.log.Args = os.Args[1:]
+	f.log.Dir, _ = os.Getwd()
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "BREEZE_") || name == "OPENROUTER_API_KEY" || name == "CLAUDECODE" {
+			f.log.Leaked = append(f.log.Leaked, name)
+		}
+	}
+	switch kind {
+	case "claude":
+		f.claude()
+	case "codex":
+		f.codex()
+	case "agy":
+		f.acp()
+	}
+	os.Exit(0)
+}
+
+// Install puts the fakes on PATH ahead of any real agent.
+func Install(t *testing.T) (dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"claude", "codex", "agy"} {
+		script := fmt.Sprintf("#!/bin/sh\nFAKE_AGENT=%s FAKE_DIR='%s' exec '%s' \"$@\"\n", kind, dir, exe)
+		if err := os.WriteFile(filepath.Join(dir, kind), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("XDG_CACHE_HOME", dir)
+	t.Setenv("OPENROUTER_API_KEY", "secret")
+	t.Setenv("BREEZE_TOKEN", "secret")
+	return dir
+}
+
+// Last returns the latest turn of an agent.
+func Last(t *testing.T, dir, kind string) Run {
+	t.Helper()
+	var r Run
+	b, err := os.ReadFile(filepath.Join(dir, kind+".json"))
+	if err == nil {
+		err = json.Unmarshal(b, &r)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+type object = map[string]any
+
+type fake struct {
+	kind        string
+	in          *bufio.Scanner
+	log         Run
+	url, secret string
+	version     bool
+	calls       int
+	session     string
+}
+
+func (f *fake) save() {
+	b, _ := json.Marshal(f.log)
+	// A test may be waiting for this file, so it must never see half of it.
+	path := filepath.Join(os.Getenv("FAKE_DIR"), f.kind+".json")
+	_ = os.WriteFile(path+".tmp", b, 0600)
+	_ = os.Rename(path+".tmp", path)
+}
+
+func (f *fake) send(m object) {
+	if f.version {
+		m["jsonrpc"] = "2.0"
+	}
+	b, _ := json.Marshal(m)
+	fmt.Println(string(b))
+}
+
+func (f *fake) read() object {
+	if !f.in.Scan() {
+		os.Exit(0)
+	}
+	var m object
+	_ = json.Unmarshal(f.in.Bytes(), &m)
+	return m
+}
+
+func at(v any, path ...string) any {
+	for _, p := range path {
+		m, _ := v.(object)
+		v = m[p]
+	}
+	return v
+}
+
+func str(v any, path ...string) string { s, _ := at(v, path...).(string); return s }
+
+func (f *fake) flag(name string) string {
+	if i := slices.Index(f.log.Args, name); i >= 0 && i+1 < len(f.log.Args) {
+		return f.log.Args[i+1]
+	}
+	return ""
+}
+
+// rpc calls Breeze's tool server.
+func (f *fake) rpc(method string, params object) object {
+	body, _ := json.Marshal(object{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	req, _ := http.NewRequest("POST", f.url, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+f.secret)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	var out object
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func (f *fake) listTools() {
+	if f.url == "" {
+		return
+	}
+	list, _ := at(f.rpc("tools/list", object{}), "result", "tools").([]any)
+	for _, t := range list {
+		f.log.Tools = append(f.log.Tools, str(t, "name"))
+	}
+}
+
+// act follows the message. ask requests permission for a step and report says
+// how it went, both in the agent's own protocol.
+func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id, kind, subject, text string, ok bool)) string {
+	f.listTools()
+	f.save()
+	defer f.save()
+	_, message, _ := strings.Cut(f.log.Prompt, "Current user message:\n")
+	answer := f.kind + " answer"
+	for line := range strings.SplitSeq(message, "\n") {
+		verb, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		f.calls++
+		id := fmt.Sprintf("call-%d", f.calls)
+		switch verb {
+		case "edit", "run":
+			subject, text := rest, ""
+			if verb == "edit" {
+				subject, text, _ = strings.Cut(rest, " ")
+				subject = filepath.Join(f.log.Dir, subject)
+			}
+			ok := ask(id, verb, subject, text)
+			f.log.Decisions = append(f.log.Decisions, ok)
+			if ok && verb == "edit" {
+				_ = os.WriteFile(subject, []byte(text+"\n"), 0600)
+			}
+			report(id, verb, subject, text, ok)
+		case "tool":
+			name, args, _ := strings.Cut(rest, " ")
+			// Antigravity reports these like any other step and asks first.
+			if f.kind == "agy" {
+				ok := ask(id, verb, name, args)
+				report(id, verb, name, args, ok)
+				if !ok {
+					continue
+				}
+			}
+			result := f.rpc("tools/call", object{"name": name, "arguments": json.RawMessage(args)})
+			blocks, _ := at(result, "result", "content").([]any)
+			if len(blocks) > 0 {
+				answer += ". " + str(blocks[0], "text")
+			}
+		case "signin":
+			fmt.Fprintln(os.Stderr, "Error: authentication required. private diagnostic")
+			time.Sleep(time.Minute)
+		case "hang":
+			time.Sleep(time.Minute)
+		case "fail":
+			f.save()
+			return ""
+		}
+	}
+	return answer
+}
+
+func (f *fake) claude() {
+	f.log.Mode, f.log.Resumed = f.flag("--permission-mode"), f.flag("--resume")
+	if path := f.flag("--mcp-config"); path != "" {
+		var cfg object
+		b, _ := os.ReadFile(path)
+		_ = json.Unmarshal(b, &cfg)
+		f.url = str(cfg, "mcpServers", "breeze", "url")
+		f.secret = strings.TrimPrefix(str(cfg, "mcpServers", "breeze", "headers", "Authorization"), "Bearer ")
+	}
+	first := f.read()
+	if str(first, "type") == "control_request" {
+		f.send(object{"type": "control_response", "response": object{"response": object{"models": []object{{"value": "sonnet", "displayName": "Sonnet"}, {"value": "opus", "displayName": "Opus"}}}}})
+		return
+	}
+	content, _ := at(first, "message", "content").([]any)
+	for _, b := range content {
+		if str(b, "type") == "image" {
+			f.log.Images++
+		}
+		f.log.Prompt += str(b, "text")
+	}
+	say := func(role string, block object) {
+		f.send(object{"type": role, "message": object{"role": role, "content": []object{block}}})
+	}
+	text := func(s string) {
+		f.send(object{"type": "stream_event", "event": object{"type": "content_block_delta", "delta": object{"type": "text_delta", "text": s}}})
+		say("assistant", object{"type": "text", "text": s})
+	}
+	text("Looking.")
+	answer := f.act(func(id, kind, subject, body string) bool {
+		name, input := "Edit", object{"file_path": subject, "old_string": "", "new_string": body}
+		if kind == "run" {
+			name, input = "Bash", object{"command": subject}
+		}
+		say("assistant", object{"type": "tool_use", "id": id, "name": name, "input": input})
+		f.send(object{"type": "control_request", "request_id": "r-" + id, "request": object{"subtype": "can_use_tool", "tool_name": name, "tool_use_id": id, "input": input}})
+		return str(f.read(), "response", "response", "behavior") == "allow"
+	}, func(id, _, _, _ string, ok bool) {
+		say("user", object{"type": "tool_result", "tool_use_id": id, "content": "result of " + id, "is_error": !ok})
+	})
+	if answer == "" {
+		f.send(object{"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "usage limit reached", "session_id": "s"})
+		return
+	}
+	text(answer)
+	f.send(object{"type": "result", "subtype": "success", "session_id": "session-claude", "result": answer})
+}
+
+var tomlString = regexp.MustCompile(`(url|bearer_token_env_var)="([^"]+)"`)
+
+func (f *fake) codex() {
+	for _, m := range tomlString.FindAllStringSubmatch(f.flag("-c"), -1) {
+		if m[1] == "url" {
+			f.url = m[2]
+		} else {
+			f.secret = os.Getenv(m[2])
+		}
+	}
+	for {
+		m := f.read()
+		reply := func(result any) { f.send(object{"id": m["id"], "result": result}) }
+		switch str(m, "method") {
+		case "initialize":
+			reply(object{})
+		case "model/list":
+			reply(object{"data": []object{{"id": "gpt-large", "displayName": "GPT Large"}, {"id": "gpt-old", "displayName": "Old", "hidden": true}, {"id": "gpt-small", "displayName": "GPT Small"}}})
+		case "thread/start", "thread/resume":
+			f.log.Resumed = str(m, "params", "threadId")
+			f.log.Mode = str(m, "params", "approvalPolicy") + " " + str(m, "params", "sandbox")
+			reply(object{"thread": object{"id": "session-codex"}})
+		case "turn/start":
+			input, _ := at(m, "params", "input").([]any)
+			for _, b := range input {
+				if str(b, "type") == "image" {
+					f.log.Images++
+				}
+				f.log.Prompt += str(b, "text")
+			}
+			reply(object{"turn": object{"id": "t"}})
+			note := func(method string, params object) { f.send(object{"method": method, "params": params}) }
+			text := func(s string) {
+				note("item/agentMessage/delta", object{"delta": s})
+				note("item/completed", object{"item": object{"type": "agentMessage", "id": "m", "text": s}})
+			}
+			item := func(id, kind, subject, body, status string) object {
+				if kind == "run" {
+					return object{"type": "commandExecution", "id": id, "command": "/usr/bin/bash -lc '" + subject + "'", "status": status, "aggregatedOutput": "result of " + id, "exitCode": 0}
+				}
+				return object{"type": "fileChange", "id": id, "status": status, "changes": []object{{"path": subject, "kind": object{"type": "update"}, "diff": "@@ -1,0 +1,1 @@\n+" + body + "\n"}}}
+			}
+			text("Looking.")
+			answer := f.act(func(id, kind, subject, body string) bool {
+				note("item/started", object{"item": item(id, kind, subject, body, "inProgress")})
+				method, params := "item/fileChange/requestApproval", object{"itemId": id}
+				if kind == "run" {
+					method, params["command"] = "item/commandExecution/requestApproval", "/usr/bin/bash -lc '"+subject+"'"
+				}
+				f.send(object{"id": 900, "method": method, "params": params})
+				return str(f.read(), "result", "decision") == "accept"
+			}, func(id, kind, subject, body string, ok bool) {
+				note("item/completed", object{"item": item(id, kind, subject, body, map[bool]string{true: "completed", false: "declined"}[ok])})
+			})
+			if answer == "" {
+				note("turn/completed", object{"turn": object{"status": "failed", "error": object{"message": "usage limit reached"}}})
+				continue
+			}
+			text(answer)
+			note("turn/completed", object{"turn": object{"status": "completed"}})
+		}
+	}
+}
+
+func (f *fake) acp() {
+	if slices.Contains(f.log.Args, "models") {
+		fmt.Print("Fetching available models...\nexample-high\tExample (High)\nexample-low\tExample (Low)\n")
+		return
+	}
+	f.version = true
+	for {
+		m := f.read()
+		reply := func(result any) { f.send(object{"id": m["id"], "result": result}) }
+		switch str(m, "method") {
+		case "initialize":
+			reply(object{"protocolVersion": 1, "agentCapabilities": object{"mcpCapabilities": object{"http": true}, "promptCapabilities": object{"image": true}}})
+		case "session/new", "session/resume":
+			f.log.Resumed = str(m, "params", "sessionId")
+			servers, _ := at(m, "params", "mcpServers").([]any)
+			for _, s := range servers {
+				f.url = str(s, "url")
+				headers, _ := at(s, "headers").([]any)
+				f.secret = strings.TrimPrefix(str(headers[0], "value"), "Bearer ")
+			}
+			// An agent replays the earlier conversation when it resumes.
+			f.send(object{"method": "session/update", "params": object{"update": object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": "REPLAYED"}}}})
+			reply(object{"sessionId": "session-agy"})
+		case "session/set_mode":
+			f.log.Mode = str(m, "params", "modeId")
+			reply(object{})
+		case "session/set_model":
+			f.log.Args = append(f.log.Args, "--model", str(m, "params", "modelId"))
+			reply(object{})
+		case "session/prompt":
+			prompt, _ := at(m, "params", "prompt").([]any)
+			for _, b := range prompt {
+				if str(b, "type") == "image" {
+					f.log.Images++
+				}
+				f.log.Prompt += str(b, "text")
+			}
+			update := func(u object) { f.send(object{"method": "session/update", "params": object{"update": u}}) }
+			text := func(s string) {
+				update(object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": s}})
+			}
+			text("Looking.")
+			answer := f.act(func(id, kind, subject, body string) bool {
+				call := object{"toolCallId": id, "title": subject, "kind": "edit", "status": "pending"}
+				switch kind {
+				case "run":
+					call["kind"], call["name"], call["rawInput"] = "execute", "run_command", object{"CommandLine": subject}
+				case "tool":
+					call["kind"], call["name"], call["title"] = "execute", "call_mcp_tool", "MCP Tool "+subject
+					call["rawInput"] = object{"ServerName": "breeze", "ToolName": subject, "Arguments": json.RawMessage(body)}
+				default:
+					call["content"] = []object{{"type": "diff", "path": subject, "oldText": "", "newText": body}}
+				}
+				u := object{"sessionUpdate": "tool_call"}
+				for k, v := range call {
+					u[k] = v
+				}
+				update(u)
+				f.send(object{"id": 900, "method": "session/request_permission", "params": object{"toolCall": object{"toolCallId": id}, "options": []object{{"kind": "allow_once", "optionId": "yes"}, {"kind": "reject_once", "optionId": "no"}}}})
+				return str(f.read(), "result", "outcome", "optionId") == "yes"
+			}, func(id, _, _, _ string, ok bool) {
+				update(object{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": map[bool]string{true: "completed", false: "failed"}[ok]})
+			})
+			if answer == "" {
+				reply(object{"stopReason": "refusal"})
+				continue
+			}
+			text(answer)
+			reply(object{"stopReason": "end_turn"})
+		}
+	}
+}

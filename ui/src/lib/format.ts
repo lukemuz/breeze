@@ -66,18 +66,6 @@ export function relativeTime(iso?: string): string {
   return diff >= 0 ? `${s} ago` : `in ${s}`;
 }
 
-export function formatApprovalDetail(raw: string): string {
-  try {
-    const obj = JSON.parse(raw);
-    if (obj && typeof obj === 'object' && typeof obj.prompt === 'string') {
-      return obj.work_dir ? `${obj.prompt}\n\nFolder: ${obj.work_dir}` : obj.prompt;
-    }
-    return JSON.stringify(obj, null, 2);
-  } catch {
-    return raw;
-  }
-}
-
 function argumentText(value: unknown): string {
   if (typeof value === 'string') return value || '(empty)';
   // A short list of words reads better without brackets.

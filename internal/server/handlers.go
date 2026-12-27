@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/agents"
 	"github.com/lukemuz/breeze/internal/approvals"
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chatgpt"
@@ -16,8 +17,6 @@ import (
 	"github.com/lukemuz/breeze/internal/connectors"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/inbox"
-	"github.com/lukemuz/breeze/internal/memory"
-	"github.com/lukemuz/breeze/internal/workers"
 )
 
 type artifactView struct {
@@ -49,12 +48,13 @@ type StateResponse struct {
 	Approvals      []approvals.Item        `json:"approvals"`
 	PendingCount   int                     `json:"pending_count"`
 	Inbox          []inbox.Item            `json:"inbox"`
-	Workers        []workers.WorkerInfo    `json:"workers"`
-	Jobs           []workers.Job           `json:"jobs"`
-	Memory         []memory.Doc            `json:"memory"`
-	Artifacts      []artifactView          `json:"artifacts"`
-	Settings       config.PublicSettings   `json:"settings"`
-	ServerTime     string                  `json:"server_time"`
+	Agents         []agents.Agent          `json:"agents"`
+	ChatAuto       bool                    `json:"chat_auto"`
+	// AboutMe is the note about the user, or empty while there is none.
+	AboutMe    string                `json:"about_me"`
+	Artifacts  []artifactView        `json:"artifacts"`
+	Settings   config.PublicSettings `json:"settings"`
+	ServerTime string                `json:"server_time"`
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +64,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	settings := s.engine.Settings.Get()
 	msgs, busy, draft, activity := s.engine.Messages(r.Context(), sessionID)
-	docs, _ := s.engine.Memory.List()
 	arts, _ := s.engine.Artifacts.List()
 	threads := s.engine.Threads(r.Context())
 	folders := make(map[string]string, len(threads))
@@ -116,9 +115,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Approvals:     decisions,
 		PendingCount:  len(s.engine.Approvals.ListPending()),
 		Inbox:         s.engine.Inbox.Active(),
-		Workers:       s.engine.Workers.Detect(settings),
-		Jobs:          s.engine.Workers.ListJobs(),
-		Memory:        docs,
+		Agents:        agents.Installed(),
+		ChatAuto:      s.engine.Auto(r.Context(), sessionID),
+		AboutMe:       s.engine.Memory.ID(),
 		Artifacts:     views,
 		Settings:      settings.Public(),
 		ServerTime:    time.Now().UTC().Format(time.RFC3339),
@@ -440,65 +439,31 @@ func (s *Server) handleInboxDismiss(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, nil)
 }
 
-func (s *Server) handleJobCancel(w http.ResponseWriter, r *http.Request) {
-	if err := s.engine.Workers.Cancel(r.PathValue("id")); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeOK(w, http.StatusOK, nil)
-}
-
-func (s *Server) handleWorkerRun(w http.ResponseWriter, r *http.Request) {
+// handleChatAccess sets whether models may change a chat's folder without
+// asking.
+func (s *Server) handleChatAccess(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Worker  string `json:"worker"`
-		Prompt  string `json:"prompt"`
-		WorkDir string `json:"work_dir"`
+		SessionID string `json:"session_id"`
+		Auto      bool   `json:"auto"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.Worker == "" || strings.TrimSpace(req.Prompt) == "" {
-		writeError(w, http.StatusBadRequest, "worker and prompt are required")
+	if req.Auto && device(r).ID != "" {
+		writeError(w, http.StatusForbidden, "turn this on at the computer that runs Breeze")
 		return
 	}
-	job, err := s.engine.StartWorkerJob(req.Worker, req.Prompt, req.WorkDir, "")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeOK(w, http.StatusAccepted, map[string]any{"job": job})
+	turnError(w, s.engine.SetAuto(r.Context(), req.SessionID, req.Auto), http.StatusOK)
 }
 
-func (s *Server) handleMemoryGet(w http.ResponseWriter, r *http.Request) {
-	doc, err := s.engine.Memory.Get(r.PathValue("key"))
+func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
+	d, err := s.engine.ActivityDetail(r.Context(), r.URL.Query().Get("session"), r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, doc)
-}
-
-func (s *Server) handleMemoryPut(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Content  string `json:"content"`
-		Revision string `json:"revision"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	doc, err := s.engine.Memory.Put(r.PathValue("key"), req.Content, req.Revision)
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, memory.ErrConflict) {
-			status = http.StatusConflict
-		}
-		writeError(w, status, err.Error())
-		return
-	}
-	s.engine.NotesChanged()
-	writeOK(w, http.StatusOK, map[string]any{"doc": doc})
+	writeJSON(w, http.StatusOK, d)
 }
 
 // handleChatUndo takes back a change to a note or artifact.

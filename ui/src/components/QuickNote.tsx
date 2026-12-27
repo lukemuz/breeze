@@ -13,7 +13,7 @@ export function QuickNote() {
   const [body, setBody] = useState('');
   const [title, setTitle] = useState('');
   const [project, setProject] = useState('');
-  const [access, setAccess] = useState<Sharing>('private');
+  const [access, setAccess] = useState<Sharing>('general');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const open = () => {
@@ -31,7 +31,7 @@ export function QuickNote() {
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
   const clear = () => {
-    setBody(''); setTitle(''); setProject(''); setAccess('private'); setProblem('');
+    setBody(''); setTitle(''); setProject(''); setAccess('general'); setProblem('');
     dialog.current?.close();
   };
   const save = async () => {

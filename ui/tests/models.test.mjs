@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { modelGroups, modelKey, modelName, priceLabel } from '../src/lib/models.ts';
+import { activeAgents, modelGroups, modelKey, modelName, priceLabel } from '../src/lib/models.ts';
 
 const or = (model, created = 0, extra = {}) => ({ provider: 'openrouter', model, name: model, images: false, created, ...extra });
 
@@ -58,5 +58,14 @@ test('installed agents stay distinct from the same family of OpenRouter models',
   assert.equal(modelName(claude), 'Claude Code');
   assert.deepEqual(modelGroups(options, [], '')[0].items, [agy, claude]);
   assert.deepEqual(modelGroups(options, [], 'Gemini')[0].items, [agy, gemini]);
-  assert.match(priceLabel(agy), /CLI default/);
+  assert.match(priceLabel(agy), /own default/);
+  const codex = { ...agy, provider: 'codex', name: 'Codex' };
+  assert.equal(modelName({ ...codex, model: 'gpt-6' }), 'Codex · gpt-6');
+  assert.deepEqual(modelGroups([codex, { ...codex, model: 'gpt-6', name: 'GPT-6' }], [], '').map((g) => g.title), ['Installed agents', 'Codex']);
+});
+
+test('only agents that are installed and turned on can answer', () => {
+  const state = { agents: [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }], settings: { agents: { codex: { on: true }, agy: { on: true } } } };
+  assert.deepEqual(activeAgents(state).map((a) => a.id), ['codex']);
+  assert.deepEqual(activeAgents(null), []);
 });

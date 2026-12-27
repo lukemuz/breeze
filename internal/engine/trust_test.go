@@ -30,7 +30,7 @@ func TestScopedAccessAndAsyncChat(t *testing.T) {
 	if strings.Contains(e.chatPrompt(), n.Body) {
 		t.Fatal("unauthorized context")
 	}
-	if e.separateWorkspace(filepath.Dir(e.DataDir)) || e.separateWorkspace(filepath.Join(e.DataDir, "notebook")) || !e.separateWorkspace(t.TempDir()) {
+	if e.apartFromData(filepath.Dir(e.DataDir)) || e.apartFromData(filepath.Join(e.DataDir, "notebook")) || !e.apartFromData(t.TempDir()) {
 		t.Fatal("workspace overlap")
 	}
 	p := &gatedProvider{entered: make(chan struct{}), release: make(chan struct{})}

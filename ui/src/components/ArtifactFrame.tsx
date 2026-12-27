@@ -24,7 +24,7 @@ export function ArtifactFrame(props: FrameProps) {
 
 function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
   const { slug, title, updated_at } = artifact;
-  const { notes, reload, problem } = useWorkspace();
+  const { state, notes, reload, problem } = useWorkspace();
   // The last page stays up until the next one is here.
   const [page, setPage] = useState<{ html: string; load: string }>();
   const [grant, setGrant] = useState({ id: '', revision: '', html: '' });
@@ -88,12 +88,8 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
             break;
           }
           case 'readMemory':
-            if (typeof d.payload !== 'string' || !/^[a-z0-9_-]{1,64}$/i.test(d.payload)) {
-              throw new Error('invalid memory key');
-            }
-            if (!window.confirm(`Share the entire ${d.payload} memory document with “${title}”? Only share with apps you trust.`))
-              throw new Error('Access declined');
-            result = await client.getMemory(d.payload);
+            if (!window.confirm(`Share your About me note with “${title}”? Only share it with apps you trust.`)) throw new Error('Access declined');
+            result = { content: notes.find((n) => n.id === state?.about_me)?.body ?? '' };
             break;
           default:
             throw new Error(`unknown bridge call: ${String(d.op)}`);
@@ -106,7 +102,7 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [client, slug, channel, shared, title, reload, version]);
+  }, [client, slug, channel, shared, title, reload, version, notes, state?.about_me]);
 
   if (error) {
     return <div className="flex flex-1 items-center justify-center p-8 text-sm text-danger">{error}</div>;

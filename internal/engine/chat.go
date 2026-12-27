@@ -1,22 +1,22 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf16"
 
+	"github.com/lukemuz/breeze/internal/agents"
 	"github.com/lukemuz/breeze/internal/artifacts"
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/memory"
-	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 )
 
@@ -24,7 +24,8 @@ import (
 var ErrBusy = errors.New("Breeze is still working on the previous message")
 
 type chatTurn struct {
-	libraryAgent    *nativeLibrary
+	// opened are the folders an installed agent holds open.
+	opened          []linkedFolder
 	target          string
 	folder          string
 	revisionMu      sync.Mutex
@@ -34,7 +35,10 @@ type chatTurn struct {
 	cancel          context.CancelCauseFunc
 	done            chan struct{}
 	draft, activity string
-	dispatches      []ChatMessage
+	// live are the steps finished so far, shown until the turn is saved.
+	live []ChatMessage
+	// gap is set when what is written next starts a new passage.
+	gap bool
 	// A retry hides everything between these messages until it finishes. The
 	// reply between them returns if it fails.
 	hideAfter, hideThrough string
@@ -56,26 +60,16 @@ type chatTurn struct {
 	touched time.Time
 }
 
-// Only Breeze's successful delegate receipt can link a job to this chat.
-// Call IDs, prompts and worker names can all repeat across turns.
-var dispatchReceipt = regexp.MustCompile(`^Dispatched background job (job_[0-9a-f]{12}) on `)
-
-func dispatchedJob(tool, output string) string {
-	if strings.HasPrefix(tool, "delegate_") {
-		if match := dispatchReceipt.FindStringSubmatch(output); match != nil {
-			return match[1]
-		}
-	}
-	return ""
-}
-
 // quietTool hides bookkeeping that has its own display or none.
 func quietTool(name string) bool {
 	return name == "skill_read" || name == "suggest_save" || name == "remember" || name == "follow_up" || name == "stay_quiet"
 }
 
 // activityFor says what a tool is doing in words a person would use.
-func activityFor(tool string) string {
+func activityFor(tool string, input json.RawMessage) string {
+	if doing, _ := step(tool, input); doing != "" {
+		return doing
+	}
 	switch {
 	case quietTool(tool):
 		return "Thinking…"
@@ -103,6 +97,9 @@ type chatRecorder struct {
 	sessionID string
 	lastModel *luft.Message
 	turn      *chatTurn
+	// inputs holds what running tools were given, because luft reports it only
+	// when they start.
+	inputs map[string]json.RawMessage
 }
 
 func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
@@ -115,8 +112,12 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 	case luft.EventToolCallStart:
 		r.engine.mu.Lock()
 		r.turn.outside = r.turn.outside || readsOutside(ev.ToolName)
-		text := activityFor(ev.ToolName)
+		text := activityFor(ev.ToolName, ev.ToolInput)
 		r.turn.activity = text
+		if r.inputs == nil {
+			r.inputs = map[string]json.RawMessage{}
+		}
+		r.inputs[ev.ToolUseID] = ev.ToolInput
 		r.engine.mu.Unlock()
 		if r.turn.wake {
 			return
@@ -125,11 +126,11 @@ func (r *chatRecorder) Record(_ context.Context, ev luft.Event) {
 	case luft.EventToolCallEnd:
 		r.engine.mu.Lock()
 		r.turn.activity = ""
-		if id := dispatchedJob(ev.ToolName, ev.ToolOutput); !ev.IsError && id != "" {
-			r.turn.dispatches = append(r.turn.dispatches, ChatMessage{
-				ID: id, Role: "activity", ToolName: ev.ToolName, Target: id, Body: "Dispatched · " + ev.ToolName,
-			})
+		r.turn.gap = true
+		if _, done := step(ev.ToolName, r.inputs[ev.ToolUseID]); done != "" {
+			r.turn.finished(ev.ToolUseID, ev.ToolName, done, ev.IsError)
 		}
+		delete(r.inputs, ev.ToolUseID)
 		r.engine.mu.Unlock()
 		if r.turn.wake {
 			return
@@ -154,6 +155,15 @@ func (e *Engine) SessionBusy(id string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.turns[id].busy()
+}
+
+// finished adds a completed step to the live transcript. The caller holds the
+// engine's lock.
+func (t *chatTurn) finished(id, tool, done string, failed bool) {
+	if failed {
+		done = "Declined or failed · " + done
+	}
+	t.live = append(t.live, ChatMessage{ID: "live-" + id, Role: "activity", ToolName: tool, Body: done, ToolError: failed})
 }
 
 func (t *chatTurn) busy() bool { return t != nil && (!t.wake || t.acted) }
@@ -214,7 +224,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	started := time.Now()
 	turnCtx, cancel := context.WithCancelCause(ctx)
-	turn := &chatTurn{folder: stored.Folder, sources: map[string]string{}, revisions: map[string]string{}, cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0, tools: ids, wake: req.wake != nil, touched: started}
+	turn := &chatTurn{folder: stored.Folder, sources: map[string]string{}, revisions: map[string]string{}, cancel: cancel, done: make(chan struct{}), activity: "Thinking…", outside: len(req.Attachments) > 0 || req.task, tools: ids, wake: req.wake != nil, touched: started}
 	for {
 		e.mu.Lock()
 		if e.turns[sessionID] == nil {
@@ -267,7 +277,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 				_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Paused = true })
 				return fail(errors.New("the selected document is unavailable. Review this check before resuming"))
 			}
-			req.Work = &Work{Note: n.ID, Revision: n.Revision, Folder: f.Folder, Destination: f.Model, Shared: true}
+			req.Work = &Work{Note: n.ID, Revision: n.Revision, Folder: f.Folder, Destination: f.Model}
 		}
 		if f.Folder != stored.Folder || !slices.Equal(f.Notes, stored.Notes) || !slices.Equal(f.Allowed, stored.Allowed) || e.resolved(cfg) != f.Model {
 			_ = e.changeFollow(sessionID, func(f *chats.Follow) { f.Paused = true })
@@ -285,16 +295,15 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	recorder := &chatRecorder{engine: e, sessionID: sessionID, turn: turn}
 	var client *luft.Client
-	var native *workers.ChatAgent
-	var library nativeLibrary
-	var dir string
+	var native *agentTurn
 	if cfg.Provider.IsCLI() {
-		if turn.wake || req.Artifact != "" || len(ids) > 0 {
-			return fail(errors.New("choose a built-in provider for background checks, artifacts or connected tools"))
-		}
-		native, err = e.Workers.ChatAgent(cfg)
-		if err == nil {
-			dir, err = e.nativeDir(sessionID)
+		var a agents.Agent
+		if a, err = e.agentFor(cfg.Provider); err == nil {
+			native = &agentTurn{agent: a, model: e.resolved(cfg), folder: e.agentFolders(stored.Folder)}
+			native.write = stored.Folder != "" && len(native.folder) > 0 && !(req.Retry && req.Model.Provider != "")
+			e.mu.Lock()
+			turn.opened = native.folder
+			e.mu.Unlock()
 		}
 	} else {
 		client, _, err = e.clientFor(cfg, recorder, chatReply, turn.wake)
@@ -309,38 +318,26 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	}
 	var system string
 	if native == nil {
-		system = e.chatPromptFor(cfg) + libraryPrompt + focus
+		system = e.chatPromptFor(cfg) + libraryPrompt + e.filesPrompt(stored.Folder) + focus
 	} else {
-		library, err = e.nativeLibrary(stored.Folder)
-		if err != nil {
-			return fail(err)
-		}
-		if len(library.links) > 0 {
-			e.mu.Lock()
-			turn.libraryAgent = &library
-			e.mu.Unlock()
-		}
-		if req.Work != nil && req.Work.AgentWorkspace != (library.workspace != "") {
-			return fail(errors.New("project access changed. Refresh the chat before sending"))
-		}
-		system = e.basePrompt(true) + focus
+		system = e.chatPromptFor(cfg) + libraryPrompt + e.agentPrompt(stored.Folder, native.folder) + focus
 	}
 	if stored.Folder != "" {
 		system += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))
 	}
-	if native == nil {
-		system += followPrompt + followContext(stored.Follow)
-	} else {
-		system += library.prompt()
-		if library.workspace != "" {
-			dir = library.workspace
-		}
+	system += followPrompt
+	// What changes between messages is kept apart, so that an agent can
+	// continue its session.
+	now := followContext(stored.Follow)
+	if stored.Task == nil {
+		system += taskPrompt
 	}
 	iterations := 10
+	if _, err := e.FolderPath(stored.Folder, true); err == nil {
+		// Finding, changing and testing code takes many small steps.
+		iterations = 150
+	}
 	buildTools := func() luft.Toolset {
-		if native != nil {
-			return luft.Toolset{}
-		}
 		ts := e.buildChatToolset(sessionID, cfg, selected...)
 		if req.Retry && req.Model.Provider != "" {
 			ts.Bindings = slices.DeleteFunc(ts.Bindings, func(b luft.ToolBinding) bool { return !b.Meta.ReadOnly })
@@ -348,16 +345,19 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		if turn.wake {
 			ts = e.wakeTools(ts, turn)
 		}
+		if native != nil {
+			ts = agentTools(ts)
+		}
 		return ts
 	}
 	if turn.wake {
-		system += wakePrompt
-		iterations = 20
+		now += wakePrompt
+		iterations = max(iterations, 20)
 	}
 	tools := buildTools()
 
 	limit, images := e.chatLimit(turnCtx, cfg)
-	if !images && (native != nil || req.Work != nil) && slices.ContainsFunc(userMsg.Content, func(b luft.ContentBlock) bool { return b.Type == luft.TypeImage }) {
+	if !images && req.Work != nil && slices.ContainsFunc(userMsg.Content, func(b luft.ContentBlock) bool { return b.Type == luft.TypeImage }) {
 		return fail(errors.New("this model cannot read images. Pick a vision model or remove the photo"))
 	}
 	if len(focus) > limit*2 {
@@ -372,18 +372,6 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	background, err := e.liveNotes(turn, attached, limit*4/3)
 	if err != nil {
 		return fail(err)
-	}
-	if req.Work != nil && req.Work.References != nil {
-		for key, v := range turn.sources {
-			if strings.HasPrefix(key, "note:") && req.Work.References[strings.TrimPrefix(key, "note:")] != v {
-				return fail(errors.New("shared documents changed. Review the current context before sending"))
-			}
-		}
-		for id, v := range req.Work.References {
-			if turn.sources["note:"+id] != v {
-				return fail(errLibrary)
-			}
-		}
 	}
 	e.sessionMu.Lock()
 	base, err := e.beginTurn(turnCtx, turn, stored, req, userMsg, tools)
@@ -402,7 +390,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	for i, m := range base.path {
 		history[i] = m.Message
 	}
-	system += undoneNotice(base.path) + e.openArtifact(req.Artifact)
+	now += undoneNotice(base.path) + e.openArtifact(req.Artifact)
 	prior := condensedIn(base.path, base.Condensed)
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
@@ -429,10 +417,13 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if err := turnCtx.Err(); err != nil {
 		return fail(err)
 	}
+	if native == nil {
+		history = plainSteps(history, tools)
+	}
 
 	agent := luft.Agent{
 		Client:  client,
-		System:  system,
+		System:  system + now,
 		Tools:   tools,
 		Context: luft.ContextManager{MaxTokens: limit, KeepRecent: 20, TokenCounter: countTokens},
 		MaxIter: iterations,
@@ -442,7 +433,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	onToken := func(b luft.ContentBlock) {
 		if b.Type == luft.TypeToolUse && b.Name != "" {
 			// Writing a whole artifact takes a while before it is saved.
-			if text := activityFor(b.Name); text != "Working…" {
+			if text := activityFor(b.Name, nil); text != "Working…" {
 				e.mu.Lock()
 				turn.activity = text
 				e.mu.Unlock()
@@ -455,6 +446,10 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			return
 		}
 		e.mu.Lock()
+		if turn.gap && turn.draft != "" {
+			b.Text = "\n\n" + b.Text
+		}
+		turn.gap = false
 		turn.draft += b.Text
 		turn.activity = ""
 		e.mu.Unlock()
@@ -496,9 +491,12 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	var stepErr error
 	var session *chats.NativeSession
 	if native != nil {
-		said, session, stepErr = e.nativeTurn(turnCtx, native, dir, e.resolved(cfg), base, req, history, system, &library, onToken)
-		if stepErr == nil {
-			newTurns = append(newTurns, luft.Message{Role: luft.RoleAssistant, Content: []luft.ContentBlock{{Type: luft.TypeText, Text: said}}})
+		native.context, native.now, native.tools = system, now, tools
+		log := &agentLog{surfaces: surfaces}
+		session, stepErr = e.runAgent(turnCtx, turn, base, req, history, *native, log, onToken)
+		newTurns, said = log.end()
+		if stepErr == nil && len(newTurns) == 0 && turn.quiet == nil {
+			stepErr = errors.New("the agent returned nothing")
 		}
 	} else {
 		var result luft.LoopResult
@@ -628,18 +626,6 @@ func (e *Engine) beginTurn(ctx context.Context, turn *chatTurn, stored chats.Cha
 	if req.Work != nil && req.Model.Provider == "" && req.Work.Destination != e.resolved(c.Model.Apply(e.Settings.Get())) {
 		return base, errors.New("the model changed. Review it before sending")
 	}
-	if req.Work != nil && !req.Work.Shared {
-		review := len(base.path) > 0 || len(turn.sources) > 0
-		for _, m := range slices.Backward(base.path) {
-			if m.Model != nil {
-				review = *m.Model != req.Work.Destination
-				break
-			}
-		}
-		if review {
-			return base, errors.New("confirm sharing this conversation and its context with the selected model")
-		}
-	}
 	switch {
 	case req.wake != nil:
 		// Nothing is saved unless there is something to say.
@@ -756,9 +742,9 @@ func (e *Engine) Messages(ctx context.Context, sessionID string) ([]ChatMessage,
 	if turn := e.turns[sessionID]; turn.busy() {
 		// The model may still be streaming or waiting for another approval.
 		// The full exchange enters history only when this turn is saved.
-		for _, dispatch := range turn.dispatches {
-			if !slices.ContainsFunc(out, func(m ChatMessage) bool { return m.ID == dispatch.ID }) {
-				out = append(out, dispatch)
+		for _, row := range turn.live {
+			if !slices.ContainsFunc(out, func(m ChatMessage) bool { return m.ID == row.ID }) {
+				out = append(out, row)
 			}
 		}
 		return out, true, turn.draft, turn.activity
@@ -800,6 +786,7 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 			body, atts := splitUserMessage(msg.Message)
 			if body != "" || len(atts) > 0 {
 				row := ChatMessage{ID: msg.ID, Role: msg.Role, CreatedAt: at, Body: body, Attachments: atts, Sources: msg.Sources}
+				row.Body, row.Brief = strings.CutPrefix(body, taskMark)
 				if isUserTurn(msg.Message) {
 					receipt = -1
 					for _, c := range msg.Remembered {
@@ -839,9 +826,11 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					} else if out[i].ToolName == saveTool || out[i].ToolName == oldSaveTool {
 						status = "Saved · "
 						_, _ = fmt.Sscanf(blk.Content, "Saved note %s", &out[i].Target)
-					} else if id := dispatchedJob(out[i].ToolName, blk.Content); id != "" {
-						status = "Dispatched · "
-						out[i].ID, out[i].Target = id, id
+					} else if id := startedTask(out[i].ToolName, blk.Content); id != "" {
+						status, out[i].Target = "Started · ", id
+					}
+					if _, done := step(out[i].ToolName, nil); done != "" && !blk.IsError {
+						status = "" // It already reads as finished.
 					}
 					out[i].Body = status + strings.TrimPrefix(out[i].Body, "Requested · ")
 					delete(pending, blk.ToolUseID)
@@ -869,7 +858,14 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 					}
 				}
 				var target string
+				if _, done := step(blk.Name, blk.Input); done != "" {
+					label = done
+				}
 				switch blk.Name {
+				case taskTool:
+					var task struct{ Title string }
+					_ = json.Unmarshal(blk.Input, &task)
+					label = cmp.Or(oneLine(task.Title, 64), "Background task")
 				case "briefing_read":
 					label = "Check Today"
 				case saveTool, oldSaveTool:
@@ -909,7 +905,7 @@ func (e *Engine) flatten(path []chats.Message, versions map[string][]string) []C
 				out = append(out, ChatMessage{
 					ID:       fmt.Sprintf("tool-%s-%d", msg.ID, bIdx+1),
 					Role:     "activity",
-					ToolName: blk.Name, Target: target,
+					ToolName: blk.Name, Target: target, Detail: hasDetail(blk.Name),
 					Body: "Requested · " + label,
 				})
 			}

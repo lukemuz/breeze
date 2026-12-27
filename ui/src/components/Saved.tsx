@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppWindow, NotebookText } from 'lucide-react';
+import { AppWindow, FileDiff, NotebookText } from 'lucide-react';
 import type { SavedChange } from '../lib/api';
 import { errorMessage } from '../lib/format';
 import { useWorkspace } from '../lib/workspace';
@@ -23,18 +23,29 @@ export function Saved({ changes }: { changes: SavedChange[] }) {
   return (
     <ul aria-label="Saved changes" className="mt-2 space-y-1 text-xs text-dim">
       {changes.map((c) => {
-        const Icon = c.kind === 'note' ? NotebookText : AppWindow;
+        const Icon = c.kind === 'file' ? FileDiff : c.kind === 'note' ? NotebookText : AppWindow;
+        const name = (
+          <>
+            {c.action} <span className={c.undone ? '' : 'text-ink'}>{c.title}</span>
+          </>
+        );
+        const tone = 'min-h-6 py-0.5 text-left break-words ' + (c.undone ? 'text-faint line-through' : '');
         return (
           <li key={c.id} className="flex items-start gap-2">
             <Icon size={13} className="mt-1.5 shrink-0 text-dim" />
-            <button
-              type="button"
-              disabled={c.undone && c.action === 'Created'}
-              className={'min-h-6 py-0.5 text-left break-words ' + (c.undone ? 'text-faint line-through' : 'hover:text-ink')}
-              onClick={() => (c.kind === 'note' ? w.openNote(c.target) : w.openArtifact(c.target))}
-            >
-              {c.action} <span className={c.undone ? '' : 'text-ink'}>{c.title}</span>
-            </button>
+            {/* The step above shows what changed in a file. */}
+            {c.kind === 'file' ? (
+              <span className={tone}>{name}</span>
+            ) : (
+              <button
+                type="button"
+                disabled={c.undone && c.action === 'Created'}
+                className={tone + (c.undone ? '' : ' hover:text-ink')}
+                onClick={() => (c.kind === 'note' ? w.openNote(c.target) : w.openArtifact(c.target))}
+              >
+                {name}
+              </button>
+            )}
             {!c.undone && (
               <button type="button" className="min-h-6 shrink-0 px-1 link" disabled={!!busy} onClick={() => void undo(c.id)}>
                 Undo

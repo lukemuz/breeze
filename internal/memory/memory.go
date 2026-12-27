@@ -1,3 +1,6 @@
+// Package memory keeps what Breeze knows about the user in an ordinary note
+// called About me. Like any note marked for every chat, all models read it.
+// This package only adds and removes single entries, so each can be undone.
 package memory
 
 import (
@@ -7,27 +10,19 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/lukemuz/breeze/internal/notebook"
 )
 
-// Doc describes an editable plain-text memory document.
-type Doc struct {
-	Key       string `json:"key"`
-	Title     string `json:"title"`
-	Content   string `json:"content"`
-	UpdatedAt string `json:"updated_at"`
-	Revision  string `json:"revision"`
-}
+const title = "About me"
 
-// Store manages the "About me" note at dataDir/memory/profile.md.
-// Decisions, project notes, open loops and tasks live in the Notebook.
 type Store struct {
-	mu  sync.RWMutex
-	dir string
+	mu   sync.RWMutex
+	dir  string
+	book *notebook.Store
 }
 
-// Earlier versions seeded this placeholder. It taught the model nothing about
-// the user, so an untouched copy is emptied.
+// Earlier versions seeded this placeholder. It says nothing about the user.
 const oldPlaceholder = `# Profile
 
 - Name: (tell Breeze what to call you)
@@ -36,139 +31,84 @@ const oldPlaceholder = `# Profile
   - Add enduring habits, roles, or preferences you want Breeze to keep in mind.
 `
 
-// Open initializes the memory directory and creates an empty note if missing.
-func Open(dataDir string) (*Store, error) {
-	dir := filepath.Join(dataDir, "memory")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+// Open finds the note. Older versions kept it apart from the others, so their
+// text moves into one.
+func Open(dataDir string, book *notebook.Store) (*Store, error) {
+	s := &Store{dir: filepath.Join(dataDir, "memory"), book: book}
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir}
-	if err := s.seedIfMissing("profile.md", ""); err != nil {
+	old := filepath.Join(s.dir, "profile.md")
+	raw, err := os.ReadFile(old)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	if d, err := s.getLocked("profile"); err == nil && d.Content == oldPlaceholder {
-		if err := os.WriteFile(filepath.Join(dir, "profile.md"), nil, 0o600); err != nil {
+	if text := string(raw); strings.TrimSpace(text) != "" && text != oldPlaceholder {
+		n, err := s.note()
+		if err != nil {
 			return nil, err
 		}
+		if !strings.Contains(n.Body, strings.TrimSpace(text)) {
+			n.Body = strings.TrimLeft(strings.TrimRight(n.Body, "\n")+"\n"+text, "\n")
+			if err := s.save(n); err != nil {
+				return nil, fmt.Errorf("move About me into a note: %w", err)
+			}
+		}
 	}
-	return s, nil
+	return s, os.Rename(old, old+".imported")
 }
 
-func (s *Store) seedIfMissing(rel, body string) error {
-	p := filepath.Join(s.dir, rel)
-	if _, err := os.Stat(p); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+func (s *Store) idPath() string { return filepath.Join(s.dir, "note") }
+
+// ID is the note's, or empty while there is nothing in it.
+func (s *Store) ID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, err := s.note()
+	if err != nil {
+		return ""
+	}
+	return n.ID
+}
+
+// note loads About me, by the ID it had last or by its title. It returns a
+// new note, not yet saved, if there is none.
+func (s *Store) note() (notebook.Note, error) {
+	if id, err := os.ReadFile(s.idPath()); err == nil {
+		if n, err := s.book.Get(strings.TrimSpace(string(id))); err == nil && !n.Archived {
+			return n, nil
+		}
+	}
+	list, err := s.book.List()
+	if err != nil {
+		return notebook.Note{}, err
+	}
+	for _, n := range list {
+		if n.Project == "" && n.Title == title && !n.Archived {
+			return n, nil
+		}
+	}
+	return notebook.Note{Metadata: notebook.Metadata{Title: title, Access: "always"}}, nil
+}
+
+func (s *Store) save(n notebook.Note) error {
+	n.Editor = "Breeze"
+	saved, err := s.book.Save(n)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, []byte(body), 0o600)
-}
-
-func (s *Store) pathForKey(key string) (string, string, error) {
-	if key == "profile" {
-		return filepath.Join(s.dir, "profile.md"), "About me", nil
+	if n.ID != "" {
+		return nil
 	}
-	return "", "", fmt.Errorf("unknown memory key %q", key)
-}
-
-// List returns the pinned memory documents (About me).
-func (s *Store) List() ([]Doc, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	d, err := s.getLocked("profile")
-	if err != nil {
-		return nil, err
-	}
-	return []Doc{d}, nil
-}
-
-// Get reads the profile document ("profile").
-func (s *Store) Get(key string) (Doc, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.getLocked(key)
-}
-
-func (s *Store) getLocked(key string) (Doc, error) {
-	p, title, err := s.pathForKey(key)
-	if err != nil {
-		return Doc{}, err
-	}
-	info, err := os.Stat(p)
-	if errors.Is(err, os.ErrNotExist) {
-		return Doc{
-			Key:       key,
-			Title:     title,
-			Content:   "",
-			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
-			Revision:  revision(""),
-		}, nil
-	}
-	if err != nil {
-		return Doc{}, err
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return Doc{}, err
-	}
-	return Doc{
-		Key:       key,
-		Title:     title,
-		Content:   string(b),
-		UpdatedAt: info.ModTime().UTC().Format(time.RFC3339),
-		Revision:  revision(string(b)),
-	}, nil
-}
-
-// Put replaces the note. A revision guards against overwriting something
-// Breeze remembered while the user was editing.
-func (s *Store) Put(key, content, expected string) (Doc, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cur, err := s.getLocked(key)
-	if err != nil {
-		return Doc{}, err
-	}
-	if expected != "" && expected != cur.Revision {
-		return Doc{}, ErrConflict
-	}
-	return s.putLocked(key, content)
-}
-
-func (s *Store) putLocked(key, content string) (Doc, error) {
-	p, _, err := s.pathForKey(key)
-	if err != nil {
-		return Doc{}, err
-	}
-	if len(content) > maxNote {
-		return Doc{}, fmt.Errorf("About me is limited to %d characters because every chat reads it. Move details into other notes", maxNote)
-	}
-	if err := writeFile(p, []byte(content)); err != nil {
-		return Doc{}, err
-	}
-	return s.getLocked(key)
+	return writeFile(s.idPath(), []byte(saved.ID))
 }
 
 func writeFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(path+".tmp", path)
-}
-
-// PromptContext is the note as every chat sees it.
-func (s *Store) PromptContext() string {
-	d, err := s.Get("profile")
-	if err != nil {
-		return ""
-	}
-	// Files edited outside Breeze can exceed the limit.
-	text := strings.TrimSpace(d.Content)
-	if len(text) > maxNote {
-		text = strings.ToValidUTF8(text[:maxNote], "") + "\n...(truncated)"
-	}
-	return text
 }

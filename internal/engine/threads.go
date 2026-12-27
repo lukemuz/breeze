@@ -32,8 +32,11 @@ type Thread struct {
 	Empty  bool `json:"empty,omitempty"`
 	Unread bool `json:"unread,omitempty"`
 	// Asking is set while something here waits for the user's approval.
-	Asking bool        `json:"asking,omitempty"`
-	Follow *ChatFollow `json:"follow,omitempty"`
+	Asking bool `json:"asking,omitempty"`
+	// Parent is the chat that started this one as a background task.
+	Parent  string      `json:"parent,omitempty"`
+	Running bool        `json:"running,omitempty"`
+	Follow  *ChatFollow `json:"follow,omitempty"`
 }
 
 type Archive struct {
@@ -62,8 +65,9 @@ func describeMessage(m luft.Message) (text, name string) {
 	return text, name
 }
 
-// plainReport words a worker's report the way a person would.
+// plainReport words a task's report the way a person would.
 func plainReport(text string) string {
+	text = strings.TrimPrefix(text, taskMark)
 	rest, ok := strings.CutPrefix(text, jobReportMark)
 	if !ok {
 		return text
@@ -109,6 +113,9 @@ func (e *Engine) thread(c chats.Chat) Thread {
 	}
 	if t.Title == "" {
 		t.Title = "New chat"
+	}
+	if c.Task != nil {
+		t.Parent, t.Running = c.Task.Parent, c.Task.Running
 	}
 	if !c.Updated.IsZero() {
 		t.UpdatedAt = c.Updated.Format(time.RFC3339Nano)

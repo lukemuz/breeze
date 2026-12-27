@@ -2,10 +2,10 @@ import { ChatGPTSettings } from '../components/ChatGPT';
 import { Connections } from '../components/Connections';
 import { ModelSheet } from '../components/ModelPicker';
 import { Accounts } from '../components/Accounts';
-import { agentHint, agentLimits, agentSetup, installedAgents, isAgent } from '../lib/models';
+import { activeAgents, agentHint, isAgent } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { useState } from 'react';
-import { Cpu, FolderTree, Globe, Mic, Moon, Sparkles, Sun, SunMoon } from 'lucide-react';
+import { Cpu, Globe, Mic, Moon, Sun, SunMoon } from 'lucide-react';
 import type { BreezeState } from '../lib/api';
 import { setTheme, type Theme, useTheme } from '../lib/theme';
 import type { Connection } from '../lib/connection';
@@ -24,9 +24,8 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
   const [localUrl, setLocalUrl] = useState(s.local_base_url);
   const [localModel, setLocalModel] = useState(s.local_model);
   const [name, setName] = useState(s.companion_name);
-  const agents = installedAgents(state.workers);
   const [picker, setPicker] = useState('');
-  const selectedAgent = agents.find((w) => w.id === picker);
+  const selectedAgent = state.agents.find((a) => a.id === picker);
   const providers = [
     { id: 'chatgpt', label: 'ChatGPT', sub: 'Use your plan' },
     { id: 'local', label: 'Local', sub: 'On your computer' },
@@ -55,40 +54,36 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
           );
         })}
       </div>
-      {agents.length > 0 && (
+      {state.agents.length > 0 && (
         <div className="space-y-3">
           <h3 className="text-sm font-medium">Installed agents</h3>
-          <p className="text-xs leading-relaxed text-dim">
-            {agentHint} {agentLimits}
-          </p>
-          {agents.map((w) => {
-            const active = w.id === s.provider && w.chat;
+          <p className="text-xs leading-relaxed text-dim">{agentHint}</p>
+          {state.agents.map((a) => {
+            const { on = false, model = '' } = s.agents[a.id] ?? {};
+            const main = on && a.id === s.provider;
             return (
-              <div className="flex flex-wrap items-center gap-2" key={w.id}>
+              <div className="flex min-h-9 flex-wrap items-center gap-2" key={a.id}>
                 <label className="flex flex-1 items-center gap-2 text-sm">
                   <input
                     type="checkbox"
-                    checked={!!w.chat}
-                    onChange={(e) => save({ toggle_worker: { id: w.id, chat: e.target.checked } }, 'Chat access updated')}
+                    checked={on}
+                    onChange={(e) => save({ agent: { id: a.id, on: e.target.checked } }, `${a.name} is ${e.target.checked ? 'on' : 'off'}`)}
                   />
-                  <span>
-                    Show {w.name} in chat
-                    <span className="block text-xs text-dim">
-                      {w.chat ? 'Switch models in the chat box or type /model.' : 'Enable to choose a model.'}
-                    </span>
-                  </span>
+                  {a.name}
                 </label>
-                <button
-                  type="button"
-                  className={active ? 'text-xs text-accent' : secondaryButton}
-                  disabled={!!active}
-                  onClick={() => save(agentSetup(w.id), w.name + ' is the default')}
-                >
-                  {active ? 'Default' : 'Make default'}
-                </button>
-                {w.chat && (
-                  <button type="button" className={secondaryButton + ' max-w-full'} onClick={() => setPicker(w.id)}>
-                    <span className="truncate">{w.name} model · {w.chat_model === 'default' ? 'CLI default' : w.chat_model}</span>
+                {on && (
+                  <button type="button" className={secondaryButton + ' max-w-full'} onClick={() => setPicker(a.id)}>
+                    <span className="truncate">Model · {!model || model === 'default' ? 'its own default' : model}</span>
+                  </button>
+                )}
+                {on && (
+                  <button
+                    type="button"
+                    className={main ? 'px-3 text-xs text-accent' : secondaryButton}
+                    disabled={main}
+                    onClick={() => save({ provider: a.id }, a.name + ' is the default')}
+                  >
+                    {main ? 'Default' : 'Make default'}
                   </button>
                 )}
               </div>
@@ -101,13 +96,13 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
           open
           agent={selectedAgent.id}
           title={selectedAgent.name + ' default model'}
-          current={{ provider: selectedAgent.id, model: selectedAgent.chat_model || 'default' }}
+          current={{ provider: selectedAgent.id, model: s.agents[selectedAgent.id]?.model || 'default' }}
           onClose={() => setPicker('')}
-          onPick={(m) => void save({ toggle_worker: { id: m.provider, chat_model: m.model } }, 'Default model updated')}
+          onPick={(m) => void save({ agent: { id: m.provider, model: m.model } }, 'Model updated')}
         />
       )}
-      {isAgent(s.provider) && !agents.some((w) => w.id === s.provider && w.chat) && (
-        <p className="text-accent">Your default agent is unavailable. Enable it or choose a different default.</p>
+      {isAgent(s.provider) && !activeAgents(state).some((a) => a.id === s.provider) && (
+        <p className="text-accent">Your default agent is off or not installed. Turn it on or choose another default.</p>
       )}
       {state.chatgpt &&
         (s.provider === 'chatgpt' || state.chatgpt.active || state.chatgpt.pending) &&
@@ -237,139 +232,6 @@ function ModelSettings({ state, save }: { state: BreezeState; save: Save }) {
         >
           Save
         </button>
-      </div>
-    </section>
-  );
-}
-
-function WorkerSettings({ state, save }: { state: BreezeState; save: Save }) {
-  const [root, setRoot] = useState(state.settings.workspace_root);
-  return (
-    <section className={`${cardClass} space-y-4 p-5`}>
-      <div className="flex items-center gap-2">
-        <Sparkles className="h-4 w-4 text-dim" />
-        <h2 className="text-base font-semibold text-ink">Coding CLIs</h2>
-      </div>
-      <p className="text-xs text-dim">
-        Breeze starts jobs in your workspace. Each CLI runs under your user account with its own sign-in, permissions and usage limits. Only
-        enable tools you trust.
-      </p>
-      <label className="block text-xs text-dim">
-        Delegate substantial work
-        <Select
-          aria-label="Delegate substantial work"
-          className="mt-1"
-          value={state.settings.preferred_worker || ''}
-          onChange={(e) => save({ preferred_worker: e.target.value }, 'Delegation preference saved')}
-        >
-          <option value="">Let Breeze decide</option>
-          {state.workers
-            .filter((w) => w.installed && w.enabled)
-            .map((w) => (
-              <option key={w.id} value={w.id}>
-                Prefer {w.name}
-              </option>
-            ))}
-        </Select>
-        <span className="block mt-1">
-          Encourages Chat to hand off longer research, comparisons and coding early. Quick questions stay in Chat.
-        </span>
-      </label>
-      <label className="block text-xs text-dim">
-        <span className="inline-flex items-center gap-1">
-          <FolderTree className="h-3.5 w-3.5" />
-          Workspace folder
-        </span>
-        <div className="mt-1 flex gap-2">
-          <input value={root} onChange={(e) => setRoot(e.target.value)} className={`${inputClass} font-mono text-xs`} />
-          <button
-            type="button"
-            disabled={root.trim() === state.settings.workspace_root}
-            onClick={() => save({ workspace_root: root.trim() }, 'Workspace updated')}
-            className={secondaryButton}
-          >
-            Save
-          </button>
-        </div>
-      </label>
-      <div className="space-y-2.5">
-        {state.workers.map((w) => (
-          <div key={w.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-page p-3.5">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className={`h-2 w-2 rounded-full ${w.installed ? 'bg-good' : 'bg-faint'}`} />
-                <span className="text-sm font-medium text-ink">{w.name}</span>
-                <span className="font-mono text-xs text-faint">{w.installed ? 'installed' : 'not found'}</span>
-              </div>
-              <p className="mt-0.5 text-xs text-faint">{w.description}</p>
-              {w.installed && w.enabled && ['claude', 'codex'].includes(w.id) && (
-                <label className="mt-2 flex items-start gap-2 text-xs text-dim">
-                  <input
-                    aria-label={'Allow ' + w.name + ' to request Breeze reads'}
-                    type="checkbox"
-                    checked={!!w.share_reads}
-                    onChange={(e) => save({ toggle_worker: { id: w.id, share_reads: e.target.checked } }, 'Worker tool access updated')}
-                  />
-                  <span>
-                    Allow requests for Breeze tools · read only
-                    {w.share_reads && (
-                      <span className="block mt-1">
-                        Review each job’s tools before sharing. The CLI can query them until that job ends. Results go to its provider.
-                      </span>
-                    )}
-                  </span>
-                </label>
-              )}
-              {!w.installed && (
-                <p className="mt-2 text-xs text-dim">
-                  Install <code>{w.binary}</code> on the computer running Breeze. Sign in from the terminal and restart Breeze.
-                </p>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Select
-                value={w.timeout_minutes}
-                onChange={(e) =>
-                  save({ toggle_worker: { id: w.id, timeout_minutes: Number(e.target.value) } }, `${w.name} time limit updated`)
-                }
-                title="How long one job may run before Breeze stops it"
-                size="small"
-              >
-                {[...new Set([10, 30, 60, 120, 240, w.timeout_minutes])]
-                  .sort((a, b) => a - b)
-                  .map((m) => (
-                    <option key={m} value={m}>
-                      {m < 60 ? `${m} min` : `${m / 60} h`} limit
-                    </option>
-                  ))}
-              </Select>
-              <Select value={w.mode} onChange={(e) => save({ toggle_worker: { id: w.id, mode: e.target.value } })} size="small">
-                <option value="read-only">read-only</option>
-                <option value="plan">plan</option>
-                <option value="accept-edits">accept-edits</option>
-              </Select>
-              <button
-                type="button"
-                onClick={() => save({ toggle_worker: { id: w.id, require_approval: !w.require_approval } })}
-                className={`rounded-lg border px-2.5 py-1 text-xs ${
-                  w.require_approval ? 'border-edge bg-active text-ink' : 'border-line bg-control text-dim'
-                }`}
-                title="When Breeze delegates from chat"
-              >
-                {w.require_approval ? 'Ask first' : 'No approval'}
-              </button>
-              <button
-                type="button"
-                onClick={() => save({ toggle_worker: { id: w.id, enabled: !w.enabled } })}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold ${
-                  w.enabled ? 'bg-good/20 text-good ring-1 ring-good/40' : 'bg-active text-dim'
-                }`}
-              >
-                {w.enabled ? 'On' : 'Off'}
-              </button>
-            </div>
-          </div>
-        ))}
       </div>
     </section>
   );
@@ -663,7 +525,6 @@ export function SettingsView({
               <Accounts />
             </details>
             <VoiceSettings state={state} save={save} />
-            <WorkerSettings state={state} save={save} />
           </>
         ) : (
           <p className="text-sm text-dim">Connect to breezed to change settings.</p>

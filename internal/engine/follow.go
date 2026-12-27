@@ -191,7 +191,13 @@ func (e *Engine) followBinding(session string, cfg config.Settings) luft.ToolBin
 			luft.Boolean("asked", "True only if the user asked for this in their own words. Otherwise they are asked to approve it first."),
 		),
 		func(ctx context.Context, in input) (string, error) {
-			if _, _, err := e.providerFor(cfg, true); err != nil {
+			var err error
+			if cfg.Provider.IsCLI() {
+				_, err = e.agentFor(cfg.Provider)
+			} else {
+				_, _, err = e.providerFor(cfg, true)
+			}
+			if err != nil {
 				return "", err
 			}
 			turn := e.turn(session)
@@ -222,7 +228,7 @@ func (e *Engine) followBinding(session string, cfg config.Settings) luft.ToolBin
 			}
 			now := time.Now()
 			var result string
-			err := e.changeChat(ctx, session, func(c *chats.Chat) error {
+			err = e.changeChat(ctx, session, func(c *chats.Chat) error {
 				f := chats.Follow{Since: now.UTC(), Model: e.resolved(cfg), Folder: c.Folder, Notes: c.Notes, Allowed: c.Allowed}
 				if turn != nil {
 					f.Target = turn.target

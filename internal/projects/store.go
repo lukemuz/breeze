@@ -14,18 +14,17 @@ import (
 )
 
 type Project struct {
-	AgentWorkspace bool     `json:"agent_workspace,omitempty"`
-	Parent         string   `json:"parent,omitempty"`
-	Subdir         string   `json:"subdir,omitempty"`
-	Closed         bool     `json:"closed,omitempty"`
-	Color          string   `json:"color,omitempty"`
-	Root           string   `json:"root,omitempty"`
-	Pinned         bool     `json:"pinned,omitempty"`
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Title          string   `json:"title"`
-	Apps           []string `json:"apps"`
-	Version        int      `json:"version"`
+	Parent  string   `json:"parent,omitempty"`
+	Subdir  string   `json:"subdir,omitempty"`
+	Closed  bool     `json:"closed,omitempty"`
+	Color   string   `json:"color,omitempty"`
+	Root    string   `json:"root,omitempty"`
+	Pinned  bool     `json:"pinned,omitempty"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Title   string   `json:"title"`
+	Apps    []string `json:"apps"`
+	Version int      `json:"version"`
 }
 
 var (
@@ -73,20 +72,7 @@ func (s *Store) Save(p Project) (Project, error) {
 	if p.Parent != "" {
 		// Child access always derives from the parent, never from a saved absolute path.
 		p.Root = ""
-	} else if p.Root == "" {
-		p.AgentWorkspace = false
-		// A later link under the same name may point somewhere else.
-		if prev.Root != "" {
-			saved[p.ID] = p
-			for id, child := range saved {
-				if child.Parent != "" && child.AgentWorkspace && resolve(saved, child).Root == "" {
-					child.AgentWorkspace = false
-					child.Version++
-					saved[id] = child
-				}
-			}
-		}
-	} else if prev.Root != "" && prev.Root != p.Root {
+	} else if p.Root != "" && prev.Root != "" && prev.Root != p.Root {
 		return Project{}, ErrConflict
 	}
 	p.Version++
@@ -179,7 +165,7 @@ func (s *Store) WorkIn(parent, root, path string) (Project, error) {
 		return Project{}, ErrConflict
 	}
 	parts := strings.Split(path, "/")
-	for i, part := range parts {
+	for _, part := range parts {
 		if !filepath.IsLocal(part) || filepath.Base(part) != part || strings.HasPrefix(part, ".") ||
 			strings.ContainsAny(part, "\r\n") || len(part) > 120 || strings.TrimSpace(part) == "" {
 			return Project{}, ErrInvalid
@@ -192,12 +178,7 @@ func (s *Store) WorkIn(parent, root, path string) (Project, error) {
 		} else if child.Parent != p.Name || child.Subdir != part {
 			return Project{}, ErrConflict
 		}
-		// Only the selected directory becomes an agent workspace. Intermediate
-		// folders in a deep path may contain unrelated projects.
 		if !ok || child.Closed {
-			if i == len(parts)-1 {
-				child.AgentWorkspace = true
-			}
 			child.Closed = false
 			child.Version++
 			all[id] = child

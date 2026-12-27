@@ -77,8 +77,8 @@ func (e *Engine) liveNotes(turn *chatTurn, attached []string, budget int) (strin
 		log.Printf("breezed: notes for chat: %v", err)
 	}
 	for _, n := range all {
-		if n.Project == turn.folder && n.Access == "always" && !n.Archived && !seen[n.ID] {
-			add(n, "confirmed context for this folder")
+		if (n.Project == turn.folder || n.Project == "") && n.Access == "always" && !n.Archived && !seen[n.ID] {
+			add(n, "read in every chat here")
 		}
 	}
 	if b.Len() == 0 {

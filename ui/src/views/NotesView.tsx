@@ -17,11 +17,10 @@ import {
 } from 'lucide-react';
 import type { Note } from '../lib/api';
 import { errorMessage, noteTitle, relativeTime } from '../lib/format';
-import { aboutLines, sharing, type Sharing, sharingOptions } from '../lib/notes';
+import { sharing, type Sharing, sharingOptions } from '../lib/notes';
 import { dayKey, useWorkspace } from '../lib/workspace';
 import { Markdown } from '../components/Markdown';
 import { Menu } from '../components/Menu';
-import { AboutMe } from '../components/notes/AboutMe';
 import { SharingSelect } from '../components/notes/Sharing';
 import { primaryButton, secondaryButton, inputClass, SectionTitle } from '../components/Cards';
 import { Select } from '../components/Fields';
@@ -44,18 +43,14 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const markDirty = useRef((value: boolean) => {
-    dirty.current = value;
-  }).current;
   const note = w.notes.find((n) => n.id === id);
-  const about = w.state?.memory.find((d) => d.key === 'profile');
-  const showAbout = !!about && id === 'memory:profile';
-  const open = note || showAbout || draft;
+  const open = note || draft;
   const query = q.trim().toLowerCase();
   const projects = [...new Set(list.map((n) => n.project).filter(Boolean))].sort();
-  const shown = list.filter(
-    (n) => (!project || n.project === project) && [n.title, w.folderTitle(n.project), n.body].join(' ').toLowerCase().includes(query),
-  );
+  const about = w.state?.about_me;
+  const shown = list
+    .filter((n) => (!project || n.project === project) && [n.title, w.folderTitle(n.project), n.body].join(' ').toLowerCase().includes(query))
+    .sort((a, b) => Number(b.id === about) - Number(a.id === about));
   const related = note
     ? w.notes.filter(
         (n) => n.id !== note.id && (links(n).includes(note.title.toLowerCase()) || links(note).includes(n.title.toLowerCase())),
@@ -74,7 +69,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
   const create = (title = '', body = '', group = project) => {
     if (canLeave()) {
       setArchive(false);
-      reset('', { title, body, project: group, access: 'private' });
+      reset('', { title, body, project: group, access: 'general' });
       dirty.current = !!body;
     }
   };
@@ -246,28 +241,6 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
               {w.problem}
             </p>
           )}
-          {about && !archive && !project && ['about me', about.content.toLowerCase()].some((t) => t.includes(query)) && (
-            <button
-              type="button"
-              aria-current={showAbout ? 'page' : undefined}
-              onClick={() => go('memory:profile')}
-              className={
-                'mb-2 flex w-full items-center gap-3 rounded-xl border border-line p-3 text-left ' +
-                (showAbout ? 'bg-active' : 'hover:bg-hover')
-              }
-            >
-              <UserRound size={18} className="shrink-0 text-dim" />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium">About me</span>
-                <span className="block truncate text-xs text-dim">
-                  {aboutLines(about.content)
-                    .filter((l) => !l.heading)
-                    .map((l) => l.text)
-                    .join(' · ') || 'What every chat should know'}
-                </span>
-              </span>
-            </button>
-          )}
           {!shown.length && (
             <p className="p-2 text-sm text-faint">
               {list.length ? 'No matching notes.' : archive ? 'Nothing archived.' : 'No notes yet.'}
@@ -300,12 +273,15 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                   onClick={() => go(n.id)}
                   className={'block w-full rounded-xl p-3 text-left ' + (n.id === id ? 'bg-active' : 'hover:bg-hover')}
                 >
-                  <span className="block truncate text-sm font-medium">{noteTitle(n)}</span>
+                  <span className="flex items-center gap-2 text-sm font-medium">
+                    {n.id === about && <UserRound size={14} aria-hidden="true" className="shrink-0 text-dim" />}
+                    <span className="truncate">{noteTitle(n)}</span>
+                  </span>
                   <span className="mt-1 block truncate text-xs text-dim">
                     {[
                       relativeTime(n.updated),
                       w.folderTitle(n.project),
-                      sharing(n.access) !== 'private' && sharingOptions.find((o) => o.id === n.access)?.label,
+                      sharing(n.access) !== 'general' && sharingOptions.find((o) => o.id === sharing(n.access))?.label,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -389,8 +365,6 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                 )}
               </div>
             </fieldset>
-          ) : showAbout ? (
-            <AboutMe doc={about} onDirty={markDirty} />
           ) : note ? (
             <>
               <header className="space-y-3">
@@ -431,6 +405,9 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
                     </a>
                   )}
                 </p>
+                {note.id === about && (
+                  <p className="text-sm text-dim">Breeze adds what you tell it about yourself here. Edit anything you like.</p>
+                )}
                 <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
                   {note.access !== 'local' && (
                     <button type="button" className={primaryButton} onClick={() => w.discuss(note)}>
@@ -473,7 +450,7 @@ export function NotesView({ selection, dirty }: { selection: { id: string }; dir
               <BookOpen className="mx-auto mb-4 text-dim" size={32} />
               <h2 className="text-xl font-semibold">Give Breeze something to work with</h2>
               <p className="my-3 text-sm leading-6 text-dim">
-                Write down what’s worth keeping, then add it to any chat. You decide which notes Breeze can use, and how.
+                Write down what’s worth keeping. Any model can look it up when it helps, unless you keep a note to yourself.
               </p>
               <button type="button" className={primaryButton} onClick={() => create()}>
                 Write a note

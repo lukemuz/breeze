@@ -31,7 +31,7 @@ ui: ui/node_modules
 
 # Opt-in per-user service. Installing files does not start a second daemon.
 install-service: breezed ui
-	install -d -m 700 "$(HOME)/.local/share/breeze/workspace"
+	install -d -m 700 "$(HOME)/.local/share/breeze"
 	install -m 755 bin/breezed "$(HOME)/.local/share/breeze/breezed"
 	rm -rf "$(HOME)/.local/share/breeze/ui"
 	cp -r ui/dist "$(HOME)/.local/share/breeze/ui"

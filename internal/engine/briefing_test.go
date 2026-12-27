@@ -17,13 +17,15 @@ type scriptedProvider struct {
 	mu    sync.Mutex
 	turns []luft.ProviderResponse
 	// systems are the instructions of each call.
-	systems []string
+	systems  []string
+	requests []luft.ProviderRequest
 }
 
 func (p *scriptedProvider) Call(_ context.Context, req luft.ProviderRequest) (luft.ProviderResponse, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.systems = append(p.systems, req.System)
+	p.requests = append(p.requests, req)
 	if len(p.turns) == 0 {
 		return luft.ProviderResponse{StopReason: "end_turn"}, nil
 	}
@@ -107,11 +109,5 @@ func TestBriefingReadPrivacyAndFiltering(t *testing.T) {
 	}
 	if strings.Contains(raw2, "Call movers") {
 		t.Fatalf("revoked note task still visible: %s", raw2)
-	}
-
-	req := luft.Message{Content: []luft.ContentBlock{{ID: "c1", Name: "briefing_read", Input: json.RawMessage(`{"include_reviewed":true}`)}}}
-	redacted, saved := storedExchange(req, []luft.ToolResult{{ToolUseID: "c1", Content: "sensitive snapshot"}})
-	if string(redacted.Content[0].Input) != "{}" || saved.Content[0].Content == "sensitive snapshot" {
-		t.Fatal("briefing_read was not redacted in storedExchange")
 	}
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationJobs, nearLatest } from '../src/lib/chat.ts';
+import { isDiff, nearLatest, permissionLabel, startedTask, taskReports } from '../src/lib/chat.ts';
 
 test('follow within 80px, including short conversations and fractional scroll offsets', () => {
   const view = { scrollHeight: 1000, clientHeight: 600 };
@@ -10,73 +10,50 @@ test('follow within 80px, including short conversations and fractional scroll of
   assert.equal(nearLatest({ ...view, scrollHeight: 600, scrollTop: 0 }), true);
 });
 
-const job = { id: 'job_abcdef123456', worker: 'codex', status: 'running', last_log: 'One' };
-const call = { role: 'activity', id: 'tool-1', tool_name: 'delegate_codex', target: job.id };
+const reply = (body, role = 'assistant') => ({ id: 'r', role, body });
 
-test('link one card per real dispatch in this conversation and refresh its data', () => {
-  const other = { ...job, id: 'job_123456abcdef' };
-  for (const message of [
-    { ...call, tool_error: true },
-    { ...call, tool_name: 'delegate_claude' },
-    { ...call, tool_name: 'notebook_read' },
-    { ...call, target: undefined },
-    { role: 'assistant', body: 'Dispatched background job ' + job.id },
-  ]) {
-    assert.equal(conversationJobs([message], [job, other]).cards.size, 0);
-  }
-  const messages = [call, { ...call, id: 'tool-2' }];
-  assert.deepEqual([...conversationJobs(messages, [other, job]).cards.values()], [job]);
-  const updated = { ...job, last_log: 'Two' };
-  assert.equal(conversationJobs(messages, [other, updated]).cards.get(call.id), updated);
-  assert.equal(conversationJobs(messages, []).cards.size, 0);
-});
-
-test('standalone reports retain the full output even after job history expires', () => {
+test('a task report names the task and links to its chat', () => {
   const body = '**Findings**\n\n- First\n- Last';
-  const report = {
-    id: 'old', role: 'assistant',
-    body: '[Background job report: Claude Code finished, job_1]\n\n' + body,
-  };
-  const { cards, reports, visible } = conversationJobs([report], []);
-  assert.equal(cards.size, 0);
-  assert.deepEqual(visible, [report]);
-  assert.deepEqual(reports.get(report.id), { worker: 'Claude Code', status: 'finished', jobId: 'job_1', body });
+  const read = (header) => taskReports([reply(header + '\n\n' + body)]).get('r');
+  assert.deepEqual(read('[Background job report: Find trains finished, chat-Ab_1-2]'), {
+    title: 'Find trains', status: 'finished', chat: 'chat-Ab_1-2', body,
+  });
+  assert.equal(read('[Background job report: Find trains ran into a problem, chat-1]').status, 'ran into a problem');
+  // Chats from older versions still read well.
+  assert.deepEqual(read('[Background job report: Claude Code finished, job_1]'), { title: 'Claude Code', status: 'finished', chat: undefined, body });
 });
 
-test('only standalone assistant report headers trigger a disclosure', () => {
-  const body = '[Background job report: Codex CLI failed, job_abcdef123456]\n\nError';
-  const messages = [
-    { role: 'user', body },
-    { role: 'activity', body },
-    { role: 'assistant', body: 'Here is an example:\n' + body },
-    { role: 'assistant', body: body.replace('failed', 'started') },
-    { role: 'assistant', body: body.replace('job_', 'task_') },
-    { role: 'assistant', body: body.replace('\n\n', ' ') },
+test('only a reply that starts with a report header is one', () => {
+  const body = '[Background job report: Find trains finished, chat-1]\n\nDone';
+  const others = [
+    reply(body, 'user'),
+    reply(body, 'activity'),
+    reply('Here is an example:\n' + body),
+    reply(body.replace('finished', 'started')),
+    reply(body.replace('chat-', 'task-')),
+    reply(body.replace('\n\n', ' ')),
   ];
-  const { reports, visible } = conversationJobs(messages, []);
-  assert.equal(reports.size, 0);
-  assert.deepEqual(visible, messages);
+  for (const m of others) assert.equal(taskReports([m]).size, 0, m.body);
 });
 
-test('only hide an exact completion report when a matching card contains the outcome', () => {
-  for (const [status, label, text] of [
-    ['done', 'finished', 'Output'],
-    ['failed', 'failed', 'Problem'],
-    ['canceled', 'canceled', 'Job was canceled.'],
-  ]) {
-    const finished = { ...job, status, summary: 'Output', error: 'Problem' };
-    const report = { id: 'report', role: 'assistant', body: '[Background job report: Codex ' + label + ', ' + job.id + ']\n\n' + text };
-    const user = { ...report, id: 'user', role: 'user' };
-    const reply = { ...report, id: 'reply', body: report.body + ' with added context' };
-    const messages = [call, user, report, reply];
-    const linked = conversationJobs(messages, [finished]);
-    assert.deepEqual(linked.visible, [call, user, reply]);
-    assert.deepEqual([...linked.reports.keys()], [reply.id]);
-    assert.equal(linked.reports.get(reply.id).body, text + ' with added context');
-    assert.deepEqual(conversationJobs(messages, []).visible, messages);
-    assert.deepEqual(conversationJobs(messages, [job]).visible, messages);
-    const standalone = conversationJobs([report], [finished]);
-    assert.deepEqual(standalone.visible, [report]);
-    assert.equal(standalone.reports.get(report.id).status, label);
-  }
+test('a step links to the task it started', () => {
+  const call = { id: 't', role: 'activity', body: 'Started', tool_name: 'start_task', target: 'chat-1' };
+  assert.equal(startedTask(call), 'chat-1');
+  assert.equal(startedTask({ ...call, tool_error: true }), undefined);
+  assert.equal(startedTask({ ...call, tool_name: 'notebook_read' }), undefined);
+});
+
+test('only real diffs are colored', () => {
+  assert.equal(isDiff('@@ -1,2 +1,2 @@\n a\n-b\n+c\n'), true);
+  assert.equal(isDiff('+new file\n+\n'), true);
+  assert.equal(isDiff('$ npm test\n- one\n+ two'), false);
+  assert.equal(isDiff(' nothing changed'), false);
+});
+
+test('permissions for a folder read as actions, and tools are left to their own list', () => {
+  assert.equal(permissionLabel('edit_files'), 'Change files');
+  assert.equal(permissionLabel('run:npm test'), 'Run npm test');
+  assert.equal(permissionLabel('run outside:git push'), 'Run without limits git push');
+  assert.equal(permissionLabel('agent run:make\nmake test'), 'Run make\nmake test');
+  assert.equal(permissionLabel('mcp_gmail_send'), undefined);
 });

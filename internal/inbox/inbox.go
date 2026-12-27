@@ -1,4 +1,4 @@
-// Package inbox stores worker results and system notices.
+// Package inbox stores system notices.
 // The daily briefing selects current items from this history.
 package inbox
 
@@ -23,7 +23,7 @@ type Item struct {
 	RunID     string     `json:"run_id,omitempty"`
 	Verified  *time.Time `json:"verified,omitempty"`
 	ID        string     `json:"id"`
-	Kind      string     `json:"kind"` // "job" | "notice", and "goal" from older versions
+	Kind      string     `json:"kind"` // "notice", and "job" and "goal" from older versions
 	GoalID    string     `json:"goal_id,omitempty"`
 	Outcome   string     `json:"outcome,omitempty"`
 	Title     string     `json:"title"`

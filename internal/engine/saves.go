@@ -266,6 +266,10 @@ func (e *Engine) UndoSave(ctx context.Context, session, id string) error {
 		switch {
 		case s.Undone:
 			return errUndone
+		case s.Kind == "file":
+			if err := e.undoFile(c.Folder, s); err != nil {
+				return err
+			}
 		case s.Kind != "note":
 			if err := e.Artifacts.Revert(s.Target, s.Surface, s.Before, s.After); err != nil {
 				return err

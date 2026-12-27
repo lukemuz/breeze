@@ -3,7 +3,6 @@ package server_test
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -14,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukemuz/breeze/internal/agents/agentstest"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/engine"
+	"github.com/lukemuz/breeze/internal/projects"
 	"github.com/lukemuz/breeze/internal/server"
 )
 
@@ -34,20 +35,11 @@ func newEnv(t *testing.T) *env {
 	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	eng, err := engine.New(filepath.Join(dir, "data"), ws)
+	eng, err := engine.New(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}
 	eng.SetCustomProvider(&morningModel{})
-	eng.Workers.SetRunner(
-		func(_ context.Context, binary string, args []string, _ string, onLine func(string)) (string, error) {
-			if onLine != nil {
-				onLine(`{"type":"progress","text":"working on task"}`)
-			}
-			return "fake " + binary + " output (" + strings.Join(args, " ") + ")", nil
-		},
-		func(bin string) (string, error) { return "/usr/local/bin/" + bin, nil },
-	)
 	srv, err := server.New(eng, server.Options{Token: testToken})
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +107,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestNewRequiresToken(t *testing.T) {
-	eng, err := engine.New(t.TempDir(), t.TempDir())
+	eng, err := engine.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,10 +131,10 @@ func TestAuthIsAlwaysRequired(t *testing.T) {
 	if resp := e.do(t, http.MethodGet, "/api/health", nil, "Authorization", ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("health: expected 200, got %d", resp.StatusCode)
 	}
-	// A cross-site "simple" POST without the token cannot start a worker.
-	if resp := e.do(t, http.MethodPost, "/api/workers/run", map[string]string{"worker": "claude", "prompt": "x"},
+	// A cross-site "simple" POST without the token cannot start a chat.
+	if resp := e.do(t, http.MethodPost, "/api/chat", map[string]string{"message": "x"},
 		"Authorization", "", "Content-Type", "text/plain", "Origin", "https://evil.example"); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("CSRF worker run: expected 401, got %d", resp.StatusCode)
+		t.Fatalf("CSRF chat: expected 401, got %d", resp.StatusCode)
 	}
 }
 
@@ -256,20 +248,13 @@ func TestChatRemembersAndSettingsRedact(t *testing.T) {
 	if len(st.Messages) < 2 {
 		t.Fatalf("expected >= 2 messages, got %d", len(st.Messages))
 	}
-	found := false
-	for _, d := range st.Memory {
-		if d.Key == "profile" && strings.Contains(d.Content, "check flights next Tuesday") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("profile.md not updated: %+v", st.Memory)
+	if n, err := e.eng.Notebook.Get(st.AboutMe); err != nil || !strings.Contains(n.Body, "check flights next Tuesday") {
+		t.Fatalf("About me not updated: %+v %v", n, err)
 	}
 
 	resp = e.do(t, http.MethodPost, "/api/settings", map[string]any{
 		"openrouter_api_key": "sk-or-secret-test",
 		"local_api_key":      "private-local",
-		"workspace_root":     filepath.Join(e.workspace, "sub"),
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("settings: %d", resp.StatusCode)
@@ -279,11 +264,8 @@ func TestChatRemembersAndSettingsRedact(t *testing.T) {
 		t.Fatalf("secrets leaked in public settings: %s", raw)
 	}
 	st = e.state(t)
-	if !st.Settings.HasLocalAPIKey || !st.Settings.HasOpenRouterAPIKey || st.Settings.WorkspaceRoot != filepath.Join(e.workspace, "sub") {
+	if !st.Settings.HasLocalAPIKey || !st.Settings.HasOpenRouterAPIKey {
 		t.Fatalf("unexpected settings: %+v", st.Settings)
-	}
-	if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"workspace_root": "/definitely/not/here"}); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("bad workspace: expected 400, got %d", resp.StatusCode)
 	}
 	if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"clear_openrouter_api_key": true}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("clear key: %d", resp.StatusCode)
@@ -313,70 +295,48 @@ func TestChatFailureKeepsNothingAndReportsError(t *testing.T) {
 	}
 }
 
-func TestDelegationRequiresApproval(t *testing.T) {
+func TestProjectChatAPI(t *testing.T) {
 	e := newEnv(t)
-	e.eng.SetCustomProvider(&morningModel{steps: []string{"delegate_claude"}, input: json.RawMessage(`{"prompt":"summarize this repo"}`)})
-	resp := e.do(t, http.MethodPost, "/api/chat", map[string]any{"message": "ask claude to summarize this repo"})
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d", resp.StatusCode)
+	if err := os.WriteFile(filepath.Join(e.workspace, "a.txt"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	var pendingID string
-	waitFor(t, "approval card", func() bool {
-		if p := e.eng.Approvals.ListPending(); len(p) > 0 {
-			pendingID = p[0].ID
-			if p[0].Tool != "delegate_claude" {
-				t.Fatalf("expected delegate_claude, got %s", p[0].Tool)
-			}
-			return true
+	if _, err := e.eng.SaveFolder(projects.Project{Name: "demo", Title: "Demo", Root: e.workspace}, true); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.eng.CreateInFolder(t.Context(), "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.eng.SetCustomProvider(&morningModel{steps: []string{"edit_file"}, input: json.RawMessage(`{"path":"a.txt","edits":[{"before":"one","after":"two"}]}`)})
+	state := func() (st server.StateResponse) {
+		t.Helper()
+		if err := json.NewDecoder(e.do(t, "GET", "/api/state?session="+c.ID, nil).Body).Decode(&st); err != nil {
+			t.Fatal(err)
 		}
-		return false
-	})
-	if resp := e.do(t, http.MethodPost, "/api/approvals/"+pendingID, map[string]any{"approved": true}); resp.StatusCode != http.StatusOK {
-		t.Fatalf("approve: %d", resp.StatusCode)
+		return st
 	}
-	waitFor(t, "job done", func() bool {
-		jobs := e.eng.Workers.ListJobs()
-		return len(jobs) > 0 && jobs[0].Status == "done"
-	})
-	waitFor(t, "job report in chat", func() bool {
-		st := e.state(t)
-		inChat := false
-		for _, m := range st.Messages {
-			if strings.Contains(m.Body, "Background job report") {
-				inChat = true
-			}
+	if state().ChatAuto {
+		t.Fatal("a new chat must ask")
+	}
+	if r := e.do(t, "POST", "/api/chat/access", map[string]any{"session_id": c.ID, "auto": true}); r.StatusCode != 200 || !state().ChatAuto {
+		t.Fatal(r.StatusCode)
+	}
+	if r := e.do(t, "POST", "/api/chat", map[string]any{"session_id": c.ID, "message": "change it", "sync": true}); r.StatusCode != 200 {
+		t.Fatal(r.StatusCode)
+	}
+	var row engine.ChatMessage
+	for _, m := range state().Messages {
+		if m.Detail {
+			row = m
 		}
-		return inChat && !st.ChatBusy
-	})
-}
-
-func TestWorkerRunGating(t *testing.T) {
-	e := newEnv(t)
-	_, _ = e.eng.Settings.Update(func(s *config.Settings) {
-		w := s.Workers["codex"]
-		w.Enabled = false
-		s.Workers["codex"] = w
-	})
-	if resp := e.do(t, http.MethodPost, "/api/workers/run", map[string]any{"worker": "codex", "prompt": "hi"}); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("disabled worker: expected 400, got %d", resp.StatusCode)
 	}
-	if resp := e.do(t, http.MethodPost, "/api/workers/run", map[string]any{"worker": "claude", "prompt": "hi", "work_dir": "/etc"}); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("outside workspace: expected 400, got %d", resp.StatusCode)
+	var d engine.Detail
+	if err := json.NewDecoder(e.do(t, "GET", "/api/chat/activity/"+row.ID+"?session="+c.ID, nil).Body).Decode(&d); err != nil || row.Body != "Changed a.txt" || !strings.Contains(d.Diff, "-one\n+two") {
+		t.Fatal(row, d, err)
 	}
-	if resp := e.do(t, http.MethodPost, "/api/workers/run", map[string]any{"worker": "claude", "prompt": "hi", "work_dir": "../.."}); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("traversal: expected 400, got %d", resp.StatusCode)
+	if r := e.do(t, "GET", "/api/chat/activity/tool-x-1?session="+c.ID, nil); r.StatusCode != 404 {
+		t.Fatal(r.StatusCode)
 	}
-	if resp := e.do(t, http.MethodPost, "/api/workers/run", map[string]any{"worker": "claude", "prompt": "hi", "work_dir": "sub"}); resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("valid run: expected 202, got %d", resp.StatusCode)
-	}
-	waitFor(t, "job done", func() bool {
-		jobs := e.eng.Workers.ListJobs()
-		return len(jobs) == 1 && jobs[0].Status == "done" && strings.HasSuffix(jobs[0].WorkDir, "sub")
-	})
-	waitFor(t, "job report", func() bool {
-		st := e.state(t)
-		return len(st.Inbox) > 0 && st.Inbox[0].Kind == "job" || len(st.Messages) > 0
-	})
 }
 
 func TestArtifactsAreNotServedRawAndDataPersists(t *testing.T) {
@@ -456,29 +416,25 @@ func TestScheduledChatKeepsGoing(t *testing.T) {
 	}
 }
 
-func TestWorkerTimeoutSetting(t *testing.T) {
+func TestAgentSettings(t *testing.T) {
+	log := agentstest.Install(t)
 	e := newEnv(t)
-	findClaude := func() int {
-		for _, w := range e.state(t).Workers {
-			if w.ID == "claude" {
-				return w.TimeoutMinutes
-			}
+	set := func(status int, body map[string]any) {
+		t.Helper()
+		if r := e.do(t, "POST", "/api/settings", body); r.StatusCode != status {
+			t.Fatal(body, r.StatusCode)
 		}
-		return -1
 	}
-	if got := findClaude(); got != 30 {
-		t.Fatalf("default timeout: expected 30 minutes, got %d", got)
+	if len(e.state(t).Agents) != 3 || log == "" {
+		t.Fatal("agents not found")
 	}
-	if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"toggle_worker": map[string]any{"id": "claude", "timeout_minutes": 90}}); resp.StatusCode != http.StatusOK {
-		t.Fatalf("set timeout: %d", resp.StatusCode)
-	}
-	if got := findClaude(); got != 90 {
-		t.Fatalf("expected 90 minutes, got %d", got)
-	}
-	for _, bad := range []int{0, 241} {
-		if resp := e.do(t, http.MethodPost, "/api/settings", map[string]any{"toggle_worker": map[string]any{"id": "claude", "timeout_minutes": bad}}); resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("timeout %d: expected 400, got %d", bad, resp.StatusCode)
-		}
+	set(400, map[string]any{"provider": "codex"})
+	set(400, map[string]any{"agent": map[string]any{"id": "bash", "on": true}})
+	set(200, map[string]any{"provider": "codex", "agent": map[string]any{"id": "codex", "on": true}})
+	set(400, map[string]any{"agent": map[string]any{"id": "codex", "model": "made-up"}})
+	set(200, map[string]any{"agent": map[string]any{"id": "codex", "model": "gpt-small"}})
+	if st := e.state(t); st.ChatModel.Model != "gpt-small" || !st.Settings.Agents["codex"].On {
+		t.Fatalf("%+v", st.ChatModel)
 	}
 }
 

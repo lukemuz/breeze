@@ -3,38 +3,18 @@ package engine
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/lukemuz/breeze/internal/agents/agentstest"
 	"github.com/lukemuz/breeze/internal/chats"
-	"github.com/lukemuz/breeze/internal/workers"
 	"github.com/lukemuz/luft"
 )
 
-func TestResolveWorkDir(t *testing.T) {
-	root := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(root, "a", "b"), 0o755)
-	outside := t.TempDir()
-	_ = os.Symlink(outside, filepath.Join(root, "escape"))
-
-	ok := map[string]string{"": root, "a": filepath.Join(root, "a"), filepath.Join(root, "a", "b"): filepath.Join(root, "a", "b")}
-	for in, want := range ok {
-		got, err := ResolveWorkDir(root, in)
-		wantResolved, _ := filepath.EvalSymlinks(want)
-		if err != nil || got != wantResolved {
-			t.Errorf("ResolveWorkDir(%q) = %q, %v; want %q", in, got, err, wantResolved)
-		}
-	}
-	for _, bad := range []string{"..", "../..", "/etc", "escape", "a/../../x"} {
-		if _, err := ResolveWorkDir(root, bad); err == nil {
-			t.Errorf("ResolveWorkDir(%q) should fail", bad)
-		}
-	}
-	if _, err := ResolveWorkDir("", "x"); err != ErrNoWorkspaceRoot {
-		t.Errorf("expected ErrNoWorkspaceRoot, got %v", err)
-	}
+func TestMain(m *testing.M) {
+	agentstest.Main()
+	os.Exit(m.Run())
 }
 
 // gatedProvider blocks until released, then replies with fixed text.
@@ -60,7 +40,7 @@ func (p *gatedProvider) Stream(ctx context.Context, req luft.ProviderRequest, _ 
 
 func newTestEngine(t *testing.T) *Engine {
 	t.Helper()
-	e, err := New(t.TempDir(), t.TempDir())
+	e, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +60,7 @@ func storedMessages(t *testing.T, e *Engine, session string) []chats.Message {
 	return path
 }
 
-func TestJobReportDuringTurnIsNotLost(t *testing.T) {
+func TestTaskReportDuringTurnIsNotLost(t *testing.T) {
 	e := newTestEngine(t)
 	p := &gatedProvider{entered: make(chan struct{}), release: make(chan struct{})}
 	e.SetCustomProvider(p)
@@ -91,8 +71,18 @@ func TestJobReportDuringTurnIsNotLost(t *testing.T) {
 		done <- err
 	}()
 	<-p.entered
-	// A background job finishes while the model is still thinking.
-	e.onWorkerJobDone(MainSession, "Claude Code", workers.Job{ID: "job_1", Status: workers.JobDone, Summary: "the report"}, nil)
+	// A background task finishes while the model is still thinking.
+	task, err := e.CreateThread(t.Context(), "Research")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.changeChat(t.Context(), task.ID, func(c *chats.Chat) error {
+		c.Task = &chats.Task{Parent: MainSession, Running: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.taskDone(task.ID, "the report", nil)
 	close(p.release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -105,7 +95,7 @@ func TestJobReportDuringTurnIsNotLost(t *testing.T) {
 	}
 	joined := strings.Join(bodies, "|")
 	if len(bodies) != 3 || bodies[0] != "hello" || !strings.Contains(bodies[1], "reply") || !strings.Contains(bodies[2], "the report") {
-		t.Fatalf("expected user message, reply and job report to survive, got %q", joined)
+		t.Fatalf("expected user message, reply and report to survive, got %q", joined)
 	}
 }
 
@@ -138,4 +128,17 @@ func TestArchivingTheMainChatStartsAnother(t *testing.T) {
 	if all, err := e.Archives(t.Context(), "keep me"); err != nil || len(all) != 1 || all[0].ID == MainSession {
 		t.Fatalf("expected an archived chat, got %v %v", all, err)
 	}
+}
+
+func aboutMe(t *testing.T, e *Engine) string {
+	t.Helper()
+	id := e.Memory.ID()
+	if id == "" {
+		return ""
+	}
+	n, err := e.Notebook.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(n.Body)
 }

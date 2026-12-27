@@ -22,6 +22,9 @@ export function UserMessage({
   const w = useWorkspace();
   const [text, setText] = useState<string>();
   const [copied, setCopied] = useState(false);
+  // Notes that every chat reads go without saying.
+  const sources = Object.entries(message.sources ?? {}).map(([key, rev]) => ({ key, rev, note: w.notes.find((n) => key === 'note:' + n.id) }));
+  const named = sources.filter((s) => s.note?.access !== 'always');
   const save = async () => {
     const next = text?.trim();
     if (busy || (!next && !message.attachments?.length)) return;
@@ -78,19 +81,17 @@ export function UserMessage({
             )}
           </div>
         )}
+        {message.brief && <p className="text-xs text-dim">Brief from the chat that started this task</p>}
         {message.body && <div>{message.body}</div>}
-        {message.sources && (
+        {named.length > 0 && (
           <details className="text-xs text-dim">
             <summary>Sources used</summary>
-            {Object.entries(message.sources).map(([key, rev]) => {
-              const n = key.startsWith('note:') ? w.notes.find((n) => n.id === key.slice(5)) : undefined;
-              return (
-                <div key={key} className="mt-1">
-                  {n?.title ?? (key.startsWith('file:') ? key.slice(5) : 'Document')} · {rev.slice(0, 8)}
-                  {n && n.revision !== rev ? ' · Updated since' : ''}
-                </div>
-              );
-            })}
+            {named.map(({ key, rev, note }) => (
+              <div key={key} className="mt-1">
+                {note?.title ?? (key.startsWith('file:') ? key.slice(5) : 'Document')}
+                {note && note.revision !== rev ? ' · Updated since' : ''}
+              </div>
+            ))}
           </details>
         )}
       </div>

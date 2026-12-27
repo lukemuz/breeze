@@ -98,7 +98,7 @@ func (s *Server) authorizePhone(w http.ResponseWriter, r *http.Request, token st
 	_, pattern := s.mux.Handler(r)
 	_, path, _ := strings.Cut(pattern, " ")
 	switch strings.SplitN(strings.TrimPrefix(path, "/api/"), "/", 2)[0] {
-	case "state", "events", "chat", "models", "voice", "approvals", "inbox", "briefing", "notes", "artifacts", "jobs", "push", "projects", "folder":
+	case "state", "events", "chat", "models", "voice", "approvals", "inbox", "briefing", "notes", "artifacts", "push", "projects", "folder":
 	case "phone":
 		if pattern != "GET /api/phone" && pattern != "DELETE /api/phone/devices/{id}" {
 			writeError(w, 403, "Use the desktop to connect a phone.")

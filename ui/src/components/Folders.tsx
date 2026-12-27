@@ -251,8 +251,8 @@ export function Directory({ nav, open }: { nav: FolderNav; open: (file: FileView
             : !data.entries?.length
               ? 'No visible files here.'
               : data.entries.some((f) => f.dir)
-                ? 'Work here opens a project with separate chats and notes. Claude Code and Antigravity will work in that directory with their own permissions.'
-                : 'Preview a file to choose what to share. Hidden files are excluded.')}
+                ? 'Work here opens a project with its own chats and notes. Any model can work on its files.'
+                : 'Open a file to ask about it. Hidden files are not listed.')}
       </p>
       <div className="max-h-[45dvh] overflow-y-auto" key={path}>
         {data?.entries?.map((f) => {
@@ -355,22 +355,10 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
           </div>
         )}
         {p?.linked && (
-          <label className="mt-4 flex items-start gap-2 text-sm text-soft">
-            <input
-              className="mt-1"
-              type="checkbox"
-              checked={!!p.agent_workspace}
-              onChange={(e) => save({ ...p, agent_workspace: e.target.checked })}
-            />
-            <span>
-              Run installed agents here
-              <span className="block text-xs leading-5 text-dim">
-                {p.agent_workspace
-                  ? 'Claude Code and Antigravity can use their tools here. Their permissions apply to this directory and its subfolders.'
-                  : 'Browse linked paths or choose Work here on a project below.'}
-              </span>
-            </span>
-          </label>
+          <p className="mt-3 text-sm leading-6 text-dim">
+            Chats here can work on these files with any model. They ask before changing files or running commands, unless you allow it in the
+            chat.
+          </p>
         )}
         <div className="mt-5 flex flex-wrap gap-2">
           <button className={primaryButton} onClick={() => nav.start(nav.current)}>
@@ -669,7 +657,7 @@ export function FolderForm({
             )}
 
             <p className="text-xs leading-5 text-dim">
-              Files stay in place. Paired devices can browse them. In general chats, Claude Code and Antigravity receive linked names and paths. Choose Work here to use their tools in a project.
+              Files stay in place, and paired devices can browse them. Chats in this folder can work on its files with any model, and ask before changing them.
             </p>
           </>
         )}

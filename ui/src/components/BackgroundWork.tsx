@@ -1,46 +1,32 @@
 import { Loader2 } from 'lucide-react';
-import type { BreezeState } from '../lib/api';
-import { chatTitle } from '../lib/notes';
-import { JobCard } from './Cards';
-import { useWorkspace } from '../lib/workspace';
+import type { ChatThread } from '../lib/api';
+import { TaskRow, working } from './Tasks';
 
-export function BackgroundWork({ state, cancelJob }: { state: BreezeState | null; cancelJob: (id: string) => void }) {
-  const { openChat } = useWorkspace();
-  const checks = (state?.threads ?? []).filter((t) => t.follow?.checking);
-  const jobs = (state?.jobs ?? []).filter((j) => j.status === 'running');
-  const count = checks.length + jobs.length;
-  if (!count) return null;
+/** Shows what is running while you are elsewhere. */
+export function BackgroundWork({ threads }: { threads: ChatThread[] }) {
+  const running = threads.filter((t) => t.follow?.checking || (t.parent && working(t)));
+  if (!running.length) return null;
+  const close = () => document.getElementById('background-work')?.hidePopover();
   return (
     <>
       <button
         type="button"
         title="Background work"
-        aria-label={`Background work, ${count} running`}
+        aria-label={`Background work, ${running.length} running`}
         popoverTarget="background-work"
         className="flex shrink-0 items-center gap-1.5 rounded-lg p-1 text-xs text-accent hover:bg-hover"
       >
-        <Loader2 className="size-4 motion-safe:animate-spin" /> {count}
+        <Loader2 className="size-4 motion-safe:animate-spin" /> {running.length}
       </button>
       <div
         id="background-work"
         popover="auto"
-        className="fixed inset-auto top-16 left-3 m-0 max-h-[75dvh] w-[min(28rem,92vw)] space-y-3 overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-ink shadow-xl"
+        className="fixed inset-auto top-16 right-3 m-0 max-h-[75dvh] w-[min(28rem,92vw)] space-y-2 overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-ink shadow-xl"
       >
-        <h2 className="text-sm font-semibold">Background work</h2>
-        {checks.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
-              openChat(t.id);
-            }}
-            className="block w-full truncate text-left text-sm link"
-          >
-            {chatTitle(t)} →
-          </button>
+        <h2 className="mb-3 text-sm font-semibold">Background work</h2>
+        {running.map((t) => (
+          <TaskRow key={t.id} task={t} onOpen={close} />
         ))}
-        {jobs.map((job) => <JobCard key={job.id} job={job} compact onCancel={cancelJob} />)}
       </div>
     </>
   );

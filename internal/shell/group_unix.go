@@ -1,6 +1,6 @@
 //go:build !windows
 
-package workers
+package shell
 
 import (
 	"os/exec"
@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// configureProcess runs the worker in its own process group so cancel and
-// shutdown stop the whole tree (CLIs spawn their own children).
-func configureProcess(cmd *exec.Cmd) {
+// Group runs a command in its own process group, so stopping it also stops
+// everything it started.
+func Group(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

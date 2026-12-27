@@ -56,9 +56,12 @@ func TestSignInAPhone(t *testing.T) {
 	}
 	auth := "Bearer " + paired.Token
 	call(200, "GET", "/api/state", auth, nil)
-	for _, p := range []string{"/api/phone/code", "/api/settings", "/api/workers/run", "/api/accounts", "/api/mcp/test", "/api/chatgpt"} {
+	for _, p := range []string{"/api/phone/code", "/api/settings", "/api/accounts", "/api/mcp/test", "/api/chatgpt"} {
 		call(403, "POST", p, auth, nil)
 	}
+	// A phone may make a chat ask again, but not stop it from asking.
+	call(403, "POST", "/api/chat/access", auth, map[string]any{"auto": true})
+	call(200, "POST", "/api/chat/access", auth, map[string]any{"auto": false})
 	call(200, "DELETE", "/api/phone/devices/self", auth, nil)
 	call(401, "GET", "/api/state", auth, nil)
 	call(403, "POST", "/api/pair", "", map[string]string{"code": got.Code})

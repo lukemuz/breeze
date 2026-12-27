@@ -4,7 +4,7 @@ import type { MemoryChange } from '../lib/api';
 import { errorMessage } from '../lib/format';
 import { useWorkspace } from '../lib/workspace';
 
-export function changeText(c: MemoryChange) {
+function changeText(c: MemoryChange) {
   if (!c.added) return 'Forgot: ' + c.removed;
   return (c.removed ? 'Updated: ' : 'Remembered: ') + c.added;
 }
@@ -16,11 +16,12 @@ export function Remembered({ changes }: { changes: MemoryChange[] }) {
   const undo = async (id: string) => {
     setBusy(id);
     try {
-      await w.client.undoMemory('profile', id);
+      await w.client.undoMemory(id);
     } catch (err) {
       w.notify(errorMessage(err, 'Could not undo this'));
     } finally {
       setBusy('');
+      void w.reload();
       w.refresh();
     }
   };
@@ -33,7 +34,7 @@ export function Remembered({ changes }: { changes: MemoryChange[] }) {
             type="button"
             title="Open About me"
             className={'min-h-6 text-left break-words hover:text-ink ' + (c.undone ? 'text-faint line-through' : '')}
-            onClick={() => w.openNote('memory:profile')}
+            onClick={() => w.openNote(w.state?.about_me ?? '')}
           >
             {changeText(c)}
           </button>

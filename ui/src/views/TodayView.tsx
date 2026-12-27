@@ -3,11 +3,6 @@ import { Briefing } from '../components/Briefing';
 import type { BreezeState } from '../lib/api';
 import { ApprovalCard } from '../components/Cards';
 
-export interface TodayActions {
-  resolveApproval: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
-  cancelJob: (id: string) => void;
-}
-
 function Decision({ title, label, children }: { title: string; label: string; children: React.ReactNode }) {
   return (
     <details className="group/decision py-1">
@@ -21,9 +16,9 @@ function Decision({ title, label, children }: { title: string; label: string; ch
   );
 }
 
-export function TodayView({ state, actions, approvalBusy, offline }: {
+export function TodayView({ state, onResolve, approvalBusy, offline }: {
   state: BreezeState | null;
-  actions: TodayActions;
+  onResolve: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
   approvalBusy: boolean;
   offline: boolean;
 }) {
@@ -34,7 +29,7 @@ export function TodayView({ state, actions, approvalBusy, offline }: {
         <Briefing decisions={approvals.length} offline={offline}>
           {approvals.map((a) => (
             <Decision key={a.id} title={a.title} label="Review request">
-              <ApprovalCard item={a} busy={approvalBusy} onResolve={actions.resolveApproval} />
+              <ApprovalCard item={a} busy={approvalBusy} onResolve={onResolve} />
             </Decision>
           ))}
         </Briefing>

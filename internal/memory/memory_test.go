@@ -6,56 +6,80 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lukemuz/breeze/internal/notebook"
 )
 
 func open(t *testing.T, dir string) *Store {
 	t.Helper()
-	s, err := Open(dir)
+	book, err := notebook.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, book)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
 }
 
-func TestNoteStorage(t *testing.T) {
-	dir := t.TempDir()
-	s := open(t, dir)
-	if s.PromptContext() != "" {
-		t.Fatal("a new note should be empty")
-	}
-	for _, bad := range []string{"../settings", "loops", "today"} {
-		if _, err := s.Put(bad, "override", ""); err == nil {
-			t.Fatalf("unknown key %q accepted", bad)
-		}
-	}
-	d, err := s.Put("profile", "Prefers direct trains", "")
+func body(t *testing.T, s *Store) string {
+	t.Helper()
+	n, err := s.note()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Remember("  keep updates short ", ""); err != nil {
+	return n.Body
+}
+
+func TestAboutMeIsANote(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	if s.ID() != "" {
+		t.Fatal("made an empty note")
+	}
+	if _, err := s.Remember("  keep updates short ", ""); err != nil {
 		t.Fatal(err)
 	}
-	// An edit that started before the automatic one must not erase it.
-	if _, err = s.Put("profile", "stale", d.Revision); !errors.Is(err, ErrConflict) {
-		t.Fatal("lost update", err)
+	n, err := s.book.Get(s.ID())
+	if err != nil || n.Title != "About me" || n.Access != "always" || n.Project != "" || n.Body != "- keep updates short\n" {
+		t.Fatalf("%+v %v", n, err)
 	}
-	if _, err = s.Put("profile", strings.Repeat("x", maxNote+1), ""); err == nil {
-		t.Fatal("oversized note accepted")
+	// It stays the same note when the user renames and edits it.
+	n.Title, n.Body = "Me", "Prefers direct trains\n"+n.Body
+	if n, err = s.book.Save(n); err != nil {
+		t.Fatal(err)
 	}
-	if got := open(t, dir).PromptContext(); got != "Prefers direct trains\n- keep updates short" {
-		t.Fatalf("wrong prompt: %q", got)
+	s = open(t, dir)
+	if _, err := s.Remember("Likes tea", ""); err != nil || s.ID() != n.ID || body(t, s) != "Prefers direct trains\n- keep updates short\n- Likes tea\n" {
+		t.Fatal(body(t, s), err)
+	}
+	n, _ = s.book.Get(n.ID)
+	n.Body = strings.Repeat("x", maxNote)
+	if _, err := s.book.Save(n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Remember("One more", ""); err == nil {
+		t.Fatal("grew without limit")
 	}
 }
 
-func TestOldPlaceholderIsRemovedOnlyWhenUntouched(t *testing.T) {
-	for body, want := range map[string]string{oldPlaceholder: "", oldPlaceholder + "- Likes tea\n": strings.TrimSpace(oldPlaceholder + "- Likes tea")} {
+func TestOldMemoryMovesIntoTheNote(t *testing.T) {
+	for old, want := range map[string]string{"": "", oldPlaceholder: "", oldPlaceholder + "- Likes tea\n": oldPlaceholder + "- Likes tea\n", "- Likes tea\n": "- Likes tea\n"} {
 		dir := t.TempDir()
-		_ = os.MkdirAll(filepath.Join(dir, "memory"), 0o700)
-		if err := os.WriteFile(filepath.Join(dir, "memory", "profile.md"), []byte(body), 0o600); err != nil {
+		path := filepath.Join(dir, "memory", "profile.md")
+		_ = os.MkdirAll(filepath.Dir(path), 0o700)
+		if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got := open(t, dir).PromptContext(); got != want {
-			t.Fatalf("got %q", got)
+		for range 2 {
+			s := open(t, dir)
+			if got := body(t, s); got != want || (s.ID() == "") != (want == "") {
+				t.Fatalf("got %q", got)
+			}
+		}
+		if kept, err := os.ReadFile(path + ".imported"); err != nil || string(kept) != old {
+			t.Fatal("lost the original", err)
 		}
 	}
 }
@@ -64,8 +88,8 @@ func TestRememberAndUndo(t *testing.T) {
 	s := open(t, t.TempDir())
 	note := func(want string) {
 		t.Helper()
-		if d, _ := s.Get("profile"); d.Content != want {
-			t.Fatalf("got %q, want %q", d.Content, want)
+		if got := body(t, s); got != want {
+			t.Fatalf("got %q, want %q", got, want)
 		}
 	}
 	must := func(text, replaces string) Change {
@@ -76,7 +100,7 @@ func TestRememberAndUndo(t *testing.T) {
 		}
 		return c
 	}
-	if _, err := s.Put("profile", "# Home\n- Lives in Ohio\n\nFree text stays.\n", ""); err != nil {
+	if err := s.save(notebook.Note{Metadata: notebook.Metadata{Title: title, Access: "always"}, Body: "# Home\n- Lives in Ohio\n\nFree text stays.\n"}); err != nil {
 		t.Fatal(err)
 	}
 	moved := must("Lives in Colorado", "- lives in  Ohio")

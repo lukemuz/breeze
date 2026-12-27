@@ -16,7 +16,8 @@ var (
 	errEditGone   = errors.New("this message changed. Reload the chat and try again")
 )
 
-// jobReportMark starts every worker report added to a chat.
+// jobReportMark starts every report that a background task adds to a chat.
+// Older chats hold the same words, so keep them.
 const jobReportMark = "[Background job report: "
 
 // retryable refuses to replay a turn that changed something. Repeating it

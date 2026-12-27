@@ -92,7 +92,7 @@ export function NotePicker({
                 <span className="min-w-0 flex-1">
                   <span className={'block truncate ' + (on ? 'text-ink' : '')}>{noteTitle(n)}</span>
                   <span className="block truncate text-xs text-faint">
-                    {[w.folderTitle(n.project), sharing(n.access) === 'general' && 'Chats in its folder can find it'].filter(Boolean).join(' · ')}
+                    {[w.folderTitle(n.project), sharing(n.access) === 'always' && 'In every chat'].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 {on && <Check size={16} className="shrink-0 text-accent" />}

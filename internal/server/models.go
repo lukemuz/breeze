@@ -101,18 +101,6 @@ func (s *Server) handleChatNotes(w http.ResponseWriter, r *http.Request) {
 	turnError(w, s.engine.SetChatNotes(r.Context(), req.SessionID, req.NoteIDs), http.StatusOK)
 }
 
-func (s *Server) handleMemoryChanges(w http.ResponseWriter, _ *http.Request) {
-	list, err := s.engine.Memory.Changes()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if list == nil {
-		list = []memory.Change{}
-	}
-	writeJSON(w, http.StatusOK, list)
-}
-
 func (s *Server) handleMemoryUndo(w http.ResponseWriter, r *http.Request) {
 	err := s.engine.UndoMemory(r.PathValue("id"))
 	if errors.Is(err, memory.ErrUndo) {

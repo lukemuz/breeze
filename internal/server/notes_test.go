@@ -13,7 +13,7 @@ import (
 
 // Exercise the same authenticated routes used by the UI, without a socket or model dependency.
 func TestNotesAndTasks(t *testing.T) {
-	e, err := engine.New(t.TempDir(), t.TempDir())
+	e, err := engine.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

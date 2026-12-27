@@ -1,56 +1,52 @@
-import type { ChatMessage, JobItem, MessageVersions } from './api';
+import type { ChatMessage, MessageVersions } from './api';
 
 export function nearLatest(view: Pick<HTMLElement, 'scrollHeight' | 'clientHeight' | 'scrollTop'>) {
   return view.scrollHeight - view.clientHeight - view.scrollTop <= 80;
 }
 
-export interface JobReport {
-  worker: string;
-  status: 'finished' | 'failed' | 'canceled';
-  jobId: string;
+export interface TaskReport {
+  title: string;
+  status: string;
+  /** The task's own chat. Reports from older versions have none. */
+  chat?: string;
   body: string;
 }
 
-// The saved message outlives both the dispatch receipt and the job history.
-function parseJobReport(message: ChatMessage): JobReport | undefined {
-  if (message.role !== 'assistant') return;
-  const header = /^\[Background job report: ([^\]\r\n]+) (finished|failed|canceled), (job_[0-9a-f]+)\]\r?\n\r?\n/.exec(message.body);
-  if (!header) return;
-  const [prefix, worker, status, jobId] = header;
-  return { worker, status: status as JobReport['status'], jobId, body: message.body.slice(prefix.length) };
-}
+const REPORT =
+  /^\[Background job report: ([^\]\r\n]+) (finished|stopped|ran into a problem|failed|canceled), (?:(chat-[\w-]+)|job_[0-9a-f]+)\]\r?\n\r?\n/;
 
-function cardShowsReport(job: JobItem, report: JobReport) {
-  const status = job.status === 'done' ? 'finished' : job.status;
-  if (status !== report.status) return false;
-  const output = job.status === 'done' ? job.summary.trim() || '(completed with empty output)'
-    : job.status === 'canceled' ? 'Job was canceled.' : job.error.trim();
-  return report.body.trim() === output;
-}
-
-// The state snapshot includes jobs from every thread and manual run.
-// A successful receipt in the visible transcript is the only join key.
-export function conversationJobs(messages: ChatMessage[], jobs: JobItem[]) {
-  const available = new Map(jobs.map((job) => [job.id, job]));
-  const cards = new Map<string, JobItem>();
-  const linked = new Map<string, JobItem>();
+/** The answers background tasks reported to this chat, by message. */
+export function taskReports(messages: ChatMessage[]) {
+  const reports = new Map<string, TaskReport>();
   for (const m of messages) {
-    if (m.role !== 'activity' || m.tool_error || !m.target || linked.has(m.target)) continue;
-    const job = available.get(m.target);
-    if (!job || m.tool_name !== 'delegate_' + job.worker) continue;
-    cards.set(m.id, job);
-    linked.set(job.id, job);
+    const header = m.role === 'assistant' && REPORT.exec(m.body);
+    if (header) reports.set(m.id, { title: header[1], status: header[2], chat: header[3], body: m.body.slice(header[0].length) });
   }
-  const reports = new Map<string, JobReport>();
-  const visible = messages.filter((m) => {
-    const report = parseJobReport(m);
-    if (!report) return true;
-    const job = linked.get(report.jobId);
-    if (job && cardShowsReport(job, report)) return false;
-    reports.set(m.id, report);
-    return true;
-  });
-  return { cards, reports, visible };
+  return reports;
+}
+
+/** The chat a step started as a background task. */
+export function startedTask(call: ChatMessage) {
+  return call.tool_name === 'start_task' && !call.tool_error ? call.target : undefined;
+}
+
+/** Colors only text that is a diff throughout. */
+export function isDiff(text: string) {
+  const lines = text.split('\n');
+  return lines.some((l) => /^[+-]/.test(l)) && lines.every((l) => !l || /^[ +\-@\\]/.test(l));
+}
+
+/** Words a permission the user gave a chat for its folder. Others belong to connected tools. */
+export function permissionLabel(id: string) {
+  if (id === 'edit_files') return 'Change files';
+  const found = /^(run|run outside|agent run|agent read|agent fetch|agent):([^]*)$/.exec(id);
+  if (!found) return;
+  const what = found[2].length > 60 ? found[2].slice(0, 59) + '…' : found[2];
+  return (
+    { run: 'Run ', 'run outside': 'Run without limits ', 'agent run': 'Run ', 'agent read': 'Read ', 'agent fetch': 'Open ', agent: 'Use ' }[
+      found[1]
+    ] + what
+  );
 }
 
 // A run of tool calls belongs to one step in the conversation. Never merge

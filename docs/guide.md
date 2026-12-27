@@ -38,21 +38,13 @@ On a Linux computer without a desktop, set `BREEZE_CONNECTION_KEY_FILE` to the f
 
 Set it wherever Breeze starts, including the service. If you lose the key, you have to sign in and enter your API keys again. A key supplied as `OPENROUTER_API_KEY` is never saved.
 
-### Claude Code and other CLIs
+### Installed agents
 
-**To chat directly**, open `claude` or `agy` on the computer running Breeze, sign in, then pick a model in Breeze. In **Settings → Model → Installed agents**, enable the agent in the picker or choose **Make default**. Use the model button under each enabled agent to set its default. Type `/model` to change just the current chat. Breeze asks each installed CLI for its available models and keeps the CLI default as an option. The app looks for the CLI on PATH. Keep it up to date. If it’s missing, check **Settings → Coding CLIs** and restart Breeze. Detection checks for a command, so it can’t confirm that the CLI is signed in.
+Breeze can use Claude Code, Codex and Antigravity if they are installed on the computer that runs it. Sign in to each one in a terminal first, then turn it on in **Settings → Model → Installed agents**. After that, it appears in the model picker with its own models.
 
-Send a message from the desktop or a paired phone. The host runs the [Claude Code CLI](https://code.claude.com/docs/en/headless) or [Antigravity CLI](https://antigravity.google/docs/cli/headless/) for that turn. The agent sees your conversation as text, About me, shared documents, approved file previews and the [linked paths in scope](project-access.md). It can keep its own history. Its model, account, billing and terms apply. Breeze does not handle its login. Review [Anthropic’s terms for running Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before distributing it with a product.
+An agent keeps its own tools, instructions, sign-in and usage limits. Breeze adds your notes, chats, artifacts, web search and connected services. In a project, Claude Code also loads your own settings, hooks, skills and MCP servers, as it does in a terminal. Read [Anthropic's terms for running Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before distributing it with a product.
 
-Breeze resumes the specific agent session on the next message, including after restarting the host. A model or permission mode switch, a change to shared context, an edit or a retry starts a new session with the current conversation. Earlier images are marked as unavailable and long history may be shortened. If a CLI session expires, retry to start a new one. Removing a document cannot erase earlier replies or the CLI’s own history.
-
-**For Breeze tools**, choose ChatGPT, OpenRouter or Local. These use the built-in Luft library with Breeze’s approvals, connected services, notes, artifacts, supported images and background checks. OpenRouter needs only its own key. No coding CLI is required. Installed agents use their own tools in project chats. Choose **Ask me** for native permission prompts or **Approve for me** to let the selected agent review actions in auto mode. Either mode can still ask you. Only use CLIs and local configurations you trust.
-
-**For a coding job**, use a model with Breeze tools. Breeze can hand coding and long research to a CLI you have installed and signed in to, such as Claude Code or Codex. Enable it in **Settings → Coding CLIs**, check the folder and permissions, and choose it under **Delegate substantial work** to have Breeze use it more readily. It runs as your user account with its own sign-in and limits.
-
-To let Claude Code or Codex read from your connected services during a job, also turn on **Allow requests for Breeze tools · read only**. Breeze asks you each time, and the access ends with the job. It never includes writing.
-
-Jobs are under **Library → Ongoing → Coding CLI jobs**, and in the activity indicator at the top left while they run.
+Outside a project, agents can only look. Claude Code is limited to your linked folders. Codex runs in its read-only sandbox, which can still read other files on the computer.
 
 ## Folders
 
@@ -65,20 +57,30 @@ Start with **New chat** for a quick question. Try **Plan**, **Decide** or **Surp
 These screenshots show the same trip on two screens with different drafts. Both use a test model.
 
 - **New folder** keeps Markdown documents in Breeze. Choose a color now or change it later in **Folder options → Name and color**. Choose **New document** or have the model create one. Open it, edit directly or use the same message box to request a change. **History** shows earlier text. **Undo** returns to the previous edit.
-- **Add existing folder** in the sidebar or Library lets you browse this computer or enter a path such as `~/Projects`. Choose **Add to Library** to link it in place. Breeze uses the directory name unless you enter another name. This lets paired devices browse its visible files too. Preview an individual UTF-8 file up to 64 KiB. For a tracked file in a Git repository, **Git diff** compares it to HEAD in one block. Sending from a preview asks before sharing the file and any selected comparison. If it changed, refresh it first. **Unlink directory** leaves the originals alone. Breeze keeps its notes and history separately.
-- **Work here** beside a subdirectory opens a project with its own chats and documents. Browse as deep as you need. Only the branch you choose appears in the sidebar. Use **Folder options → Close project** to hide it, then choose **Work here** again to return. Claude Code and Antigravity start in that project for its chats. Use **Run installed agents here** to select a directly linked repository or return to browsing. Unlinking the parent removes the branch from the agent’s linked paths and stops affected turns.
+- **Add existing folder** in the sidebar or Library links a directory on this computer, such as `~/Projects`. Files stay in place, and paired devices can browse them. Open a file to ask about it. It goes with your next message, and the line above the message box says so. For a tracked file in a Git repository, **Git diff** compares it to HEAD. **Unlink directory** leaves the originals alone.
+- **Work here** beside a subdirectory opens a project with its own chats and documents. Use **Folder options → Close project** to hide it, and **Work here** again to return.
 - **Open in file manager** in Breeze Desktop opens the Markdown notes directory from Library or the selected folder on disk. In a linked folder, **Show notes on disk** opens the separate folder for Breeze documents.
 - **Add context** keeps a decision or preference with that folder. Give it a descriptive title. You can edit it like any other document. Use **Context** or **Using** above the composer to see the live material and start a fresh chat here. Uploaded files are snapshots.
-- **Switch models** from the composer. Review the destination before sharing a conversation with a different model. A previous answer or summary can still quote text that you later removed. Scheduled checks keep their original model. You can stop a check and start one with different settings.
 - **Continue** on a paired phone takes you to the last desktop chat or document. Your phone keeps its own draft. Return inserts a line break on a touch keyboard. Tap the arrow to send.
 
-Breeze asks for approval before delegating a job in a linked directory. The coding CLI has its own permissions and may access more than the current folder. Review its brief and working directory before approving.
+### Work on files
+
+Chats in a linked folder can read, search and edit its files and run commands, with any model. Choose how much to be asked above the message box:
+
+| Setting | What happens |
+| --- | --- |
+| **Ask me first** | Breeze shows each edit as a diff, and each command, before it happens. **Always in this chat** stops asking about that one thing. Antigravity edits files in the project without asking, so this reads **Ask before commands** for it. Agents also skip questions about what you already allowed in their own settings. |
+| **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. A paired phone can't turn this on. |
+
+- **Sandbox:** on Linux with `bubblewrap` installed, commands from models without their own tools can change only the project, have no network and can't see the rest of your home folder. Breeze always asks before running one outside the sandbox, such as `git commit`. Without a sandbox, it asks about every command.
+- **Steps:** open the steps above an answer to see each diff and command output.
+- **Undo** is under the reply for edits made with Breeze's tools. Installed agents edit files themselves, so use Git to go back.
 
 ## Chat
 
 - Type `/` at the start of the composer to see Breeze commands. Use the arrow keys and Enter or click a command. Escape dismisses the list. Try `/model`, `/new`, `/library`, `/search`, `/today`, `/settings`, `/notes` or `/attach`.
 - In the chat’s **…** menu, **Archive** keeps the conversation for later. **Delete chat** permanently removes its messages, alternate versions, attachments and scheduled checks from Breeze after confirmation. To delete an archived chat, open it under **Archived chats**. Saved notes, memory and artifacts remain. External services and installed agents may retain their own history.
-- **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and document titles and searches every chat, archived ones included. Model searches stay in the current folder. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
+- **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and document titles and searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
 - **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: images up to 4 MB, PDFs up to 6 MB (these need `pdftotext`) and text files.
 - **Attach a note:** also under **+**. Breeze reads its current text with every message until you remove it.
 - **Speak:** choose the microphone or press **Alt+V**. This uses your browser's speech recognition, or a server of your own set in **Settings → Voice input**.
@@ -110,6 +112,10 @@ It writes only when it has something for you. If checks keep failing, it tells y
 
 Each check uses your model's allowance. A chat checks at most every five minutes and 48 times a day, with the notes and tools selected for the check. Times are in the time zone of the computer that runs Breeze.
 
+### Background tasks
+
+For longer work, such as research or a change in a project, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. **Library → Ongoing** lists them.
+
 ### Notifications
 
 Turn them on for each device in **Settings → Notifications**. On an iPhone, [add Breeze to the Home Screen](../README.md#on-your-phone) first.
@@ -118,20 +124,19 @@ You hear about approvals, news in a chat and answers that took a while, but not 
 
 ## What Breeze remembers
 
-**About me** is a short list of facts and preferences that every model receives. Breeze adds to it as you talk and shows **Remembered** with an **Undo**. Read or edit it in **Library → All notes**.
-
-**Notes** hold the rest: decisions, lists, plans and tasks. Ask Breeze to save something, or press **Ctrl+Shift+Y** (**⌘+Shift+Y**) anywhere to write a quick note. Each note says when Breeze can use it:
+Everything Breeze remembers is a note: decisions, lists, plans, tasks and **About me**. Ask Breeze to save something, or press **Ctrl+Shift+Y** (**⌘+Shift+Y**) anywhere to write a quick note. Each note says when chats can use it:
 
 | Setting | What it means |
 | --- | --- |
-| Only when I attach it | The default for notes you write. |
-| When it's relevant | Chats in the same folder can look it up and change it. New folder documents and notes Breeze saves start here. |
-| Folder context | Included with every message in this folder. Keep it short. |
-| Never | Kept from every chat. |
+| When it helps | Chats can look it up and change it. New notes start here. |
+| In every chat | Included with every message. In a folder, that means every chat in the folder. Keep it short. |
+| Only when I attach it | Kept out of chats until you attach it. |
+
+**About me** is a note set to **In every chat**. Breeze adds to it as you talk and shows **Remembered** with an **Undo**. Edit it like any other note.
 
 **Tasks** are checkboxes in notes, such as `- [ ] Call the movers @2027-04-02`. They show up in Today, **Library → Tasks** and the chat, and ticking one anywhere changes the note.
 
-Chats outside a named folder share the Library root. Your personal About me profile is shared across folders. The global Today view can also summarize shared tasks from across the Library if you enable that feature.
+A chat in a folder finds only that folder's notes, chats and artifacts, plus notes in the Library root set to **In every chat**. A chat outside any folder can find all of them.
 
 Notes are Markdown files in `~/.breeze/notebook/`. Earlier versions are in `~/.breeze/history/notes/` and can be opened from the note. Keep the file names, because links use them.
 
@@ -144,9 +149,9 @@ Breeze does what you can undo right away, and asks before the rest.
 | Save or change a note or artifact | Done right away, with **Undo** under the reply. |
 | Read from a connected service you turned on | Done right away. |
 | Act in a connected service, such as adding an event | Asks. Choose **Allow once** or **Always in this chat**. |
-| Start a CLI job | Asks, unless you turned that off for the CLI. Sharing connected reads with it always asks. |
+| Edit files or run commands in a linked folder | Asks, unless you chose [**Approve for me**](#work-on-files). |
 | Keep going on something you didn't ask for | Asks. |
-| Change **About me**, or a note set to **Folder context**, after reading the web, a file or a connected service | Asks, because that text could carry someone else's instructions into later chats. |
+| Change **About me**, or another note set to **In every chat**, after reading the web, a file or a connected service | Asks, because that text could carry someone else's instructions into later chats. |
 
 The same rules apply while you're away. Breeze notifies you and waits.
 
@@ -173,7 +178,7 @@ Artifacts have no network access, so everything has to be inside the file.
 | `await breeze.getData()`, `await breeze.setData(object)` | Loads and saves the artifact's own JSON. **Edit HTML → Restore data** goes back one change. |
 | `await breeze.getTasks()` | Tasks from the list the user chose to share, as `{line, text, due?, done}`. Empty until then. |
 | `await breeze.setTaskDone(line, boolean)` | Ticks a shared task. |
-| `await breeze.readMemory('profile')` | Asks to read About me. |
+| `await breeze.readMemory('profile')` | Asks to read the About me note. |
 
 Show task text with `textContent`. Breeze sets `data-theme` to `light` or `dark` on `<html>`, and an artifact that ignores it stays dark.
 
