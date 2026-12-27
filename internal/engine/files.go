@@ -40,6 +40,8 @@ const (
 
 var (
 	errTextFile = errors.New("this is not a text file under 1 MB")
+	errNoFiles  = errors.New("this chat has no files on this computer")
+	errNoWork   = errors.New("this chat cannot change files or run commands. Suggest opening a chat in that folder")
 	errGitDir   = errors.New("the .git folder is off limits. Use git commands instead")
 	errDeclined = errors.New("the user declined this. Do not repeat it. Ask what they would like instead")
 )
@@ -99,22 +101,26 @@ func (e *Engine) workFolder(session, folder string) (linkedFolder, error) {
 	return f, nil
 }
 
-// readBindings look through one or more folders. With more than one, a path
-// starts with the folder's name.
+// readBindings look through one or more folders. With named, a path starts
+// with the folder's name.
 func (e *Engine) readBindings(session string, folders []linkedFolder, named bool) []luft.ToolBinding {
-	if len(folders) == 0 {
+	look := func(root string) (luft.Toolset, error) {
+		ws, err := workspace.NewReadOnly(workspace.Config{Root: root, MaxFileBytes: 256 << 10, MaxResults: 200})
+		if err != nil {
+			return luft.Toolset{}, err
+		}
+		return ws.Toolset(), nil
+	}
+	set, err := look(os.TempDir()) // Only for the definitions.
+	if err != nil {
 		return nil
 	}
+	tools := set.Bindings
 	calls := map[string]map[string]luft.ToolFunc{}
-	var tools []luft.ToolBinding
 	for _, f := range folders {
-		ws, err := workspace.NewReadOnly(workspace.Config{Root: f.root, MaxFileBytes: 256 << 10, MaxResults: 200})
-		if err != nil {
-			continue
+		if set, err := look(f.root); err == nil {
+			calls[f.key] = set.Dispatch()
 		}
-		set := ws.Toolset()
-		calls[f.key] = set.Dispatch()
-		tools = set.Bindings
 	}
 	keys := make([]string, len(folders))
 	for i, f := range folders {
@@ -122,10 +128,10 @@ func (e *Engine) readBindings(session string, folders []linkedFolder, named bool
 	}
 	for i := range tools {
 		name := tools[i].Tool.Name
-		if named {
-			tools[i].Tool.Description += " Every path starts with the name of a linked folder: " + strings.Join(keys, ", ") + "."
-		}
 		tools[i].Func = func(ctx context.Context, raw json.RawMessage) (string, error) {
+			if len(folders) == 0 {
+				return "", errNoFiles
+			}
 			args := map[string]any{}
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", errors.New("invalid arguments")
@@ -166,7 +172,11 @@ func (e *Engine) readBindings(session string, folders []linkedFolder, named bool
 			}
 			args["path"] = filepath.ToSlash(rel)
 			input, _ := json.Marshal(args)
-			out, err := calls[f.key][name](ctx, input)
+			call := calls[f.key][name]
+			if call == nil {
+				return "", errRoot
+			}
+			out, err := call(ctx, input)
 			if err == nil && name == "Grep" {
 				out = publicMatches(root, rel, out)
 			}
@@ -205,6 +215,7 @@ func publicMatches(root *os.Root, base, out string) string {
 }
 
 // changeBindings let a chat change files and run commands in its own folder.
+// Without one, they only say so.
 func (e *Engine) changeBindings(session string, f linkedFolder) []luft.ToolBinding {
 	type editIn struct {
 		Path  string           `json:"path"`
@@ -276,6 +287,9 @@ func readText(root *os.Root, path string) (text string, mode fs.FileMode, exists
 // changeFile asks first unless the user turned that off for the chat. Every
 // change can be undone from the reply.
 func (e *Engine) changeFile(ctx context.Context, session string, f linkedFolder, path string, change func(old string, exists bool) (string, error)) (string, error) {
+	if f.root == "" {
+		return "", errNoWork
+	}
 	dir, err := e.linked(f)
 	if err != nil {
 		return "", err
@@ -440,6 +454,9 @@ func (e *Engine) runBinding(session string, f linkedFolder) luft.ToolBinding {
 			luft.Integer("timeout_seconds", "Up to 600. The default is 120. Do not start servers that keep running."),
 		),
 		func(ctx context.Context, in input) (string, error) {
+			if f.root == "" {
+				return "", errNoWork
+			}
 			dir, err := e.linked(f)
 			if err != nil {
 				return "", err
@@ -504,17 +521,22 @@ func (e *Engine) SetAuto(ctx context.Context, session string, auto bool) error {
 	})
 }
 
-// fileBindings returns the file tools for a chat in a folder, or for a
-// general chat when folder is empty.
+// fileBindings returns the file tools, once the user linked a folder. Every
+// chat gets the same definitions. A chat in a folder works there, a general
+// chat can only look, and one in a folder without a directory has no files.
 func (e *Engine) fileBindings(session, folder string) []luft.ToolBinding {
-	if folder != "" {
-		f, err := e.workFolder(session, folder)
-		if err != nil {
-			return nil
-		}
-		return append(e.readBindings(session, []linkedFolder{f}, false), e.changeBindings(session, f)...)
+	all := e.linkedFolders()
+	if len(all) == 0 {
+		return nil
 	}
-	return e.readBindings(session, e.linkedFolders(), true)
+	if folder == "" {
+		return append(e.readBindings(session, all, true), e.changeBindings(session, linkedFolder{})...)
+	}
+	f, err := e.workFolder(session, folder)
+	if err != nil {
+		return append(e.readBindings(session, nil, false), e.changeBindings(session, linkedFolder{})...)
+	}
+	return append(e.readBindings(session, []linkedFolder{f}, false), e.changeBindings(session, f)...)
 }
 
 // linkedFolders lists the directories the user linked, by the name they see.
@@ -542,7 +564,7 @@ func (e *Engine) linkedFolders() []linkedFolder {
 }
 
 const projectPrompt = `
-This chat works in the folder %q on the user's computer. You have its files and a shell.
+This chat works in the folder %q on the user's computer. You have its files and a shell. Paths are relative to it.
 - Look before you change anything. Use Grep and Glob to find the right place, and read a file before editing it.
 - Do what was asked and nothing else. Match the code and writing around it. Prefer small edits to rewriting a file.
 - After changing code, run the tests or the build that cover it, and fix what you broke. Report failures as they are. Never say something works if you did not run it.
@@ -552,7 +574,7 @@ This chat works in the folder %q on the user's computer. You have its files and 
 `
 
 const browsePrompt = `
-You can look through the folders the user linked: %s. To change files or run commands there, suggest opening a chat in that folder.
+You can look through the folders the user linked: %s. Paths start with the folder's name. You cannot change files or run commands from this chat. If the user wants that, suggest opening a chat in that folder.
 `
 
 // filesPrompt describes the folders a chat can use.
@@ -569,7 +591,10 @@ func (e *Engine) filesPrompt(session, folder string) string {
 	}
 	f, err := e.workFolder(session, folder)
 	if err != nil {
-		return ""
+		if len(e.linkedFolders()) == 0 {
+			return ""
+		}
+		return "\nThis chat has no files on this computer, so the file tools do not work here.\n"
 	}
 	return fmt.Sprintf(projectPrompt, e.Projects.DisplayPath(folder)) + e.copyPrompt(session) + projectInstructions(f.root)
 }

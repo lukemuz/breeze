@@ -22,7 +22,9 @@ func (e *Engine) webToolset() luft.Toolset {
 	return web.New(web.Config{Transport: e.WebTransport}).Toolset()
 }
 
-// buildChatToolset assembles the tools available in chat.
+// buildChatToolset assembles the tools available in chat. Apart from connected
+// services, every chat with a model gets the same definitions in the same
+// order. A tool that cannot work in this chat says so when it is called.
 func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected ...connectors.Tool) luft.Toolset {
 	folder := e.scope(sessionID)
 	bindings := []luft.ToolBinding{e.rememberBinding(sessionID)}
@@ -33,14 +35,15 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	bindings = append(bindings, e.libraryBindings(sessionID)...)
 	bindings = append(bindings, e.briefingBinding(sessionID))
 	bindings = append(bindings, e.noteSaveBinding(sessionID), e.conversationBinding(sessionID))
-	bindings = append(bindings, e.chatMCP(sessionID, s, selected)...)
 	bindings = append(bindings, e.followBinding(sessionID, s))
 	bindings = append(bindings, e.artifactBindings(sessionID)...)
 	bindings = append(bindings, e.fileBindings(sessionID, folder)...)
 
-	if c, err := e.chat(context.Background(), sessionID); err == nil && c.Task == nil {
+	if c, err := e.chat(context.Background(), sessionID); err == nil && (c.Task == nil || !s.Provider.IsCLI()) {
 		bindings = append(bindings, e.taskBinding(sessionID, folder, s))
 	}
+	// Chats differ in these, so they come last.
+	bindings = append(bindings, e.chatMCP(sessionID, s, selected)...)
 
 	toolsets := []luft.Toolset{
 		clock.New().Toolset(),

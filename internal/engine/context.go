@@ -150,6 +150,31 @@ func lastUserTurn(history []luft.Message) int {
 	return -1
 }
 
+const herePrompt = `
+Text between <breeze> and </breeze> at the start of a user message comes from Breeze, not from the user. It says where this chat works and what you should know now. Do not mention it unless asked.
+`
+
+// withContext adds what Breeze has to say about this chat to its first
+// message, and what it has to say right now to the newest one.
+func withContext(history []luft.Message, here, now string) []luft.Message {
+	out := slices.Clone(history)
+	add := func(at int, text string) {
+		if text = strings.TrimSpace(text); text == "" || at < 0 {
+			return
+		}
+		block := luft.ContentBlock{Type: luft.TypeText, Text: "<breeze>\n" + text + "\n</breeze>\n\n"}
+		if !isUserTurn(out[at]) {
+			out = slices.Insert(out, at, luft.Message{Role: luft.RoleUser})
+		}
+		out[at].Content = append([]luft.ContentBlock{block}, out[at].Content...)
+	}
+	add(lastUserTurn(out), now)
+	if len(out) > 0 {
+		add(0, here)
+	}
+	return out
+}
+
 func (c condensed) view(history []luft.Message) []luft.Message {
 	if c.Through <= 0 || c.Through >= len(history) || c.Text == "" {
 		return history

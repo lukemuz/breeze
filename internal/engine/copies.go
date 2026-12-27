@@ -23,11 +23,6 @@ var errNoCopy = errors.New("this chat has no separate copy")
 
 func (e *Engine) copyDir(chat string) string { return filepath.Join(e.DataDir, "copies", chat) }
 
-func (e *Engine) canCopy(folder string) bool {
-	root, err := e.FolderPath(folder, true)
-	return err == nil && ownsGit(root)
-}
-
 func (e *Engine) copied(ctx context.Context, session string) (chats.Chat, error) {
 	c, err := e.chat(ctx, session)
 	if err == nil && (c.Task == nil || c.Task.Copy == "") {

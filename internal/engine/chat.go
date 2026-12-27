@@ -328,21 +328,26 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	if err != nil {
 		return fail(err)
 	}
-	var system string
+	// The instructions and tools are the same in every chat with a model, so
+	// that a model server reads them once. What belongs to this chat goes with
+	// its first message, and what changes between messages with the newest.
+	system := e.chatPromptFor(cfg) + libraryPrompt + followPrompt
+	here, now := "", followContext(stored.Follow)
 	if native == nil {
-		system = e.chatPromptFor(cfg) + libraryPrompt + e.filesPrompt(sessionID, stored.Folder) + focus
+		system += taskPrompt + herePrompt
+		here = e.filesPrompt(sessionID, stored.Folder)
+		if stored.Task != nil {
+			here += "\nThis chat is a background task itself, so start_task does not work here.\n"
+		}
+		now = focus + now
 	} else {
-		system = e.chatPromptFor(cfg) + libraryPrompt + e.agentPrompt(sessionID, stored.Folder, native.folder) + focus
+		if stored.Task == nil {
+			system += taskPrompt
+		}
+		here = e.agentPrompt(sessionID, stored.Folder, native.folder) + focus
 	}
 	if stored.Folder != "" {
-		system += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))
-	}
-	system += followPrompt
-	// What changes between messages is kept apart, so that an agent can
-	// continue its session.
-	now := followContext(stored.Follow)
-	if stored.Task == nil {
-		system += taskPrompt
+		here += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))
 	}
 	iterations := 10
 	if _, err := e.FolderPath(stored.Folder, true); err == nil {
@@ -406,7 +411,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	prior := condensedIn(base.path, base.Condensed)
 	e.publish(WireEvent{Type: "state_changed", SessionID: sessionID})
 
-	system += background
+	here += background
 	limit -= len(background) / 4
 	if !images {
 		history = withoutImages(history)
@@ -430,14 +435,18 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 		return fail(err)
 	}
 	if native == nil {
-		history = plainSteps(history, tools)
+		history, err = luft.ContextManager{MaxTokens: limit, KeepRecent: 20, TokenCounter: countTokens}.Trim(turnCtx, plainSteps(history, tools))
+		if err != nil {
+			return fail(err)
+		}
+		history = withContext(history, here, now)
+		limit += (len(here) + len(now)) / 4
 	}
 
 	agent := luft.Agent{
-		Client:  client,
-		System:  system + now,
-		Tools:   tools,
-		Context: luft.ContextManager{MaxTokens: limit, KeepRecent: 20, TokenCounter: countTokens},
+		Client: client,
+		System: system,
+		Tools:  tools,
 		// One step at a time, so that a message can join between them.
 		MaxIter: 1,
 	}
@@ -516,7 +525,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 	var stepErr error
 	var session *chats.NativeSession
 	if native != nil {
-		native.context, native.now, native.tools = system, now, tools
+		native.context, native.now, native.tools = system+here, now, tools
 		log := &agentLog{surfaces: surfaces}
 		session, stepErr = e.runAgent(turnCtx, turn, base, req, history, *native, log, onToken, func(waiting []chats.Queued) error { return deliver(waiting, log.take) })
 		newTurns, said = log.end()
@@ -544,7 +553,6 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 				recorder.lastModel = nil
 			}
 			history, said = result.Messages, result.FinalText()
-			agent.Context = luft.ContextManager{} // It would drop the question itself.
 			waiting := e.waiting(turnCtx, turn, sessionID)
 			if len(waiting) > 0 {
 				stepErr = deliver(waiting, func() ([]luft.Message, map[string]string) {

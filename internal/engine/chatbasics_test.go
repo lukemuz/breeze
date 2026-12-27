@@ -181,7 +181,7 @@ func TestNotesInChat(t *testing.T) {
 		if _, err := e.SendMessage(ctx, MainSession, "hello"); err != nil {
 			t.Fatal(err)
 		}
-		return p.seen[len(p.seen)-1].System
+		return sentText(p.seen[len(p.seen)-1])
 	}
 	if s := system(); !strings.Contains(s, "red-eye") || strings.Contains(s, "findable-body") || strings.Contains(s, "budget-body") {
 		t.Fatal(s)

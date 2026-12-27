@@ -59,18 +59,13 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 		luft.String("title", "A few words the user will recognize", luft.Required()),
 		luft.String("brief", "Everything the task needs to know, and what to report back", luft.Required()),
 	}
-	var places []linkedFolder
-	if folder == "" {
-		places = e.linkedFolders()
-	}
+	places := e.linkedFolders()
 	if len(places) > 0 {
 		keys := make([]any, len(places))
 		for i, f := range places {
 			keys[i] = f.key
 		}
-		fields = append(fields, luft.String("folder", "The linked folder to work in. Leave out for research and other work without files.", luft.Enum(keys...)))
-	}
-	if len(places) > 0 || e.canCopy(folder) {
+		fields = append(fields, luft.String("folder", "The linked folder to work in. Leave out for work without files, and in a chat that works in a folder itself.", luft.Enum(keys...)))
 		fields = append(fields, luft.Boolean("copy", "Work in a separate copy of the project (Git only). Use it whenever two tasks may change the same project at once, or when this chat goes on changing it. The user reviews the result and brings it into the project."))
 	}
 	var others []any
@@ -89,10 +84,13 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 				return "", errors.New("give the task a title and a brief")
 			}
 			where := folder
-			if in.Folder != "" && folder == "" {
+			if in.Folder != "" {
 				at := slices.IndexFunc(places, func(f linkedFolder) bool { return f.key == in.Folder })
 				if at < 0 {
 					return "", errors.New("choose one of the linked folders")
+				}
+				if folder != "" && places[at].folder != folder {
+					return "", errors.New("tasks from this chat work in its own folder. Leave out folder")
 				}
 				where = places[at].folder
 			}
@@ -117,6 +115,9 @@ func (e *Engine) startTask(ctx context.Context, parent, folder, title, brief str
 	from, err := e.chat(ctx, parent)
 	if err != nil {
 		return "", err
+	}
+	if from.Task != nil {
+		return "", errors.New("a background task cannot start another one. Do the work here")
 	}
 	e.mu.Lock()
 	if e.tasks >= maxTasks {

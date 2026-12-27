@@ -28,6 +28,15 @@ const catalogJSON = `{"data":[
 {"id":"../../etc","name":"Bad","architecture":{"output_modalities":["text"]},"supported_parameters":["tools"]}]}`
 
 // replyProvider keeps every request and answers with queued text.
+// sentText is every word a model received apart from its tools.
+func sentText(r luft.ProviderRequest) string {
+	text := r.System
+	for _, m := range r.Messages {
+		text += "\n" + luft.TextContent(m)
+	}
+	return text
+}
+
 type replyProvider struct {
 	mu      sync.Mutex
 	seen    []luft.ProviderRequest

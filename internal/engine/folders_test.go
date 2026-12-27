@@ -187,7 +187,7 @@ func TestExternalFileReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Revision = v.Revision
-	if _, err = e.SendChatRequest(ctx, req); err != nil || len(model.seen) != 1 || !strings.Contains(model.seen[0].System, "version two") {
+	if _, err = e.SendChatRequest(ctx, req); err != nil || len(model.seen) != 1 || !strings.Contains(sentText(model.seen[0]), "version two") {
 		t.Fatal("missing current text", err)
 	}
 	p.Root = ""
