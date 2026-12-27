@@ -24,7 +24,7 @@ export function ConversationSearch({
   const q = query.trim().toLowerCase();
   const results = [
     ...folders.map((f) => ({ title: folderTitle(f.name), label: 'Folder', open: () => openFolder(f.name) })),
-    ...notes.map((n) => ({ title: n.title, label: folderTitle(n.project) || 'Document', open: () => openNote(n.id) })),
+    ...notes.map((n) => ({ title: n.title, label: folderTitle(n.project) || 'Note', open: () => openNote(n.id) })),
   ]
     .filter((r) => r.title.toLowerCase().includes(q))
     .slice(0, 7);
@@ -46,11 +46,13 @@ export function ConversationSearch({
       dialog.current?.showModal();
       if (!ref) input.current?.focus();
     };
-    const link = () => {
+    const link = (e?: Event) => {
       const hash = window.location.hash;
       if (hash !== '#search' && !/^#conversation=[a-f0-9]{32}$/.test(hash)) return;
       show(hash === '#search' ? '' : hash.slice('#conversation='.length));
-      history.replaceState(null, '', location.pathname + location.search);
+      // Following a link added a history entry. Drop it, so Back still leaves this screen.
+      if (e) history.back();
+      else history.replaceState(null, '', location.pathname + location.search);
     };
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
@@ -135,7 +137,7 @@ export function ConversationSearch({
                 type="search"
                 ref={input}
                 aria-label="Search messages"
-                placeholder="Search folders, documents and conversations…"
+                placeholder="Search folders, notes and conversations…"
                 value={query}
                 className="min-w-0 flex-1 bg-transparent text-base outline-none"
                 onChange={(e) => {

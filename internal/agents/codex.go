@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // rpc is a JSON-RPC message in either direction. Codex leaves out the version.
@@ -38,6 +39,12 @@ func (c *caller) message(m object) object {
 }
 
 func (c *caller) call(method string, params, result any) error {
+	return c.during(method, params, result, func() <-chan struct{} { return nil }, nil)
+}
+
+// during is call for something that takes long. It runs signaled whenever wake
+// says so.
+func (c *caller) during(method string, params, result any, wake func() <-chan struct{}, signaled func() error) error {
 	c.id++
 	want := fmt.Sprint(c.id)
 	if err := c.send(c.message(object{"id": c.id, "method": method, "params": params})); err != nil {
@@ -45,8 +52,13 @@ func (c *caller) call(method string, params, result any) error {
 	}
 	for {
 		var m rpc
-		if err := c.next(&m); err != nil {
+		if woken, err := c.wait(&m, wake()); err != nil {
 			return err
+		} else if woken {
+			if err := signaled(); err != nil {
+				return err
+			}
+			continue
 		}
 		if m.Method != "" {
 			if err := c.handle(m); err != nil {
@@ -200,9 +212,22 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 	defer c.done()
 
 	changes := map[string]codexItem{}
-	var finished, talking bool
+	working := func() bool {
+		for _, i := range changes {
+			if i.Type == "mcpToolCall" || len(i.steps()) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	now := rules{t: t, auto: t.Auto()}
+	var finished, stopped, talking bool
 	var failure string
 	approve := func(m rpc, step Step) error {
+		now.stopping = now.stopping || now.loosened()
+		if now.stopping {
+			return c.reply(m, object{"decision": "cancel"}) // This also stops the turn.
+		}
 		ok, err := t.Approve(c.ctx, step)
 		if err != nil {
 			return err
@@ -241,7 +266,10 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 			}
 			delete(changes, e.Item.ID)
 			for _, s := range e.Item.steps() {
-				t.Did(s)
+				now.idle = time.Now()
+				if !now.stopping || e.Item.Status != "declined" {
+					t.Did(s)
+				}
 			}
 		case "item/commandExecution/requestApproval":
 			command := e.Command
@@ -273,6 +301,7 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 				}
 			}
 			clear(changes)
+			stopped = now.stopping && e.Turn.Status == "interrupted"
 			if e.Turn.Status != "completed" {
 				failure = "stopped early"
 				if e.Turn.Error != nil {
@@ -288,10 +317,13 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 	// Asking covers every edit and command, and it is the user who answers.
 	// Codex would otherwise let a model of its own decide. Auto works freely
 	// inside Codex's own sandbox and asks to leave it.
-	params := object{"cwd": t.Dir, "approvalPolicy": "untrusted", "approvalsReviewer": "user"}
-	if t.Auto {
-		params["approvalPolicy"] = "on-request"
+	policy := func() string {
+		if now.auto {
+			return "on-request"
+		}
+		return "untrusted"
 	}
+	params := object{"cwd": t.Dir, "approvalPolicy": policy(), "approvalsReviewer": "user"}
 	const limited = "breeze"
 	if t.Write {
 		params["sandbox"] = "workspace-write"
@@ -336,21 +368,36 @@ func (a Agent) runCodex(ctx context.Context, t Turn) (string, error) {
 			params["expectedTurnId"] = turn.Turn.ID
 			return c.call(method, params, nil)
 		}
-		finished, failure = false, ""
+		finished, stopped, talking, failure = false, false, false, ""
+		params["approvalPolicy"] = policy()
 		return c.call(method, params, &turn)
 	}
 	if err := tell("turn/start", Message{t.Prompt, t.Images}); err != nil {
 		return "", a.failed(err.Error())
 	}
-	for !finished {
-		more := t.More
-		if talking {
-			more = nil // Let it finish the sentence.
+	for !finished || stopped {
+		if stopped {
+			now.again()
+			if err := tell("turn/start", Message{Text: goOn}); err != nil {
+				return "", a.failed(err.Error())
+			}
+			continue
+		}
+		var more <-chan struct{}
+		if !talking { // Let it finish the sentence.
+			more = now.wake(working())
 		}
 		var m rpc
 		signaled, err := c.wait(&m, more)
 		if err != nil {
 			return "", err
+		}
+		if signaled && now.stop(working()) {
+			now.stopping = true
+			if err := c.call("turn/interrupt", object{"threadId": started.Thread.ID, "turnId": turn.Turn.ID}, nil); err != nil && !finished {
+				return "", a.failed("could not start asking first. Send a message to continue")
+			}
+			continue
 		}
 		if signaled {
 			m, ok, err := t.Next()

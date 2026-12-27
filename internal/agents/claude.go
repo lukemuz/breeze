@@ -88,13 +88,16 @@ func plain(content json.RawMessage) string {
 }
 
 func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
-	mode := "manual"
-	if t.Auto {
-		mode = "auto"
+	auto := t.Auto()
+	mode := func() string {
+		if auto {
+			return "auto"
+		}
+		return "manual"
 	}
 	args := []string{
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages",
-		"--permission-mode", mode, "--permission-prompt-tool", "stdio",
+		"--permission-mode", mode(), "--permission-prompt-tool", "stdio",
 	}
 	allowed := "mcp__" + serverName
 	if t.Write {
@@ -152,19 +155,30 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 	if err := tell(Message{t.Prompt, t.Images}); err != nil {
 		return "", err
 	}
-	steps := map[string]Step{}
-	said, talking := false, false
-	for {
-		more := t.More
-		if talking {
-			more = nil // Let it finish the sentence.
+	// It changes when to ask in the middle of a turn.
+	follow := func() error {
+		if t.Auto() == auto {
+			return nil
 		}
+		auto = !auto
+		return p.send(object{"type": "control_request", "request_id": "mode", "request": object{"subtype": "set_permission_mode", "mode": mode()}})
+	}
+	steps := map[string]Step{}
+	said, talking, more := false, false, false
+	for {
 		var e claudeEvent
-		signaled, err := p.wait(&e, more)
+		signaled, err := p.wait(&e, t.More)
 		if err != nil {
 			return "", err
 		}
 		if signaled {
+			more = true
+			if err := follow(); err != nil {
+				return "", err
+			}
+		}
+		if more && !talking { // Let it finish the sentence.
+			more = false
 			m, ok, err := t.Next()
 			if err == nil && ok {
 				err = tell(m)
@@ -172,6 +186,8 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 			if err != nil {
 				return "", err
 			}
+		}
+		if signaled {
 			continue
 		}
 		if e.Parent != "" {
@@ -217,6 +233,9 @@ func (a Agent) runClaude(ctx context.Context, t Turn) (string, error) {
 				return "", errProtocol
 			}
 			ok, err := t.Approve(p.ctx, Step{ID: e.Request.ToolID, Name: e.Request.Tool, Input: e.Request.Input})
+			if err == nil {
+				err = follow() // The answer can cover the next steps too.
+			}
 			if err != nil {
 				return "", err
 			}

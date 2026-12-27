@@ -6,7 +6,7 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 
 ![A Breeze folder with a shared itinerary](docs/images/folder-desktop.png)
 
-- **One place to work.** Ask a quick question or start in a folder. Keep the chat with its documents, edit them by hand, and carry on from your phone. A desktop directory can stay where it is.
+- **One chat for everything.** Just start typing. Ask about your day, then have the same chat fix a failing test, keep an eye on it and tell you when it breaks. It asks once before it works in a folder on your computer. Carry on from your phone.
 - **Any model, for anything.** Use your ChatGPT plan, a model on OpenRouter, a local model or an installed agent such as Claude Code. Each one can chat, work on your code and use your notes. Switch in the middle of a chat, or ask another model the same question and compare.
 - **Work in the background.** Say “tell me when fares to Lisbon drop” and the chat checks back on its own. Longer work gets a chat of its own and reports back.
 - **Artifacts.** Ask for a trip planner, a calculator or a small game. It opens beside the chat, and you change it by talking. Each one, with every version, is a plain HTML file that you own.
@@ -20,7 +20,7 @@ A personal AI assistant that you host yourself. Use whichever model you like, fr
 | --- | --- |
 | **Chat** | Where nearly everything happens. |
 | **Today** | A short briefing: what needs a decision, what is due and what changed. |
-| **Library** | Your folders, documents, tasks, artifacts and chats that keep going. |
+| **Library** | Your notes, folders, tasks, artifacts and chats that keep going. |
 
 Try [working in a folder](docs/guide.md#folders).
 

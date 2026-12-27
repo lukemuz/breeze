@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatTitle, inChat, ownChats, sharing, sharingOptions } from '../src/lib/notes.ts';
+import { chatTitle, inChat, ownChats, sharing, sharingOptions, topNotes } from '../src/lib/notes.ts';
 
 test('older access values show as a sharing choice', () => {
   assert.equal(sharing('selected'), 'private');
@@ -23,6 +23,19 @@ test('the chat list leaves out background tasks, unless they need the user', () 
   const listed = (active) => ownChats(threads, active).map((t) => t.id).join('');
   assert.equal(listed('a'), 'acd');
   assert.equal(listed('b'), 'abcd');
+});
+
+test('About me comes before the latest notes, wherever it is kept', () => {
+  const notes = [
+    { id: 'a', project: 'Trip' },
+    { id: 'b', project: '' },
+    { id: 'me', project: 'Home' },
+    { id: 'c', project: '' },
+  ];
+  const listed = (...args) => topNotes(notes, ...args).map((n) => n.id).join(' ');
+  assert.equal(listed('me', 2), 'me a b');
+  assert.equal(listed('me', 3, ''), 'me b c');
+  assert.equal(listed('', 1, ''), 'b');
 });
 
 test('untitled chats have a name', () => {

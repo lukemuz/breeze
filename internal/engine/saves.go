@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -267,7 +268,7 @@ func (e *Engine) UndoSave(ctx context.Context, session, id string) error {
 		case s.Undone:
 			return errUndone
 		case s.Kind == "file":
-			if err := e.undoFile(c.ID, c.Folder, s); err != nil {
+			if err := e.undoFile(c.ID, cmp.Or(s.Folder, c.Folder), s); err != nil {
 				return err
 			}
 		case s.Kind != "note":

@@ -59,6 +59,23 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// handleFolderAccess sets whether new chats in a folder work without asking.
+func (s *Server) handleFolderAccess(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Folder string
+		Auto   bool
+	}
+	if decodeJSON(r, &req) != nil {
+		writeError(w, 400, "choose a folder")
+		return
+	}
+	if req.Auto && device(r).ID != "" {
+		writeError(w, 403, "turn this on at the computer that runs Breeze")
+		return
+	}
+	turnError(w, s.engine.SetFolderAuto(r.Context(), req.Folder, req.Auto), 200)
+}
+
 func (s *Server) handleFileChat(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Session, Folder string }
 	if decodeJSON(r, &req) != nil {
@@ -66,6 +83,19 @@ func (s *Server) handleFileChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turnError(w, s.engine.FileChat(r.Context(), req.Session, req.Folder), 200)
+}
+
+// handleLeaveFolder ends a chat's work in a folder it picked up. A phone may do
+// that too, because it only takes access away.
+func (s *Server) handleLeaveFolder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	turnError(w, s.engine.LeaveFolder(r.Context(), req.SessionID), 200)
 }
 
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {

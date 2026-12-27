@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import { Briefing } from '../components/Briefing';
-import type { BreezeState } from '../lib/api';
+import type { BreezeState, Lasting } from '../lib/api';
 import { ApprovalCard } from '../components/Cards';
 
 function Decision({ title, label, children }: { title: string; label: string; children: React.ReactNode }) {
@@ -18,7 +18,7 @@ function Decision({ title, label, children }: { title: string; label: string; ch
 
 export function TodayView({ state, onResolve, approvalBusy, offline }: {
   state: BreezeState | null;
-  onResolve: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
+  onResolve: (id: string, approved: boolean, edit?: string, lasting?: Lasting) => void;
   approvalBusy: boolean;
   offline: boolean;
 }) {

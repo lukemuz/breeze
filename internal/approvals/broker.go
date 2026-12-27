@@ -32,8 +32,13 @@ type Item struct {
 	Edited bool   `json:"edited,omitempty"`
 	// CanAlways lets the user allow this tool for the rest of the chat. Always
 	// is set once they did.
-	CanAlways  bool   `json:"can_always,omitempty"`
-	Always     bool   `json:"always,omitempty"`
+	CanAlways bool `json:"can_always,omitempty"`
+	Always    bool `json:"always,omitempty"`
+	// CanAuto offers to stop asking about work in this chat's folder. Auto is
+	// set once the user took that. With Covered, the setting answers this too.
+	CanAuto    bool   `json:"can_auto,omitempty"`
+	Auto       bool   `json:"auto,omitempty"`
+	Covered    bool   `json:"-"`
 	SessionID  string `json:"session_id,omitempty"`
 	Status     Status `json:"status"`
 	CreatedAt  string `json:"created_at"`
@@ -141,10 +146,11 @@ func (b *Broker) ResolveEdit(id string, approved bool, edit *string) (Item, erro
 }
 
 // Decision is the user's answer. Always also allows the same tool for the
-// rest of the chat.
+// rest of the chat, and Auto all work in its folder.
 type Decision struct {
 	Approved bool
 	Always   bool
+	Auto     bool
 	Edit     *string
 }
 
@@ -157,11 +163,11 @@ func (b *Broker) Decide(id string, d Decision) (Item, error) {
 		return Item{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
 	item := entry.item
-	if d.Always && (!approved || !item.CanAlways) {
+	if d.Always && (!approved || !item.CanAlways) || d.Auto && (!approved || !item.CanAuto) {
 		b.mu.Unlock()
 		return Item{}, errors.New("this needs a decision every time")
 	}
-	item.Always = d.Always
+	item.Always, item.Auto = d.Always, d.Auto
 	if edit != nil {
 		if !approved || entry.revise == nil || len(*edit) > 64*1024 {
 			b.mu.Unlock()

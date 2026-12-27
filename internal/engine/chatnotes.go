@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/notebook"
@@ -46,6 +47,18 @@ func (e *Engine) ChatNotes(ctx context.Context, session string) []NoteRef {
 // liveNotes gives the model the current text of attached notes, then of
 // notes marked for every chat, within budget characters.
 func (e *Engine) liveNotes(turn *chatTurn, attached []string, budget int) (string, error) {
+	return e.notesText(turn, attached, []string{turn.folder, turn.place, ""}, budget)
+}
+
+// folderNotes are the ones for every chat in a folder the turn just moved to.
+func (e *Engine) folderNotes(turn *chatTurn, budget int) (string, error) {
+	if turn.place == turn.folder {
+		return "", nil
+	}
+	return e.notesText(turn, nil, []string{turn.place}, budget)
+}
+
+func (e *Engine) notesText(turn *chatTurn, attached, folders []string, budget int) (string, error) {
 	var b strings.Builder
 	var problem error
 	add := func(n notebook.Note, why string) {
@@ -53,7 +66,9 @@ func (e *Engine) liveNotes(turn *chatTurn, attached []string, budget int) (strin
 			problem = err
 			return
 		}
-		turn.sources["note:"+n.ID] = n.Revision
+		if turn.moves == 0 {
+			turn.sources["note:"+n.ID] = n.Revision // They are saved with the question.
+		}
 		text := strings.TrimSpace(n.Body)
 		if len(text) > budget {
 			text = strings.ToValidUTF8(text[:max(0, budget)], "") + "\n[This note is longer than fits here. Tell the user if the missing part may matter.]"
@@ -73,7 +88,7 @@ func (e *Engine) liveNotes(turn *chatTurn, attached []string, budget int) (strin
 		log.Printf("breezed: notes for chat: %v", err)
 	}
 	for _, n := range all {
-		if (n.Project == turn.folder || n.Project == "") && n.Access == "always" && !n.Archived && !seen[n.ID] {
+		if slices.Contains(folders, n.Project) && n.Access == "always" && !n.Archived && !seen[n.ID] {
 			add(n, "read in every chat here")
 		}
 	}

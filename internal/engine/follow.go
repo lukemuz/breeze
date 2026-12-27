@@ -226,10 +226,10 @@ func (e *Engine) followBinding(session string, cfg config.Settings) luft.ToolBin
 					}
 				}
 			}
-			now := time.Now()
+			now, place := time.Now(), e.place(session)
 			var result string
 			err = e.changeChat(ctx, session, func(c *chats.Chat) error {
-				f := chats.Follow{Since: now.UTC(), Model: e.resolved(cfg), Folder: c.Folder, Notes: c.Notes, Allowed: c.Allowed}
+				f := chats.Follow{Since: now.UTC(), Model: e.resolved(cfg), Folder: c.Folder, Notes: c.Notes, Allowed: c.Allowed, Place: place}
 				if turn != nil {
 					f.Target = turn.target
 				}
@@ -242,6 +242,9 @@ func (e *Engine) followBinding(session string, cfg config.Settings) luft.ToolBin
 				}
 				// What was read during a check must not rewrite the task.
 				if what := oneLine(in.What, 400); what != "" && (turn == nil || !turn.wake) {
+					if f.What != what {
+						f.Place = place
+					}
 					f.What = what
 				}
 				if f.What == "" {

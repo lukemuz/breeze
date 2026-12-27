@@ -211,10 +211,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/inbox/{id}/dismiss", s.handleInboxDismiss)
 
 	m.HandleFunc("POST /api/chat/folder", s.handleFileChat)
+	m.HandleFunc("POST /api/chat/leave", s.handleLeaveFolder)
 	m.HandleFunc("GET /api/folder/preview", s.handlePreview)
 	m.HandleFunc("GET /api/projects", s.handleProjects)
 	m.HandleFunc("POST /api/projects", s.handleProjects)
 	m.HandleFunc("POST /api/projects/work", s.handleWorkFolder)
+	m.HandleFunc("POST /api/projects/access", s.handleFolderAccess)
 	m.HandleFunc("GET /api/notes", s.handleNotes)
 	m.HandleFunc("POST /api/notes", s.handleSaveNote)
 	m.HandleFunc("GET /api/notes/{id}/history", s.handleNoteHistory)

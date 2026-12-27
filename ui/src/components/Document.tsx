@@ -27,7 +27,7 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
       edit(undefined);
       view(undefined);
       show(false);
-    } else fail('Could not save. Compare your draft with the current document before trying again.');
+    } else fail('Could not save. Compare your draft with the current note before trying again.');
     setBusy(false);
   };
   useEffect(() => {
@@ -114,7 +114,7 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
           Details
         </button>
       </div>
-      <Sheet open={!!draft} title="Edit document" onClose={() => edit(undefined)}>
+      <Sheet open={!!draft} title="Edit note" onClose={() => edit(undefined)}>
         {draft && (
           <form
             className="flex min-h-0 flex-col gap-3 overflow-auto"
@@ -125,14 +125,14 @@ export function Document({ note, manage }: { note: Note; manage: () => void }) {
           >
             <input
               className={inputClass}
-              aria-label="Document title"
+              aria-label="Note title"
               value={draft.title}
               onChange={(e) => edit({ ...draft, title: e.target.value })}
             />
             <textarea
               autoFocus
               className={inputClass + ' min-h-28 h-[37dvh] leading-6'}
-              aria-label="Document text"
+              aria-label="Note text"
               value={draft.body}
               onChange={(e) => edit({ ...draft, body: e.target.value })}
             />

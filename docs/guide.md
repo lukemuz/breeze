@@ -44,11 +44,11 @@ Breeze can use Claude Code, Codex and Antigravity if they are installed on the c
 
 An agent keeps its own tools, instructions, sign-in and usage limits. Breeze adds your notes, chats, artifacts, web search and connected services. In a project, Claude Code also loads your own settings, hooks, skills and MCP servers, as it does in a terminal. Read [Anthropic's terms for running Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before distributing it with a product.
 
-Outside a project, agents can only look. Claude Code and Codex are limited to your linked folders.
+Until a chat [works in a folder](#work-on-files), agents can only look. Claude Code and Codex are limited to your linked folders.
 
 ## Folders
 
-Start with **New chat** for a quick question. Try **Plan**, **Decide** or **Surprise me** for an editable prompt. Inside a folder, try **Catch me up** or **Find a decision**. **Keep together** files that conversation and the documents it created in a new or existing folder. You can also use **+** beside **Library**.
+Start with **New chat** for a quick question, or press **Ctrl+Shift+O** (**⌘+Shift+O** on a Mac). It starts in the folder on screen, if there is one. Choose **×** beside the folder's name to start without it. You never have to pick a folder first, because a chat can [pick one up](#work-on-files) when it needs to. Try **Plan**, **Decide** or **Surprise me** for an editable prompt. Inside a folder, try **Catch me up** or **Find a decision**. **Keep together** files that conversation and the notes it created in a new or existing folder. You can also use **+** beside **Library**.
 
 | Desktop | Phone |
 | --- | --- |
@@ -56,21 +56,27 @@ Start with **New chat** for a quick question. Try **Plan**, **Decide** or **Surp
 
 These screenshots show the same trip on two screens with different drafts. Both use a test model.
 
-- **New folder** keeps Markdown documents in Breeze. Choose a color now or change it later in **Folder options → Name and color**. Choose **New document** or have the model create one. Open it, edit directly or use the same message box to request a change. **History** shows earlier text. **Undo** returns to the previous edit.
+- **New folder** keeps Markdown notes in Breeze. Choose a color now or change it later in **Folder options → Name and color**. Choose **New note** or have the model create one. Open it, edit directly or use the same message box to request a change. **History** shows earlier text. **Undo** returns to the previous edit.
 - **Add existing folder** in the sidebar or Library links a directory on this computer, such as `~/Projects`. Files stay in place, and paired devices can browse them. Open a file to ask about it. It goes with your next message, and the line above the message box says so. For a tracked file in a Git repository, **Git diff** compares it to HEAD. **Unlink directory** leaves the originals alone.
-- **Work here** beside a subdirectory opens a project with its own chats and documents. Use **Folder options → Close project** to hide it, and **Work here** again to return.
-- **Open in file manager** in Breeze Desktop opens the Markdown notes directory from Library or the selected folder on disk. In a linked folder, **Show notes on disk** opens the separate folder for Breeze documents.
-- **Add context** keeps a decision or preference with that folder. Give it a descriptive title. You can edit it like any other document. Use **Context** or **Using** above the composer to see the live material and start a fresh chat here. Uploaded files are snapshots.
-- **Continue** on a paired phone takes you to the last desktop chat or document. Your phone keeps its own draft. Return inserts a line break on a touch keyboard. Tap the arrow to send.
+- **Work here** beside a subdirectory opens a project with its own chats and notes. Use **Folder options → Close project** to hide it, and **Work here** again to return.
+- **Open in file manager** in Breeze Desktop opens the Markdown notes directory from Library or the selected folder on disk. In a linked folder, **Show notes on disk** opens the separate folder for Breeze notes.
+- **Add context** keeps a decision or preference with that folder. Give it a descriptive title. You can edit it like any other note. Use **Context** or **Using** above the composer to see the live material and start a fresh chat here. Uploaded files are snapshots.
+- **Continue** on a paired phone takes you to the last desktop chat or note. Your phone keeps its own draft. Return inserts a line break on a touch keyboard. Tap the arrow to send.
 
 ### Work on files
 
-Chats in a linked folder can read, search and edit its files and run commands, with any model. Choose how much to be asked above the message box:
+Any chat can work on files in the folders you linked, with any model. Just ask, such as “are the tests passing in website?”. The first time, Breeze asks **Work in website?** and then goes on in the same chat. It can move to another folder the same way. A chat you start in a linked folder works there from the beginning.
+
+The folder it works in is above the message box. **×** ends that, and Breeze has to ask again. Reading linked folders needs no question, except for files that may hold passwords.
+
+Choose how much to be asked beside the folder's name, even while it works. This belongs to one folder and does not follow the chat to the next:
 
 | Setting | What happens |
 | --- | --- |
-| **Ask me first** | Breeze shows each edit as a diff, and each command, before it happens. **Always in this chat** stops asking about that one thing. Antigravity edits files in the project without asking, so this reads **Ask before commands** for it. Agents also skip questions about what you already allowed in their own settings. |
-| **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. A paired phone can't turn this on. |
+| **Ask me first** | Breeze shows each edit as a diff, and each command, before it happens. **Always in this chat** stops asking about that one thing, also after you switch models. Antigravity edits files in the project without asking, so this reads **Ask before commands** for it. Agents also skip questions about what you already allowed in their own settings. |
+| **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. You can also choose this when Breeze asks. A paired phone can turn it off, but not on. |
+
+New chats and tasks start with what you chose on the folder's page, and so does a chat that picks the folder up. Projects inside a folder follow that folder until you choose something else there. A chat that already started keeps its own setting.
 
 - **Sandbox:** on Linux with `bubblewrap` installed, commands from models without their own tools can change only the project, have no network and can't see the rest of your home folder. Breeze always asks before running one outside the sandbox, such as `git commit`. Without a sandbox, it asks about every command.
 - **Steps:** open the steps above an answer to see each diff and command output.
@@ -82,7 +88,7 @@ Chats in a linked folder can read, search and edit its files and run commands, w
 - **Add something while Breeze works.** Just send it. Breeze reads it after the current step, and Antigravity after its reply. **Take back** returns it to the message box until then. After **Stop**, unread messages wait for you to send them.
 - Type `/` at the start of the composer to see Breeze commands. Use the arrow keys and Enter or click a command. Escape dismisses the list. Try `/model`, `/new`, `/library`, `/search`, `/today`, `/settings`, `/notes` or `/attach`.
 - In the chat’s **…** menu, **Archive** keeps the conversation for later. **Delete chat** permanently removes its messages, alternate versions, attachments and scheduled checks from Breeze after confirmation. To delete an archived chat, open it under **Archived chats**. Saved notes, memory and artifacts remain. External services and installed agents may retain their own history.
-- **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and document titles and searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
+- **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and note titles and searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
 - **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: images up to 4 MB, PDFs up to 6 MB (these need `pdftotext`) and text files.
 - **Attach a note:** also under **+**. Breeze reads its current text with every message until you remove it.
 - **Speak:** choose the microphone or press **Alt+V**. This uses your browser's speech recognition, or a server of your own set in **Settings → Voice input**.
@@ -107,6 +113,7 @@ Ask in any chat, in your own words. Breeze decides when to look again from what 
 
 - **You start it.** If you didn't ask, Breeze has to ask you first.
 - **You can see it.** The bar at the top shows what it is doing, when it looks next and what recent checks found. **Library → Ongoing** lists every chat that keeps going.
+- **It goes on where it started.** A check on a project works in that folder with the permissions you gave the chat there. If a command it needs is not allowed yet, it asks you each time. **Always in this chat** ends that.
 - **You can end it.** Use **Check now**, **Pause** or **Stop**, or say so. Archiving the chat also stops it.
 - **It notices when you lose interest.** After five updates you haven't opened, over at least three days, it pauses and asks.
 
@@ -116,7 +123,7 @@ Each check uses your model's allowance. A chat checks at most every five minutes
 
 ### Background tasks
 
-For longer work, such as research or a change in a project, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. **Library → Ongoing** lists them.
+For longer work, such as research, or several changes at once, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. **Library → Ongoing** lists them.
 
 When several tasks may change the same Git project, each works in a separate copy, which starts from your files as they are. Edits there don't ask first, because nothing reaches the project until you open the task, look at the changed files and choose **Bring into the project**. That commits nothing. If the project changed the same lines meanwhile, **Combine both** lets the task sort it out, and you review it again.
 
@@ -128,7 +135,7 @@ You hear about approvals, news in a chat and answers that took a while, but not 
 
 ## What Breeze remembers
 
-Everything Breeze remembers is a note: decisions, lists, plans, tasks and **About me**. Ask Breeze to save something, or press **Ctrl+Shift+Y** (**⌘+Shift+Y**) anywhere to write a quick note. Each note says when chats can use it:
+Everything Breeze remembers is a note: decisions, lists, plans, tasks and **About me**. Ask Breeze to save something, or press **Ctrl+Shift+Y** (**⌘+Shift+Y**) anywhere to write a quick note. Find them under **Notes** in the sidebar, or start from **Library**, which lists **About me** and the latest ones first. **Back to chat**, or your browser's Back, returns to the chat you came from. Each note says when chats can use it:
 
 | Setting | What it means |
 | --- | --- |

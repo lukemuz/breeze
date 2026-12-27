@@ -32,7 +32,7 @@ const (
 )
 
 const taskPrompt = `
-start_task gives a longer piece of work to another chat that runs in the background, such as substantial research, a change in a linked folder, or one of several independent parts. Write a complete brief, because it sees nothing of this conversation: the goal, what matters, constraints and what to report. Leave out secrets and anything it does not need. Its report arrives here by itself. Say briefly what you started and do not do the same work here. A started task is not a finished one. To act on the result without waiting for the user, also call follow_up, and you wake when the report arrives. Answer short questions and quick lookups here.
+start_task gives a longer piece of work to another chat that runs in the background, such as substantial research, or one of several independent parts. Work the user wants done now, also in a linked folder, belongs in this chat. Write a complete brief, because it sees nothing of this conversation: the goal, what matters, constraints and what to report. Leave out secrets and anything it does not need. Its report arrives here by itself. Say briefly what you started and do not do the same work here. A started task is not a finished one. To act on the result without waiting for the user, also call follow_up, and you wake when the report arrives. Answer short questions and quick lookups here.
 `
 
 var taskReceipt = regexp.MustCompile(`^Started task (chat-[A-Za-z0-9_-]+)\.`)
@@ -47,7 +47,7 @@ func startedTask(tool, output string) string {
 	return ""
 }
 
-func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.ToolBinding {
+func (e *Engine) taskBinding(session string, cfg config.Settings) luft.ToolBinding {
 	type input struct {
 		Title  string `json:"title"`
 		Brief  string `json:"brief"`
@@ -65,7 +65,7 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 		for i, f := range places {
 			keys[i] = f.key
 		}
-		fields = append(fields, luft.String("folder", "The linked folder to work in. Leave out for work without files, and in a chat that works in a folder itself.", luft.Enum(keys...)))
+		fields = append(fields, luft.String("folder", "The linked folder to work in. Leave out for the one this chat works in, if any.", luft.Enum(keys...)))
 		fields = append(fields, luft.Boolean("copy", "Work in a separate copy of the project (Git only). Use it whenever two tasks may change the same project at once, or when this chat goes on changing it. The user reviews the result and brings it into the project."))
 	}
 	var others []any
@@ -83,14 +83,11 @@ func (e *Engine) taskBinding(session, folder string, cfg config.Settings) luft.T
 			if title == "" || brief == "" {
 				return "", errors.New("give the task a title and a brief")
 			}
-			where := folder
+			where := cmp.Or(e.place(session), e.scope(session))
 			if in.Folder != "" {
 				at := slices.IndexFunc(places, func(f linkedFolder) bool { return f.key == in.Folder })
 				if at < 0 {
 					return "", errors.New("choose one of the linked folders")
-				}
-				if folder != "" && places[at].folder != folder {
-					return "", errors.New("tasks from this chat work in its own folder. Leave out folder")
 				}
 				where = places[at].folder
 			}
@@ -143,8 +140,11 @@ func (e *Engine) startTask(ctx context.Context, parent, folder, title, brief str
 	}
 	if err := e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
 		c.Task, c.Model = &chats.Task{Parent: from.ID, Running: true}, model
-		// Not asking applies to one folder. It does not follow into another.
-		c.Auto = from.Auto && from.Folder == folder
+		// In a folder where this chat may work, it asks when this chat does.
+		// Another one has its own setting.
+		if _, ok := from.Places[folder]; ok || from.Folder == folder {
+			c.Auto = accessIn(from, folder).Auto
+		}
 		return nil
 	}); err != nil {
 		return "", err

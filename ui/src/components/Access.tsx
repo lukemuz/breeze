@@ -1,4 +1,4 @@
-import { FolderGit2 } from 'lucide-react';
+import { FolderGit2, X } from 'lucide-react';
 import { permissionLabel } from '../lib/chat';
 import { errorMessage } from '../lib/format';
 import { isAgent } from '../lib/models';
@@ -6,8 +6,14 @@ import { useWorkspace } from '../lib/workspace';
 import { Changes } from './Changes';
 import { Menu } from './Menu';
 
-/** Whether this chat asks before it changes files or runs commands in its folder. */
-export function Access({ folder, provider, disabled }: { folder: string; provider?: string; disabled: boolean }) {
+/** The folder this chat works in now, and whether it asks before it changes files or runs commands there. */
+export function Access({ folder, pickedUp, provider, disabled }: {
+  folder: string;
+  /** The chat went there itself, so the user can end that. */
+  pickedUp: boolean;
+  provider?: string;
+  disabled: boolean;
+}) {
   const w = useWorkspace();
   const session = w.state?.session_id ?? '';
   const auto = !!w.state?.chat_auto;
@@ -26,7 +32,21 @@ export function Access({ folder, provider, disabled }: { folder: string; provide
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2 pl-2 text-xs text-dim">
       <FolderGit2 size={14} className="shrink-0 text-faint" />
-      <span className="truncate">{w.folderTitle(folder)}</span>
+      <span className="truncate" aria-label="Works in">
+        {w.folderTitle(folder)}
+      </span>
+      {pickedUp && (
+        <button
+          type="button"
+          aria-label={'Stop working in ' + w.folderTitle(folder)}
+          title={'Stop working in ' + w.folderTitle(folder)}
+          className="-ml-1.5 shrink-0 rounded-lg p-1.5 text-faint hover:bg-hover hover:text-ink disabled:opacity-40"
+          disabled={disabled || w.state?.chat_busy}
+          onClick={() => void attempt(w.client.leaveFolder(session))}
+        >
+          <X size={13} />
+        </button>
+      )}
       {allowed.length > 0 && !auto && (
         <Menu
           label="Always allowed in this chat"
@@ -55,7 +75,7 @@ export function Access({ folder, provider, disabled }: { folder: string; provide
           Approve for me
         </option>
       </select>
-      {session && <Changes key={session} folder={folder} session={session} />}
+      {session && <Changes key={session + ':' + folder} folder={folder} session={session} />}
     </div>
   );
 }

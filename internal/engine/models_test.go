@@ -284,7 +284,7 @@ func TestLongChatsAreCondensedOnce(t *testing.T) {
 	}
 	last := p.seen[len(p.seen)-1].Messages
 	first := luft.TextContent(last[0])
-	if !strings.HasPrefix(first, condensedMark) || !strings.Contains(first, "message ") || last[0].Role != luft.RoleUser {
+	if !strings.Contains(first, condensedMark) || !strings.Contains(first, "message ") || last[0].Role != luft.RoleUser {
 		t.Fatalf("missing condensed context %.200s", first)
 	}
 	if n, _ := countTokens(last); n > 11_808 {
@@ -294,7 +294,7 @@ func TestLongChatsAreCondensedOnce(t *testing.T) {
 	if _, err := e.SendMessage(ctx, MainSession, "short"); err != nil {
 		t.Fatal(err)
 	}
-	if condensing() != 1 || !strings.HasPrefix(luft.TextContent(p.seen[len(p.seen)-1].Messages[0]), condensedMark) {
+	if condensing() != 1 || !strings.Contains(luft.TextContent(p.seen[len(p.seen)-1].Messages[0]), condensedMark) {
 		t.Fatalf("condensed %d times", condensing())
 	}
 	// Nothing is lost or altered in the conversation the user sees.

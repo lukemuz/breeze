@@ -21,6 +21,12 @@ export function inChat(note: Pick<Note, 'access'>) {
   return note.access === 'general' || note.access === 'always';
 }
 
+/** About me, then the latest of the other notes. The server lists the latest first. */
+export function topNotes(notes: Note[], about: string | undefined, count: number, where?: string): Note[] {
+  const others = notes.filter((n) => n.id !== about && (where === undefined || n.project === where));
+  return [...notes.filter((n) => n.id === about), ...others.slice(0, count)];
+}
+
 /** Leaves out background tasks. The chat that started one links to it. */
 export function ownChats(threads: ChatThread[], active: string): ChatThread[] {
   return threads.filter((t) => !t.parent || t.id === active || t.asking || !threads.some((p) => p.id === t.parent));

@@ -16,7 +16,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { ApprovalItem, AttachmentInput, ChatMessage, ModelChoice, NoteRef } from '../lib/api';
+import type { ApprovalItem, AttachmentInput, ChatMessage, Lasting, ModelChoice, NoteRef } from '../lib/api';
 import { Access } from '../components/Access';
 import { ApprovalCard } from '../components/Cards';
 import { Steps } from '../components/Steps';
@@ -172,11 +172,13 @@ export function ChatView({
   onSendWaiting,
   onTakeBack,
   folder,
+  composerRef,
   ready,
   workView,
   hasTarget,
   alongside,
-  linked,
+  place,
+  pickedUp,
   contextBar,
   drafts,
   busy,
@@ -198,6 +200,7 @@ export function ChatView({
   onResolveApproval,
   onOpenToday,
   onNewChat,
+  onUnfile,
   onLibrary,
 }: {
   messages: ChatMessage[];
@@ -206,12 +209,15 @@ export function ChatView({
   onSendWaiting: () => void;
   onTakeBack: (message: ChatMessage) => void;
   folder: string;
+  composerRef: React.RefObject<HTMLTextAreaElement | null>;
   ready: boolean;
   workView?: React.ReactNode;
   hasTarget: boolean;
   alongside: boolean;
-  /** Its folder is linked to a directory, so the model can work on files. */
-  linked: boolean;
+  /** The linked folder it works in now, where the model can change files. */
+  place: string;
+  /** It went there from the chat, and is not kept there. */
+  pickedUp: boolean;
   contextBar: React.ReactNode;
   drafts: ReturnType<typeof useDraft>;
   busy: boolean;
@@ -232,9 +238,11 @@ export function ChatView({
   switching: boolean;
   onModel: (model?: ModelChoice) => void;
   onStop: () => void;
-  onResolveApproval: (id: string, approved: boolean, edit?: string, always?: boolean) => void;
+  onResolveApproval: (id: string, approved: boolean, edit?: string, lasting?: Lasting) => void;
   onOpenToday: () => void;
   onNewChat: () => void;
+  /** Takes this chat out of its folder while it is still empty. */
+  onUnfile: () => void;
   onLibrary: () => void;
 }) {
   const w = useWorkspace();
@@ -249,7 +257,6 @@ export function ChatView({
     (agent && !available.some((w) => w.id === provider)) ||
     (usingPlan && (!w.state?.chatgpt?.active || !model?.model)) ||
     (provider === 'openrouter' && !w.state?.settings.has_openrouter_api_key);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const setComposer = (text: string) => drafts.update({ text });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pickingNotes, setPickingNotes] = useState(false);
@@ -283,9 +290,9 @@ export function ChatView({
   };
   const commands: SlashCommand[] = [
     { name: '/model', label: 'Switch model', run: () => setPickingModel(true) },
-    { name: '/new', label: 'New chat' + (folder ? ' in this project' : ''), run: onNewChat },
-    { name: '/library', label: 'Browse folders and documents', run: onLibrary },
-    { name: '/search', label: 'Find a chat or document', run: () => { window.location.hash = 'search'; } },
+    { name: '/new', label: 'New chat' + (folder ? ' in this folder' : ''), run: onNewChat },
+    { name: '/library', label: 'Browse folders and notes', run: onLibrary },
+    { name: '/search', label: 'Find a chat or note', run: () => { window.location.hash = 'search'; } },
     { name: '/today', label: 'Open Today', run: onOpenToday },
     { name: '/settings', label: 'Open Settings', run: w.settings },
     { name: '/notes', label: 'Attach notes', run: () => setPickingNotes(true) },
@@ -372,7 +379,22 @@ export function ChatView({
                 {empty && (
                   <div className="welcome text-center">
                     <PaperPlane />
-                    <h1 className="display-title text-balance text-strong">{folder ? w.folderTitle(folder) : 'What’s on your mind?'}</h1>
+                    <h1 className="display-title text-balance text-strong">What’s on your mind?</h1>
+                    {folder && (
+                      <div className="mt-3 flex items-center justify-center gap-1 text-sm text-dim">
+                        <span aria-label="Folder for this chat">In {w.folderTitle(folder)}</span>
+                        <button
+                          type="button"
+                          aria-label={'Keep this chat out of ' + w.folderTitle(folder)}
+                          title="Start without a folder"
+                          className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-faint hover:bg-hover hover:text-ink sm:min-h-8 sm:min-w-8"
+                          disabled={busy || !ready}
+                          onClick={onUnfile}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    )}
                     {unconfigured ? (
                       <button type="button" className="mt-3 text-sm font-medium text-accent" onClick={w.settings}>
                         Choose a model to start chatting →
@@ -505,10 +527,10 @@ export function ChatView({
                 </button>
               </p>
             )}
-            {(!welcome || linked) && (
+            {(!welcome || place) && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {linked && !unconfigured && <Access folder={folder} provider={provider} disabled={busy || !ready} />}
-                {!welcome && <div className={'min-w-0 ' + (linked ? '' : 'flex-1')}>{contextBar}</div>}
+                {place && !unconfigured && <Access folder={place} pickedUp={pickedUp} provider={provider} disabled={!ready} />}
+                {!welcome && <div className={'min-w-0 ' + (place ? '' : 'flex-1')}>{contextBar}</div>}
               </div>
             )}
             <AttachedNotes notes={notes} onChange={onNotes} />

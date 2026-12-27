@@ -65,6 +65,7 @@ func (e *Engine) SaveFolder(p projects.Project, desktop bool) (projects.Project,
 	if err == nil {
 		if previous.Root != "" && saved.Root == "" {
 			e.stopUnlinked()
+			e.forgetUnlinked(context.Background())
 		}
 		e.Changed()
 	}
@@ -73,10 +74,8 @@ func (e *Engine) SaveFolder(p projects.Project, desktop bool) (projects.Project,
 
 // File a quick conversation and the documents it created, never notes the
 // user merely referenced. A retry can finish after a partial disk failure.
+// Until its first message, a chat can also change folders or leave them.
 func (e *Engine) FileChat(ctx context.Context, session, folder string) error {
-	if folder == "" {
-		return errLibrary
-	}
 	if err := e.checkFolder(folder); err != nil {
 		return err
 	}
@@ -92,7 +91,8 @@ func (e *Engine) FileChat(ctx context.Context, session, folder string) error {
 	if c.Follow != nil {
 		return errors.New("stop the scheduled check before filing this chat")
 	}
-	if c.Folder != "" && c.Folder != folder {
+	started := c.Head != "" || c.Task != nil
+	if started && (folder == "" || c.Folder != "" && c.Folder != folder) {
 		return errors.New("start a fresh chat in the other folder")
 	}
 	path, err := e.Chats.Messages(ctx, c.Head)
@@ -123,7 +123,51 @@ func (e *Engine) FileChat(ctx context.Context, session, folder string) error {
 		}
 	}
 	e.NotesChanged()
-	return e.changeChat(ctx, c.ID, func(chat *chats.Chat) error { chat.Folder = folder; return nil })
+	auto := e.folderAuto(folder)
+	return e.changeChat(ctx, c.ID, func(chat *chats.Chat) error {
+		// Not asking applies to one folder. It does not follow into another.
+		if chat.Folder == folder {
+			return nil
+		}
+		chat.Folder, chat.Auto = folder, auto
+		if a, ok := chat.Places[folder]; ok {
+			// It already worked there, so what was allowed stays allowed.
+			chat.Auto, chat.Allowed = a.Auto, append(services(chat.Allowed), a.Allowed...)
+			dropPlace(chat, folder)
+		}
+		return nil
+	})
+}
+
+// folderAuto reports whether new chats in a folder work without asking.
+func (e *Engine) folderAuto(folder string) bool {
+	p, err := e.Projects.Get(folder)
+	return err == nil && p.Auto != nil && *p.Auto
+}
+
+// SetFolderAuto chooses that for a linked folder and the projects inside it.
+// Chats that already started keep their own setting.
+func (e *Engine) SetFolderAuto(ctx context.Context, folder string, auto bool) error {
+	list, err := e.Chats.List(ctx, false)
+	if err != nil {
+		return err
+	}
+	was := map[string]bool{}
+	for _, c := range list {
+		was[c.Folder] = e.folderAuto(c.Folder)
+	}
+	if err := e.Projects.SetAuto(folder, auto); err != nil {
+		return err
+	}
+	for _, c := range list {
+		if now := e.folderAuto(c.Folder); c.Head == "" && c.Task == nil && now != was[c.Folder] {
+			if err := e.SetAuto(ctx, c.ID, now); err != nil {
+				return err
+			}
+		}
+	}
+	e.Changed()
+	return nil
 }
 
 var errRoot = errors.New("choose an existing directory outside Breeze’s private storage")

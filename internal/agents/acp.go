@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 )
 
 type acpTool struct {
@@ -104,7 +105,14 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 		said.Reset()
 	}
 	tools := map[string]acpTool{}
+	now := rules{t: t, auto: t.Auto()}
+	busy := func() bool { return len(tools) > 0 || said.Len() > 0 }
 	prompting := false
+	started := struct{ SessionID string }{t.Resume}
+	cancel := func() error {
+		now.stopping = true
+		return c.send(c.message(object{"method": "session/cancel", "params": object{"sessionId": started.SessionID}}))
+	}
 	c.handle = func(m rpc) error {
 		var e struct {
 			Update struct {
@@ -143,6 +151,11 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 				var wrapped struct{ Update json.RawMessage }
 				_ = json.Unmarshal(m.Params, &wrapped)
 				call := merge(wrapped.Update)
+				ended := call.Status == "completed" || call.Status == "failed"
+				if ended {
+					delete(tools, call.ID)
+					now.idle = time.Now()
+				}
 				if t.own(call) {
 					return nil // Breeze records its own tools.
 				}
@@ -150,8 +163,7 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 					flush()
 					t.Doing(call.step())
 				}
-				if call.Status == "completed" || call.Status == "failed" {
-					delete(tools, call.ID)
+				if ended && (!now.stopping || call.Status != "failed") {
 					t.Did(call.step())
 				}
 			}
@@ -166,9 +178,17 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 					deny = o.OptionID
 				}
 			}
+			own := t.own(call)
+			if !own && now.loosened() {
+				if err := cancel(); err != nil {
+					return err
+				}
+			}
 			choice := deny
-			if allow != "" {
-				ok, err := t.own(call), error(nil)
+			if now.stopping {
+				choice = ""
+			} else if allow != "" {
+				ok, err := own, error(nil)
 				if !ok {
 					ok, err = t.Approve(c.ctx, call.step())
 				}
@@ -215,19 +235,24 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 	if t.Resume != "" {
 		method, params["sessionId"] = "session/resume", t.Resume
 	}
-	started := struct{ SessionID string }{t.Resume}
 	if err := c.call(method, params, &started); err != nil {
 		return "", a.failed(err.Error())
 	}
 	session := started.SessionID
-	mode := "default"
-	if !t.Write {
-		mode = "plan"
-	} else if t.Auto {
-		mode = "auto"
+	setMode := func() error {
+		mode := "default"
+		if !t.Write {
+			mode = "plan"
+		} else if now.auto {
+			mode = "auto"
+		}
+		if err := c.call("session/set_mode", object{"sessionId": session, "modeId": mode}, nil); err != nil {
+			return a.failed("could not select its " + mode + " mode")
+		}
+		return nil
 	}
-	if err := c.call("session/set_mode", object{"sessionId": session, "modeId": mode}, nil); err != nil {
-		return "", a.failed("could not select its " + mode + " mode")
+	if err := setMode(); err != nil {
+		return "", err
 	}
 	if t.Model != "" {
 		if err := c.call("session/set_model", object{"sessionId": session, "modelId": t.Model}, nil); err != nil {
@@ -240,8 +265,25 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 	}
 	prompting = true
 	var end struct{ StopReason string }
-	if err := c.call("session/prompt", object{"sessionId": session, "prompt": prompt}, &end); err != nil {
-		return "", a.failed(err.Error())
+	for {
+		if err := c.during("session/prompt", object{"sessionId": session, "prompt": prompt}, &end, func() <-chan struct{} { return now.wake(busy()) }, func() error {
+			if now.stop(busy()) {
+				return cancel()
+			}
+			return nil
+		}); err != nil {
+			return "", a.failed(err.Error())
+		}
+		if !now.stopping || end.StopReason != "cancelled" {
+			break
+		}
+		flush()
+		clear(tools)
+		now.again()
+		if err := setMode(); err != nil {
+			return "", err
+		}
+		prompt = []object{{"type": "text", "text": goOn}}
 	}
 	if end.StopReason != "end_turn" {
 		return "", a.failed("stopped early (" + end.StopReason + ")")

@@ -27,7 +27,10 @@ export interface Preview {
 }
 export interface ChatThread {
   head: string;
+  /** Where it is kept. */
   folder?: string;
+  /** The linked folder it picked up to work in, if that is not its own. */
+  place?: string;
   id: string;
   title: string;
   preview?: string;
@@ -193,11 +196,16 @@ export interface ChatArchive {
   created_at: string;
 }
 
+/** What a yes also covers: this tool, or all work in the folder, for the rest of the chat. */
+export type Lasting = 'always' | 'auto';
+
 export interface ApprovalItem {
   editor?: 'prompt' | 'json' | 'note';
   edited?: boolean;
   /** The user may allow this tool for the rest of the chat. */
   can_always?: boolean;
+  /** The user may stop the questions about work in this chat's folder. */
+  can_auto?: boolean;
   id: string;
   tool: string;
   title: string;
@@ -225,6 +233,8 @@ export interface Project {
   root?: string;
   pinned?: boolean;
   linked?: boolean;
+  /** New chats here start with Approve for me. */
+  auto?: boolean;
   id: string;
   name: string;
   title: string;
@@ -559,6 +569,10 @@ export class BreezeClient {
   fileChat(session: string, folder: string): Promise<unknown> {
     return this.post('/api/chat/folder', { session, folder });
   }
+  /** Ends a chat's work in a folder it picked up. */
+  leaveFolder(session_id: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/leave', { session_id });
+  }
   preview(folder: string, path: string, diff = false): Promise<Preview> {
     return this.request('/api/folder/preview?' + new URLSearchParams({ folder, path, diff: String(diff) }));
   }
@@ -653,8 +667,8 @@ export class BreezeClient {
   }
 
   // Today
-  resolveApproval(id: string, approved: boolean, edit?: string, always?: boolean): Promise<{ ok: boolean }> {
-    return this.post(`/api/approvals/${encodeURIComponent(id)}`, { approved, edit, always });
+  resolveApproval(id: string, approved: boolean, edit?: string, lasting?: Lasting): Promise<{ ok: boolean }> {
+    return this.post(`/api/approvals/${encodeURIComponent(id)}`, { approved, edit, always: lasting === 'always', auto: lasting === 'auto' });
   }
   dismissInbox(id: string): Promise<{ ok: boolean }> {
     return this.post(`/api/inbox/${encodeURIComponent(id)}/dismiss`);
@@ -674,6 +688,9 @@ export class BreezeClient {
   }
   projects(): Promise<Project[]> {
     return this.request('/api/projects');
+  }
+  setFolderAuto(folder: string, auto: boolean): Promise<{ ok: boolean }> {
+    return this.post('/api/projects/access', { folder, auto });
   }
   saveProject(p: Partial<Project>): Promise<Project> {
     return this.post('/api/projects', p);
