@@ -80,7 +80,7 @@ Choose how much to be asked beside the folder's name, even while it works. This 
 | Setting | What happens |
 | --- | --- |
 | **Ask me first** | Breeze shows each edit as a diff, and each command, before it happens. **Always in this chat** stops asking about that one thing, also after you switch models. Antigravity edits files in the project without asking, so this reads **Ask before commands** for it. Agents also skip questions about what you already allowed in their own settings. |
-| **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. You can also choose this when Breeze asks. A paired phone can turn it off, but not on. |
+| **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. You can also choose this when Breeze asks, on your computer or a paired phone. |
 
 New chats and tasks start with what you chose on the folder's page, and so does a chat that picks the folder up. Projects inside a folder follow that folder until you choose something else there. A chat that already started keeps its own setting.
 

@@ -50,8 +50,7 @@ export function Access({ folder, provider, disabled, bare, onOpenChanges }: {
           disabled={disabled}
           items={[
             { label: provider === 'agy' ? 'Ask before commands' : 'Ask me first', icon: auto ? undefined : Check, onSelect: () => setAuto(false) },
-            // A phone can take this permission away, but not give it.
-            { label: 'Approve for me', icon: auto ? Check : undefined, disabled: !!w.state?.device && !auto, onSelect: () => setAuto(true) },
+            { label: 'Approve for me', icon: auto ? Check : undefined, onSelect: () => setAuto(true) },
             ...(auto ? [] : allowed.map((a) => ({ label: 'Ask again: ' + a.label, onSelect: () => void attempt(w.client.askAgain(session, a.id)) }))),
           ]}
         >
@@ -87,10 +86,7 @@ export function Access({ folder, provider, disabled, bare, onOpenChanges }: {
       >
         {/* Antigravity edits files in its project without asking. */}
         <option value="ask">{provider === 'agy' ? 'Ask before commands' : 'Ask me first'}</option>
-        {/* A phone can take this permission away, but not give it. */}
-        <option value="auto" disabled={!!w.state?.device && !auto}>
-          Approve for me
-        </option>
+        <option value="auto">Approve for me</option>
       </select>
       {session && <Changes key={session + ':' + folder} folder={folder} session={session} onOpen={onOpenChanges} />}
     </div>

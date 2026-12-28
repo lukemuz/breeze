@@ -383,14 +383,17 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await click(computer, 'Add existing folder');
     await click(computer, 'Sample');
     await click(computer, 'Add to Library');
-    // A phone can end the permission to work without asking, not give it.
+    // A phone can end the permission to work without asking, and give it.
     const start = (p) => p.getByLabel('New chats and tasks start with');
     await start(computer).selectOption('auto');
     await click(phone, 'Show chats');
     await click(phone, 'Sample');
     await phone.waitForFunction(() => document.querySelector('main option[value="auto"]')?.selected);
     await start(phone).selectOption('ask');
-    await phone.waitForFunction(() => document.querySelector('main option[value="auto"]').disabled);
+    await computer.waitForFunction(() => document.querySelector('main option[value="ask"]').selected);
+    await start(phone).selectOption('auto');
+    await computer.waitForFunction(() => document.querySelector('main option[value="auto"]').selected);
+    await start(phone).selectOption('ask');
     await computer.waitForFunction(() => document.querySelector('main option[value="ask"]').selected);
     await click(phone, 'Back to chat');
     await click(computer, 'brief.md');
@@ -422,14 +425,15 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await send(phone, 'Shorten the brief in Sample');
     await phone.getByText('Work in Sample?').waitFor();
     await phone.getByText('Shorten the brief', { exact: false }).last().waitFor();
-    assert.equal(await phone.getByRole('button', { name: 'Approve for me' }).count(), 0, 'a phone cannot give that');
+    await button(phone, 'Approve for me').waitFor();
     if (process.env.BREEZE_TEST_SCREENSHOTS)
       await phone.screenshot({ path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'pick-up-phone.png'), scale: 'css', animations: 'disabled' });
     await click(phone, 'Allow');
     await phone.getByText('Change brief.md').waitFor();
     assert.equal(await fs.readFile(sample, 'utf8'), 'Second version');
-    await click(phone, 'Allow');
+    await click(phone, 'Approve for me');
     await button(phone, 'Change folder. Now in Sample').waitFor();
+    await phone.waitForFunction(() => document.querySelector('[aria-label="Permission to change files and run commands"]')?.value === 'auto');
     await phone.getByText('I have the updated itinerary.').filter({ visible: true }).first().waitFor();
     assert.equal(await fs.readFile(sample, 'utf8'), 'Third version');
     if (process.env.BREEZE_TEST_SCREENSHOTS)

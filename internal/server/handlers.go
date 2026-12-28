@@ -93,12 +93,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		views = append(views, artifactView{art, folder})
 	}
 	services, servers, problem := s.engine.Connections.Snapshot()
-	decisions := s.engine.Approvals.ListAll()
-	if device(r).ID != "" {
-		for i := range decisions {
-			decisions[i].CanAlways, decisions[i].CanAuto = false, false
-		}
-	}
 	var libraryPath string
 	if s.desktop != nil && device(r).ID == "" && s.desktop.Local(r) {
 		libraryPath, _ = s.engine.FolderPath("", false)
@@ -124,7 +118,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		LiveDraft:     draft,
 		LiveActivity:  activity,
 		LiveOutput:    s.engine.LiveOutput(sessionID),
-		Approvals:     decisions,
+		Approvals:     s.engine.Approvals.ListAll(),
 		PendingCount:  len(s.engine.Approvals.ListPending()),
 		Inbox:         s.engine.Inbox.Active(),
 		Agents:        agents.Installed(),
@@ -449,10 +443,6 @@ func (s *Server) handleApprovalAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if (req.Always || req.Auto) && device(r).ID != "" {
-		writeError(w, 403, "Approve this action once or use the desktop to change permissions.")
-		return
-	}
 	if req.Approved == nil {
 		writeError(w, 400, "approval decision required")
 		return
@@ -486,10 +476,6 @@ func (s *Server) handleChatAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if req.Auto && device(r).ID != "" {
-		writeError(w, http.StatusForbidden, "turn this on at the computer that runs Breeze")
 		return
 	}
 	turnError(w, s.engine.SetAuto(r.Context(), req.SessionID, req.Auto), http.StatusOK)

@@ -79,7 +79,7 @@ Breeze installs from the browser on an iPhone (iOS 16.4 or newer) or Android pho
 
 Turn off Wi-Fi and try a conversation before you leave. If the host becomes unreachable, Breeze keeps the text of an unsent draft on that device. Reattach files after a reload. Breeze checks delivery if a connection drops during Send. It never sends a late draft on its own.
 
-Each paired phone has a separate credential. You can sign it out under **Settings → Connect a phone** even if notifications are off. Pair only devices you trust with your chats, files and approvals. Use the desktop for server settings and linking directories.
+Each paired phone has a separate credential. You can sign it out under **Settings → Connect a phone** even if notifications are off. A paired phone can approve work and turn on **Approve for me**, just like the computer, so pair only devices you trust with your chats, files and approvals. Use the desktop for server settings and linking directories.
 
 Using your own HTTPS proxy instead? Enter its address under **Settings → Connect a phone → Use a different address**. If the proxy rewrites the Host header, start `breezed` with `-allow-origin https://<address>`. Breeze ignores `X-Forwarded-Host` for origin checks.
 

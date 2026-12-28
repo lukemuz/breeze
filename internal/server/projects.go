@@ -124,10 +124,6 @@ func (s *Server) handleFolderAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "choose a folder")
 		return
 	}
-	if req.Auto && device(r).ID != "" {
-		writeError(w, 403, "turn this on at the computer that runs Breeze")
-		return
-	}
 	turnError(w, s.engine.SetFolderAuto(r.Context(), req.Folder, req.Auto), 200)
 }
 
