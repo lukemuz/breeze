@@ -104,6 +104,11 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     });
     const d = await browser.newContext(),
       m = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: 'chromium' });
+    // These are the screens from before the calm ones, which tests/calm.mjs covers.
+    for (const ctx of [d, m])
+      await ctx.addInitScript(() => {
+        if (self === top && !localStorage.getItem('breeze.screens')) localStorage.setItem('breeze.screens', 'classic');
+      });
     const computer = await d.newPage(),
       phone = await m.newPage();
     for (const page of [computer, phone]) {
@@ -254,10 +259,13 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await button(computer, 'Change model. Now using Test model').waitFor({ state: 'hidden' });
     assert((await box(computer).inputValue()).length > 20);
     await send(computer, 'Plan a trip to Lisbon');
-    await click(computer, 'Keep together');
+    // The folder is a button like the model, and a conversation can change it too.
+    await click(computer, 'Change folder. Now in No folder');
+    await computer.getByRole('menuitem', { name: 'New folder…' }).click();
     await computer.getByLabel('Folder name').fill('Lisbon trip');
     await click(computer, 'Mint');
-    await computer.getByRole('dialog', { name: 'Keep together' }).getByRole('button', { name: 'Keep together' }).click();
+    await click(computer, 'Create folder');
+    await button(computer, 'Change folder. Now in Lisbon trip').waitFor();
     await button(computer, 'Lisbon trip').last().waitFor();
     await wait(400);
     await computer.locator('header').getByRole('button', { name: 'Lisbon trip' }).click();
@@ -341,7 +349,7 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
         (title) =>
           document.activeElement?.ariaLabel === 'Message Breeze' &&
           !!document.querySelector('.welcome') &&
-          (document.querySelector('[aria-label="Folder for this chat"]')?.textContent ?? '') === (title && 'In ' + title),
+          !!document.querySelector(`[aria-label="Change folder. Now in ${title || 'No folder'}"]`),
         title,
       );
       return openChat(p);
@@ -351,7 +359,8 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await computer.keyboard.type('Unsent words');
     await computer.locator('input[type=file]').last().setInputFiles(photo);
     await button(computer, 'Remove icon-192.png').waitFor();
-    await click(computer, 'Keep this chat out of Lisbon trip');
+    await click(computer, 'Change folder. Now in Lisbon trip');
+    await computer.getByRole('menuitemradio', { name: 'No folder' }).click();
     assert.equal(await startsIn(computer, ''), moved);
     assert.equal(await box(computer).inputValue(), 'Unsent words');
     await button(computer, 'Remove icon-192.png').waitFor();
@@ -420,13 +429,15 @@ echo '{"type":"result","subtype":"success","session_id":"test-chat","result":"He
     await phone.getByText('Change brief.md').waitFor();
     assert.equal(await fs.readFile(sample, 'utf8'), 'Second version');
     await click(phone, 'Allow');
-    await phone.getByLabel('Works in').getByText('Sample').waitFor();
+    await button(phone, 'Change folder. Now in Sample').waitFor();
     await phone.getByText('I have the updated itinerary.').filter({ visible: true }).first().waitFor();
     assert.equal(await fs.readFile(sample, 'utf8'), 'Third version');
     if (process.env.BREEZE_TEST_SCREENSHOTS)
       await phone.screenshot({ path: path.join(process.env.BREEZE_TEST_SCREENSHOTS, 'picked-up-phone.png'), scale: 'css', animations: 'disabled' });
-    await click(phone, 'Stop working in Sample');
-    await phone.getByLabel('Works in').waitFor({ state: 'hidden' });
+    await click(phone, 'Change folder. Now in Sample');
+    await phone.getByRole('menuitemradio', { name: 'No folder' }).click();
+    await button(phone, 'Change folder. Now in No folder').waitFor();
+    assert.equal(await phone.getByLabel('Permission to change files and run commands').count(), 0);
     console.log('Passed picking up a folder in the middle of a chat, and letting it go');
 
     await call('/api/notes', { title: 'About me', body: 'Likes trains.', access: 'always' });

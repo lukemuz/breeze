@@ -25,6 +25,28 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (s *Server) handleChatCommands(w http.ResponseWriter, r *http.Request) {
+	session := r.URL.Query().Get("session")
+	list, err := s.engine.AgentCommands(r.Context(), session)
+	if err != nil {
+		turnError(w, err, http.StatusOK)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"commands": list, "efforts": s.engine.ChatEfforts(r.Context(), session)})
+}
+
+func (s *Server) handleChatEffort(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"session_id"`
+		Effort    string `json:"effort"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	turnError(w, s.engine.SetChatEffort(r.Context(), req.SessionID, req.Effort), http.StatusOK)
+}
+
 func (s *Server) handleChatModel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		engine.ModelChoice

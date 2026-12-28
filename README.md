@@ -48,7 +48,7 @@ See [installation help](docs/install.md), [how to update](docs/install.md#update
 
 ## Choose a model
 
-Open **Settings → Model** and pick the default for new chats. The model name in the message box changes it for one chat.
+Open **Settings → Model** and pick the default for new chats. The model name at the message box changes it for one chat.
 
 | Option | What you need |
 | --- | --- |
@@ -89,15 +89,16 @@ On a computer, Chrome and Edge can also **Install** Breeze as an app. In Safari,
 
 In Breeze Desktop, choose **Library → Add existing folder** to link a directory such as `~/Projects` or `~/git_repos`. Files stay in place. Choose **Work here** beside a subfolder for a project with its own chats and notes. **Open in file manager** opens your saved notes from Library or the original directory from a linked folder.
 
-The host keeps Breeze data in `~/.breeze`. To back it up, stop Breeze and copy that folder. Back up linked directories separately. Device drafts and navigation preferences live in that browser.
+Your notes and artifacts are ordinary files in `Documents/Breeze`. The host keeps the rest in `~/.breeze`. To back Breeze up, stop it and copy both folders. Back up linked directories separately. Device drafts and navigation preferences live in that browser.
 
 | Path | Contents |
 | --- | --- |
 | `chats.db` | Conversations and send receipts |
 | `projects.json` | Folder names and directory links |
 | `devices.json` | Paired devices and credential digests |
-| `notebook/` | Notes and tasks, including About me, as Markdown files |
-| `artifacts/` | Artifacts as HTML files, with every version in `versions/` |
+| `notes.json`, `folders.json` | Which file in `Documents/Breeze` is which note or folder, and what chats may read |
+| `history/` | Earlier versions of notes |
+| `artifacts/` | What Breeze knows about each artifact, with every version in `versions/` |
 | `settings.json` | Settings, with saved keys encrypted |
 | `token` | The key to your Breeze |
 
@@ -106,7 +107,7 @@ Breeze has no server of its own. What you send, and the notes and tool results a
 Worth knowing:
 
 - **The token opens everything:** your notes, your connected accounts and your approvals. Keep it and the link that contains it private. Keep Breeze on its default local address and use Tailscale or another encrypted connection to reach it from elsewhere.
-- **Chats and notes are not encrypted on disk.** Anyone who can read `~/.breeze` can read them.
+- **Chats and notes are not encrypted on disk.** Anyone who can read `~/.breeze` and `Documents/Breeze` can read them, and a service that syncs your Documents copies your notes too.
 - **Chats respect each note's setting.** They cannot look up archived notes or notes set to **Never** or **Only when I attach it**.
 - **Artifacts run in a sandbox** without access to your token or chats, and ask before they see your tasks or About me. One could still keep what you share with it, or lead its own frame to another site, so share only with artifacts you trust.
 - **Text from outside is treated with care.** If a reply read a web page, a file or a connected service, Breeze asks before changing About me or a note that every chat reads. See [what needs your OK](docs/guide.md#what-needs-your-ok).

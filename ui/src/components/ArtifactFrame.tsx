@@ -17,12 +17,14 @@ interface FrameProps {
   rev: number;
   /** An earlier version to look at. Nothing done in it is saved. */
   version?: number;
+  /** A small picture of it. Nothing done in it is saved. */
+  still?: boolean;
 }
 export function ArtifactFrame(props: FrameProps) {
   return <ScopedFrame key={props.artifact.slug} {...props} />;
 }
 
-function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
+function ScopedFrame({ client, artifact, rev, version, still }: FrameProps) {
   const { slug, title, updated_at } = artifact;
   const { state, notes, reload, problem } = useWorkspace();
   // The last page stays up until the next one is here.
@@ -70,6 +72,7 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
             break;
           case 'setData':
             if (version) trial.current.data = d.payload;
+            else if (still) break;
             else await client.putArtifactData(slug, d.payload);
             result = { ok: true };
             break;
@@ -77,7 +80,7 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
             result = shared?.tasks ?? [];
             break;
           case 'setTaskDone': {
-            if (version) throw new Error('This is an earlier version');
+            if (version || still) throw new Error('This is not the current page');
             const p = d.payload as { line?: number; done?: boolean } | null;
             const t = shared?.tasks.find((t) => t.line === p?.line);
             if (!shared || !t || typeof p?.done !== 'boolean') throw new Error('Share a current task list first');
@@ -88,6 +91,7 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
             break;
           }
           case 'readMemory':
+            if (still) throw new Error('Open the page first');
             if (!window.confirm(`Share your About me note with “${title}”? Only share it with apps you trust.`)) throw new Error('Access declined');
             result = { content: notes.find((n) => n.id === state?.about_me)?.body ?? '' };
             break;
@@ -102,7 +106,7 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [client, slug, channel, shared, title, reload, version, notes, state?.about_me]);
+  }, [client, slug, channel, shared, title, reload, version, still, notes, state?.about_me]);
 
   if (error) {
     return <div className="flex flex-1 items-center justify-center p-8 text-sm text-danger">{error}</div>;
@@ -117,11 +121,11 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
   const { html } = page;
   // Artifacts from before there was a light theme expect a dark page.
   const look = html.includes('data-theme') ? theme : 'dark';
-  const srcdoc = buildSrcdoc(html, look).replace('BREEZE_CHANNEL', channel);
+  const srcdoc = buildSrcdoc(html, look, still).replace('BREEZE_CHANNEL', channel);
   const usesTasks = /getTasks|setTaskDone/.test(html);
   return (
     <>
-      {usesTasks && (
+      {usesTasks && !still && (
         <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-4 py-1.5 text-xs text-dim">
           {eligible.length ? (
             <>
@@ -158,6 +162,7 @@ function ScopedFrame({ client, artifact, rev, version }: FrameProps) {
       )}
       <iframe
         ref={frameRef}
+        tabIndex={still ? -1 : undefined}
         key={(shared?.revision ?? 'closed') + look + page.load}
         title={title}
         srcDoc={srcdoc}

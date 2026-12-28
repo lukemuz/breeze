@@ -55,6 +55,14 @@ func TestAgents(t *testing.T) {
 				t.Fatal(err)
 			}
 			models, err := a.Models(t.Context())
+			if i := slices.IndexFunc(models, func(m Model) bool { return m.ID == Default }); i >= 0 {
+				if len(models[i].Efforts) != 2 {
+					t.Fatal(models)
+				}
+				models = slices.Delete(models, i, i+1)
+			} else {
+				t.Fatal("does not say what its default can do", models)
+			}
 			if err != nil || len(models) != 2 {
 				t.Fatal(models, err)
 			}
@@ -126,6 +134,67 @@ func TestAgents(t *testing.T) {
 				if look.Mode != "plan" || !strings.Contains(args, "--add-dir /some/project") {
 					t.Fatal(look.Mode, args)
 				}
+			}
+		})
+	}
+}
+
+func TestCommands(t *testing.T) {
+	log := agentstest.Install(t)
+	for kind, names := range map[config.ProviderKind]string{
+		config.ProviderClaudeCode:  "compact check", // Without those that make no sense here.
+		config.ProviderCodex:       "compact review check",
+		config.ProviderAntigravity: "compact check",
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			a, err := Find(kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := a.Commands(t.Context(), t.TempDir())
+			var got []string
+			for _, c := range list {
+				got = append(got, c.Name)
+			}
+			if err != nil || strings.Join(got, " ") != names || list[len(list)-1].About != "Check a file" {
+				t.Fatalf("%+v %v", list, err)
+			}
+			run := func(command, prompt string) (agentstest.Run, string) {
+				t.Helper()
+				var s seen
+				turn := s.turn(true)
+				turn.Dir, turn.Write, turn.Prompt, turn.Command = t.TempDir(), true, prompt, command
+				if _, err := a.Run(t.Context(), turn); err != nil {
+					t.Fatal(err)
+				}
+				return agentstest.Last(t, log, string(kind)), strings.Join(s.said, "|")
+			}
+			answers := map[string]string{"/check a.txt": "Ran /check a.txt", "/compact": "Compacted"}
+			if kind == config.ProviderCodex {
+				answers["/review"] = "Reviewed uncommittedChanges"
+			}
+			for command, answer := range answers {
+				if last, said := run(command, "Background"); last.Command != command || !strings.HasPrefix(last.Prompt, "Background") || !strings.HasPrefix(said, answer) {
+					t.Fatalf("%s: %+v %q", command, last, said)
+				}
+			}
+			if kind != config.ProviderClaudeCode {
+				return
+			}
+			if _, said := run("/check a.txt", "Background"); said != "Ran /check a.txt  \nwithout a model" {
+				t.Fatalf("lost the lines of a printed answer: %q", said)
+			}
+			if last, _ := run("", "/clear"); last.Command != "" {
+				t.Fatal("ran text as a command")
+			}
+			if c := list[1]; c.Hint != "<path>" || !c.Is("/check") || !c.Is("/check\na.txt") || !c.Is("/inspect a.txt") || c.Is("/checks") || c.Is("check") {
+				t.Fatalf("%+v", c)
+			}
+			if _, err := a.Commands(t.Context(), t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			if args := strings.Join(agentstest.Last(t, log, string(kind)).Args, " "); !strings.Contains(args, "disableAllHooks") || strings.Contains(args, "--disable-slash-commands") {
+				t.Fatal(args)
 			}
 		})
 	}

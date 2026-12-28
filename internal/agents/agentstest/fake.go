@@ -30,12 +30,15 @@ import (
 
 // Run is what an agent saw during its latest turn.
 type Run struct {
-	Args      []string
-	Dir       string
-	Prompt    string
+	Args   []string
+	Dir    string
+	Prompt string
+	// Command is set when the message runs one of the agent's own.
+	Command   string
 	Images    int
 	Resumed   string
 	Mode      string
+	Effort    string
 	Reviewer  string
 	Reads     []string
 	Tools     []string
@@ -289,7 +292,7 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 }
 
 func (f *fake) claude() {
-	f.log.Mode, f.log.Resumed = f.flag("--permission-mode"), f.flag("--resume")
+	f.log.Mode, f.log.Resumed, f.log.Effort = f.flag("--permission-mode"), f.flag("--resume"), f.flag("--effort")
 	f.auto = f.log.Mode == "auto"
 	f.think = func() {
 		if m := f.read(); str(m, "request", "subtype") == "set_permission_mode" {
@@ -313,7 +316,14 @@ func (f *fake) claude() {
 			}
 			text += str(b, "text")
 		}
-		if slices.Contains(f.log.Args, "--replay-user-messages") {
+		if last := str(content[len(content)-1], "text"); strings.HasPrefix(last, "/") {
+			f.log.Command = last
+		}
+		if f.log.Command == "/compact" {
+			f.send(object{"type": "user", "uuid": "printed", "isReplay": true, "message": object{"role": "user", "content": "<local-command-stdout>Compacted </local-command-stdout>"}})
+		}
+		// It repeats a command only if that has an ID.
+		if slices.Contains(f.log.Args, "--replay-user-messages") && (f.log.Command == "" || m["uuid"] != nil) {
 			m["isReplay"] = true
 			f.send(m)
 		}
@@ -321,7 +331,15 @@ func (f *fake) claude() {
 	}
 	first := f.read()
 	if str(first, "type") == "control_request" {
-		f.send(object{"type": "control_response", "response": object{"response": object{"models": []object{{"value": "sonnet", "displayName": "Sonnet"}, {"value": "opus", "displayName": "Opus"}}}}})
+		f.save()
+		f.send(object{"type": "control_response", "response": object{"response": object{"models": []object{
+			{"value": "default", "displayName": "Default", "supportedEffortLevels": []string{"low", "high"}},
+			{"value": "sonnet", "displayName": "Sonnet", "supportedEffortLevels": []string{"low", "high", "max"}}, {"value": "opus", "displayName": "Opus"}}, "commands": []object{
+			{"name": "compact", "description": "Free up context"},
+			{"name": "clear", "description": "Start over", "aliases": []string{"reset"}},
+			{"name": "check", "description": "Everything about it", "menuDescription": "Check a file", "argumentHint": "<path>", "aliases": []string{"inspect"}},
+			{"name": "not a name", "description": "Odd"},
+		}}}})
 		return
 	}
 	f.log.Prompt = take(first)
@@ -337,6 +355,17 @@ func (f *fake) claude() {
 		heard := f.read()
 		say("user", object{"type": "tool_result", "tool_use_id": "slow", "content": "made", "is_error": false})
 		return take(heard)
+	}
+	if f.log.Command != "" {
+		f.save()
+		answer := ""
+		if f.log.Command != "/compact" {
+			answer = "Ran " + f.log.Command + "\nwithout a model"
+			f.send(object{"type": "assistant", "message": object{"model": "<synthetic>", "content": []object{{"type": "text", "text": answer}}}})
+		}
+		f.send(object{"type": "result", "subtype": "success", "session_id": "session-claude", "result": answer})
+		f.read()
+		return
 	}
 	text("Looking.")
 	answer := f.act(func(id, kind, subject, body string) bool {
@@ -389,7 +418,7 @@ func (f *fake) codex() {
 		case "initialize":
 			reply(object{})
 		case "model/list":
-			reply(object{"data": []object{{"id": "gpt-large", "displayName": "GPT Large"}, {"id": "gpt-old", "displayName": "Old", "hidden": true}, {"id": "gpt-small", "displayName": "GPT Small"}}})
+			reply(object{"data": []object{{"id": "gpt-large", "displayName": "GPT Large", "isDefault": true, "supportedReasoningEfforts": []object{{"reasoningEffort": "low"}, {"reasoningEffort": "high"}}}, {"id": "gpt-old", "displayName": "Old", "hidden": true}, {"id": "gpt-small", "displayName": "GPT Small"}}})
 		case "thread/start", "thread/resume":
 			f.log.Resumed = str(m, "params", "threadId")
 			f.log.Mode = str(m, "params", "approvalPolicy") + " " + str(m, "params", "sandbox")
@@ -399,15 +428,42 @@ func (f *fake) codex() {
 			f.log.Reads = slices.Sorted(maps.Keys(files))
 			f.log.Reviewer = str(m, "params", "approvalsReviewer")
 			reply(object{"thread": object{"id": "session-codex"}, "activePermissionProfile": object{"id": profile}})
+		case "skills/list":
+			reply(object{"data": []object{{"skills": []object{
+				{"name": "check", "description": "Everything about it", "shortDescription": "Check a file", "path": "/skills/check", "enabled": true},
+				{"name": "review", "description": "Not the one built in", "path": "/skills/review", "enabled": true},
+				{"name": "off", "description": "Turned off", "path": "/skills/off", "enabled": false},
+			}}}})
+		case "thread/inject_items":
+			items, _ := at(m, "params", "items").([]any)
+			for _, i := range items {
+				content, _ := at(i, "content").([]any)
+				f.log.Prompt += str(content[0], "text")
+			}
+			reply(object{})
+		case "thread/compact/start", "review/start":
+			note := func(method string, params object) { f.send(object{"method": method, "params": params}) }
+			f.log.Command = map[bool]string{true: "/review", false: "/compact"}[str(m, "method") == "review/start"]
+			f.save()
+			reply(object{"turn": object{"id": "t"}})
+			note("turn/started", object{"turn": object{"id": "t"}})
+			if target := str(m, "params", "target", "type"); target != "" {
+				note("item/completed", object{"item": object{"type": "agentMessage", "id": "m", "text": "Reviewed " + target + str(m, "params", "target", "instructions")}})
+			}
+			note("turn/completed", object{"turn": object{"status": "completed"}})
 		case "turn/start":
 			input, _ := at(m, "params", "input").([]any)
 			for _, b := range input {
 				if str(b, "type") == "image" {
 					f.log.Images++
 				}
+				if str(b, "type") == "skill" && str(b, "path") == "/skills/"+str(b, "name") {
+					f.log.Command = "/" + strings.TrimPrefix(str(input[0], "text"), "$")
+				}
 				f.log.Prompt += str(b, "text")
 			}
 			f.auto = str(m, "params", "approvalPolicy") == "on-request"
+			f.log.Effort = str(m, "params", "effort")
 			reply(object{"turn": object{"id": "t"}})
 			note := func(method string, params object) { f.send(object{"method": method, "params": params}) }
 			text := func(s string) {
@@ -442,6 +498,12 @@ func (f *fake) codex() {
 				m := f.read()
 				f.stopped = str(m, "method") == "turn/interrupt" && str(m, "params", "turnId") == "t"
 				f.send(object{"id": m["id"], "result": object{}})
+			}
+			if f.log.Command != "" {
+				f.save()
+				text("Ran " + f.log.Command)
+				note("turn/completed", object{"turn": object{"status": "completed"}})
+				continue
 			}
 			text("Looking.")
 			answer := f.act(func(id, kind, subject, body string) bool {
@@ -482,17 +544,13 @@ func (f *fake) codex() {
 }
 
 func (f *fake) acp() {
-	if slices.Contains(f.log.Args, "models") {
-		fmt.Print("Fetching available models...\nexample-high\tExample (High)\nexample-low\tExample (Low)\n")
-		return
-	}
 	f.version = true
 	for {
 		m := f.read()
 		reply := func(result any) { f.send(object{"id": m["id"], "result": result}) }
 		switch str(m, "method") {
 		case "initialize":
-			reply(object{"protocolVersion": 1, "agentCapabilities": object{"mcpCapabilities": object{"http": true}, "promptCapabilities": object{"image": true}}})
+			reply(object{"protocolVersion": 1, "agentCapabilities": object{"mcpCapabilities": object{"http": true}, "promptCapabilities": object{"image": true}, "_meta": object{"antigravity": object{"systemPrompt": object{"append": true}}}}})
 		case "session/new", "session/resume":
 			f.log.Resumed = str(m, "params", "sessionId")
 			servers, _ := at(m, "params", "mcpServers").([]any)
@@ -503,7 +561,25 @@ func (f *fake) acp() {
 			}
 			// An agent replays the earlier conversation when it resumes.
 			f.send(object{"method": "session/update", "params": object{"update": object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": "REPLAYED"}}}})
-			reply(object{"sessionId": "session-agy"})
+			f.log.Prompt = str(m, "params", "_meta", "antigravity", "systemPrompt", "append")
+			reply(object{
+				"sessionId": "session-agy",
+				"models":    object{"availableModels": []object{{"modelId": "example-high", "name": "Example (High)"}, {"modelId": "example-low", "name": "Example (Low)"}}},
+				"configOptions": []object{
+					{"id": "model", "category": "model", "options": []object{{"value": "example"}}},
+					{"id": "thinking", "category": "thought_level", "options": []object{{"value": "low"}, {"value": "high"}}},
+				},
+			})
+			f.send(object{"method": "session/update", "params": object{"update": object{"sessionUpdate": "available_commands_update", "availableCommands": []object{
+				{"name": "compact", "description": "Free up context"},
+				{"name": "schedule", "description": "Run it again and again"},
+				{"name": "check", "description": "Check a file", "input": object{"hint": "<path>"}},
+			}}}})
+		case "session/set_config_option":
+			if str(m, "params", "configId") == "thinking" {
+				f.log.Effort = str(m, "params", "value")
+			}
+			reply(object{})
 		case "session/set_mode":
 			f.log.Mode = str(m, "params", "modeId")
 			f.auto = f.log.Mode == "auto"
@@ -524,6 +600,16 @@ func (f *fake) acp() {
 				update(object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": s}})
 			}
 			f.think = func() { f.stopped = str(f.read(), "method") == "session/cancel" }
+			// Anything next to a command makes it an ordinary message.
+			if only := str(prompt[0], "text"); len(prompt) == 1 && strings.HasPrefix(only, "/") {
+				f.log.Command = only
+				f.save()
+				if only != "/compact" {
+					text("Ran " + only)
+				}
+				reply(object{"stopReason": "end_turn"})
+				continue
+			}
 			text("Looking.")
 			answer := f.act(func(id, kind, subject, body string) bool {
 				call := object{"toolCallId": id, "title": subject, "kind": "edit", "status": "pending"}

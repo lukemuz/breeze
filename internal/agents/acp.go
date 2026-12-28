@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -83,6 +84,101 @@ func (t Turn) own(call acpTool) bool {
 	})
 }
 
+// acpStarted is what an agent says about a session it opened.
+type acpStarted struct {
+	SessionID string
+	Models    struct {
+		AvailableModels []struct{ ModelID, Name string }
+	}
+	ConfigOptions []struct {
+		ID, Category string
+		Options      []struct{ Value string }
+	}
+}
+
+// effort finds the setting for how hard the model thinks, and its levels.
+func (s acpStarted) effort() (setting string, levels []string) {
+	for _, o := range s.ConfigOptions {
+		if o.Category == "thought_level" {
+			for _, v := range o.Options {
+				levels = append(levels, v.Value)
+			}
+			return o.ID, levels
+		}
+	}
+	return "", nil
+}
+
+// acpOffer opens a session only to see what the agent offers there. It lists
+// its commands a moment later, so waiting for them is a choice.
+func (a Agent) acpOffer(ctx context.Context, dir string, commands bool) (s acpStarted, list []Command, err error) {
+	if dir == "" {
+		dir = os.TempDir() // A session needs one.
+	}
+	p, err := a.open(ctx, dir, nil, "acp", "--sandbox")
+	if err != nil {
+		return s, nil, err
+	}
+	defer p.done()
+	c := &caller{pipe: p, version: true}
+	c.handle = func(m rpc) error {
+		var e struct {
+			Update struct {
+				Kind     string `json:"sessionUpdate"`
+				Commands []struct {
+					Name, Description string
+					Input             struct{ Hint string }
+				} `json:"availableCommands"`
+			}
+		}
+		_ = json.Unmarshal(m.Params, &e)
+		if e.Update.Kind == "available_commands_update" {
+			commands = false
+			for _, o := range e.Update.Commands {
+				list = append(list, Command{Name: o.Name, Hint: o.Input.Hint, About: o.Description})
+			}
+		}
+		return c.refuse(m)
+	}
+	if err = c.call("initialize", object{"protocolVersion": 1, "clientCapabilities": object{}}, nil); err == nil {
+		err = c.call("session/new", object{"cwd": dir, "mcpServers": []object{}}, &s)
+	}
+	for err == nil && commands {
+		var m rpc
+		if err = p.next(&m); err == nil && m.Method != "" {
+			err = c.handle(m)
+		}
+	}
+	return s, list, err
+}
+
+func (a Agent) acpModels(ctx context.Context) ([]Model, error) {
+	s, _, err := a.acpOffer(ctx, "", false)
+	_, levels := s.effort()
+	out := []Model{{ID: Default, Name: "Default", Efforts: levels}}
+	for _, m := range s.Models.AvailableModels {
+		model := Model{ID: m.ModelID, Name: m.Name}
+		if base, _ := SplitEffort(a.Kind, m.ModelID); base != "" {
+			for _, level := range levels {
+				if slices.ContainsFunc(s.Models.AvailableModels, func(o struct{ ModelID, Name string }) bool { return o.ModelID == base+"-"+level }) {
+					model.Efforts = append(model.Efforts, level)
+				}
+			}
+		}
+		out = append(out, model)
+	}
+	if len(out) == 1 && err == nil {
+		err = errProtocol
+	}
+	return out, err
+}
+
+func (a Agent) acpCommands(ctx context.Context, dir string) ([]Command, error) {
+	_, list, err := a.acpOffer(ctx, dir, true)
+	// Breeze keeps schedules itself, and this one would end with the reply.
+	return slices.DeleteFunc(list, func(c Command) bool { return c.Name == "schedule" }), err
+}
+
 func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 	args := []string{"acp", "--sandbox"}
 	if !t.Write {
@@ -98,8 +194,10 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 	defer p.done()
 	c := &caller{pipe: p, version: true}
 	var said strings.Builder
+	spoke := false
 	flush := func() {
 		if strings.TrimSpace(said.String()) != "" {
+			spoke = true
 			t.Said(said.String())
 		}
 		said.Reset()
@@ -108,7 +206,7 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 	now := rules{t: t, auto: t.Auto()}
 	busy := func() bool { return len(tools) > 0 || said.Len() > 0 }
 	prompting := false
-	started := struct{ SessionID string }{t.Resume}
+	started := acpStarted{SessionID: t.Resume}
 	cancel := func() error {
 		now.stopping = true
 		return c.send(c.message(object{"method": "session/cancel", "params": object{"sessionId": started.SessionID}}))
@@ -213,6 +311,9 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 		Agent struct {
 			MCP    struct{ HTTP bool }  `json:"mcpCapabilities"`
 			Prompt struct{ Image bool } `json:"promptCapabilities"`
+			Meta   struct {
+				Antigravity struct{ SystemPrompt struct{ Append bool } }
+			} `json:"_meta"`
 		} `json:"agentCapabilities"`
 	}
 	if err := c.call("initialize", object{"protocolVersion": 1, "clientCapabilities": object{}}, &hello); err != nil {
@@ -231,6 +332,20 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 		servers = append(servers, object{"type": "http", "name": serverName, "url": s.url, "headers": []object{{"name": "Authorization", "value": "Bearer " + s.secret}}})
 	}
 	params := object{"cwd": t.Dir, "mcpServers": servers}
+	prompt := []object{{"type": "text", "text": t.Prompt}}
+	if t.Command != "" {
+		command := object{"type": "text", "text": t.Command}
+		if hello.Agent.Meta.Antigravity.SystemPrompt.Append {
+			// It runs a command only if there is nothing else in the message.
+			params["_meta"] = object{"antigravity": object{"systemPrompt": object{"append": t.Prompt}}}
+			prompt = []object{command}
+		} else {
+			prompt = append(prompt, command)
+		}
+	}
+	for _, img := range t.Images {
+		prompt = append(prompt, object{"type": "image", "mimeType": img.MediaType, "data": img.Data})
+	}
 	method := "session/new"
 	if t.Resume != "" {
 		method, params["sessionId"] = "session/resume", t.Resume
@@ -259,9 +374,11 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 			return "", a.failed("could not select this model")
 		}
 	}
-	prompt := []object{{"type": "text", "text": t.Prompt}}
-	for _, img := range t.Images {
-		prompt = append(prompt, object{"type": "image", "mimeType": img.MediaType, "data": img.Data})
+	if t.Effort != "" {
+		setting, _ := started.effort()
+		if err := c.call("session/set_config_option", object{"sessionId": session, "configId": setting, "value": t.Effort}, nil); err != nil {
+			return "", a.failed("could not set the effort")
+		}
 	}
 	prompting = true
 	var end struct{ StopReason string }
@@ -289,5 +406,8 @@ func (a Agent) runACP(ctx context.Context, t Turn) (string, error) {
 		return "", a.failed("stopped early (" + end.StopReason + ")")
 	}
 	flush()
+	if t.Command != "" && !spoke {
+		t.Said(quiet(t.Command))
+	}
 	return session, nil
 }

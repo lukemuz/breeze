@@ -13,7 +13,7 @@
 
 **Settings → Model** sets the default for chats. Choose ChatGPT, OpenRouter, Local or an installed agent. The [README](../README.md#choose-a-model) says what each one needs.
 
-- **Switch in one chat:** choose the model name in the message box. The list covers your ChatGPT plan, local server, enabled agents and OpenRouter models with prices. Star the ones you use most. The new model receives the earlier messages.
+- **Switch in one chat:** choose the model name at the message box. The list covers your ChatGPT plan, local server, enabled agents and OpenRouter models with prices. Star the ones you use most. The new model receives the earlier messages.
 - **Compare answers:** the round arrow under the latest answer opens **Retry** and **Retry with another model…**. Step between answers with **‹ 1/2 ›**. The chat continues from the one you can see. An answer that changed something can't be retried, so send a follow-up instead.
 - **Reword a message:** choose the pencil under it. **‹ 1/2 ›** brings back the earlier wording and everything after it.
 - **Long chats:** when a chat outgrows the model, Breeze has the oldest messages condensed and sends that instead. You still see and can search the originals.
@@ -44,11 +44,17 @@ Breeze can use Claude Code, Codex and Antigravity if they are installed on the c
 
 An agent keeps its own tools, instructions, sign-in and usage limits. Breeze adds your notes, chats, artifacts, web search and connected services. In a project, Claude Code also loads your own settings, hooks, skills and MCP servers, as it does in a terminal. Read [Anthropic's terms for running Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before distributing it with a product.
 
+In a folder, type `/` to see the agent's own commands and your skills under Breeze's, such as `/compact` or Claude Code's `/code-review`. Pick one, add to it if you like, and send it. Breeze leaves out commands that only make sense in a terminal, such as `/clear`, and ones that change an agent's own settings. Codex shares only `/review`, `/compact` and its skills with other apps.
+
+`/effort high` sets how hard the model thinks in that chat until you change it. `/effort auto` goes back to the agent's own setting. Most Antigravity models have one level each, so there it switches to the matching model. The levels are also at the top of the model picker, and the message box shows the one in use.
+
 Until a chat [works in a folder](#work-on-files), agents can only look. Claude Code and Codex are limited to your linked folders.
 
 ## Folders
 
-Start with **New chat** for a quick question, or press **Ctrl+Shift+O** (**⌘+Shift+O** on a Mac). It starts in the folder on screen, if there is one. Choose **×** beside the folder's name to start without it. You never have to pick a folder first, because a chat can [pick one up](#work-on-files) when it needs to. Try **Plan**, **Decide** or **Surprise me** for an editable prompt. Inside a folder, try **Catch me up** or **Find a decision**. **Keep together** files that conversation and the notes it created in a new or existing folder. You can also use **+** beside **Library**.
+Start with **New chat** for a quick question, or press **Ctrl+Shift+O** (**⌘+Shift+O** on a Mac). It starts in the folder on screen, if there is one. Choose the folder's name above the message box to start somewhere else. You never have to pick a folder first, because a chat can [pick one up](#work-on-files) when it needs to. Try **Plan**, **Decide** or **Surprise me** for an editable prompt. Inside a folder, try **Catch me up** or **Find a decision**. You can also use **+** beside **Library**.
+
+**The folder a chat is in** is named above the message box. Choose it to put the chat in another folder, at any point in the conversation. The list also has **No folder**, **Another folder on this computer** and **New folder**. From the next message on, Breeze works there, with that folder's own permissions. Notes and pages the chat made outside any folder come along. What it made in a folder stays there.
 
 | Desktop | Phone |
 | --- | --- |
@@ -67,7 +73,7 @@ These screenshots show the same trip on two screens with different drafts. Both 
 
 Any chat can work on files in the folders you linked, with any model. Just ask, such as “are the tests passing in website?”. The first time, Breeze asks **Work in website?** and then goes on in the same chat. It can move to another folder the same way. A chat you start in a linked folder works there from the beginning.
 
-The folder it works in is above the message box. **×** ends that, and Breeze has to ask again. Reading linked folders needs no question, except for files that may hold passwords.
+The folder it works in is above the message box. Choose another one there, or **No folder**, to end that. Breeze then has to ask before it goes back. Reading linked folders needs no question, except for files that may hold passwords.
 
 Choose how much to be asked beside the folder's name, even while it works. This belongs to one folder and does not follow the chat to the next:
 
@@ -82,6 +88,12 @@ New chats and tasks start with what you chose on the folder's page, and so does 
 - **Steps:** open the steps above an answer to see each diff and command output.
 - **Undo** is under the reply for edits made with Breeze's tools, and for shell commands or installed agents in any Git repository (reversing safely with a 3-way check if files changed since).
 - **Changed files:** in a Git repository, this button above the message box and on the folder's page shows everything that is not committed yet, whoever changed it. Pick files, write a message and **Commit**. Files that may hold passwords start out unselected. Breeze never pushes from here.
+
+## Finding your way
+
+Breeze opens on a fresh start screen with the message box front and center, showing anything waiting for your approval, tasks due today and your pinned pages. The sidebar lists **Today**, **Ongoing**, **Notes**, **Pages**, your real folders as a file tree and recent chats (toggle it with **Ctrl+B** on desktop or the menu button on a phone). **Folders are ordinary folders on your computer.** **Open in file manager** opens them there.
+
+Choose Light, Dark or System appearance under **Settings → Appearance**, where you can also switch to the classic layout.
 
 ## Chat
 
@@ -149,7 +161,9 @@ Everything Breeze remembers is a note: decisions, lists, plans, tasks and **Abou
 
 A chat in a folder finds only that folder's notes, chats and artifacts, plus notes in the Library root set to **In every chat**. A chat outside any folder can find all of them.
 
-Notes are Markdown files in `~/.breeze/notebook/`. Earlier versions are in `~/.breeze/history/notes/` and can be opened from the note. Keep the file names, because links use them.
+Notes are Markdown files in `Documents/Breeze`, named after their titles, with a directory for each folder. Edit, rename or move them in any app, or put in new ones, and Breeze follows. A file you add can be found by chats like any other note. While a private note is missing, new files start as private too. Earlier versions are in `~/.breeze/history/notes/` and can be opened from the note.
+
+Notes from before Breeze used `Documents/Breeze` are copied there once. The originals stay in `~/.breeze/notebook/`, and Breeze no longer reads them. To keep your files somewhere else, start Breeze with `-files` or set `BREEZE_FILES_DIR`.
 
 ## What needs your OK
 
@@ -177,7 +191,7 @@ An artifact is a small app or page that Breeze makes for you, such as a trip pla
 
 - **Where it opens:** beside the chat on a computer. On a phone, tap its card for full screen, then go back to ask for changes. All of them are in **Library → Artifacts**.
 - **Versions:** step through them with **‹ 2/3 ›**. Trying an old one saves nothing. **Use this version** makes it the newest. Breeze keeps the last 200.
-- **The files are yours:** an artifact is an HTML file such as `~/.breeze/artifacts/trip.html`, with its versions in `artifacts/versions/trip/`. Edit it in any editor and your edit becomes a version.
+- **The files are yours:** an artifact is an HTML file such as `Documents/Breeze/Trip.html`, with what it saved beside it in `Trip.json`. Its versions are in `~/.breeze/artifacts/versions/`. Edit it in any editor and your edit becomes a version.
 - **Save a copy**, in the **⋯** menu, gives you one HTML file with its data that opens in any browser without Breeze. Shared tasks and About me don't work in a copy, and the Files preview on an iPhone may not run it.
 
 ### If you edit the code

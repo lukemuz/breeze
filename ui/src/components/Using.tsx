@@ -25,7 +25,7 @@ export function useWork(
     const destination = model ?? state?.chat_model;
     return (
       destination && {
-        folder: file ? file.folder : folder,
+        folder: file ? file.folder : note ? note.project : folder,
         destination,
         diff: !!file?.data.diff,
         note: note?.id,

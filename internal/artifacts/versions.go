@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lukemuz/breeze/internal/shelf"
 )
 
 // Every version of an artifact is an ordinary HTML file, for example
@@ -64,8 +66,8 @@ func (s *Store) versions(slug string) ([]Version, error) {
 
 // Version returns the HTML of one version.
 func (s *Store) Version(slug string, id int) (string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.version(slug, id)
 }
 
@@ -122,12 +124,12 @@ func (s *Store) keepVersion(slug string) error {
 		if last == string(html) {
 			return nil
 		}
-	} else if old, err := optional(path + ".previous"); err != nil {
+	} else if old, err := optional(s.old(slug, page+".previous")); err != nil {
 		return err
 	} else if old != nil {
 		// Earlier releases kept one previous version next to the artifact.
 		at := info.ModTime()
-		if i, err := os.Stat(path + ".previous"); err == nil {
+		if i, err := os.Stat(s.old(slug, page+".previous")); err == nil {
 			at = i.ModTime()
 		}
 		if err := s.writeVersion(slug, next, old, at); err != nil {
@@ -138,7 +140,7 @@ func (s *Store) keepVersion(slug string) error {
 	if err := s.writeVersion(slug, next, html, info.ModTime()); err != nil {
 		return err
 	}
-	_ = os.Remove(path + ".previous")
+	_ = os.Remove(s.old(slug, page+".previous"))
 	for _, old := range kept[:max(0, len(kept)+1-keepVersions)] {
 		_ = os.Remove(s.versionPath(slug, old.ID))
 	}
@@ -168,7 +170,7 @@ func (s *Store) writeHTML(slug, html string) error {
 	if old, err := os.ReadFile(path); err == nil && string(old) == html {
 		return nil
 	}
-	if err := atomicWrite(path, []byte(html)); err != nil {
+	if err := shelf.Write(path, []byte(html)); err != nil {
 		return err
 	}
 	return s.keepVersion(slug)

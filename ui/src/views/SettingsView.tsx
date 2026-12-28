@@ -6,7 +6,8 @@ import { useWorkspace } from '../lib/workspace';
 import { useState } from 'react';
 import { Cpu, Globe, Mic, Moon, Sun, SunMoon } from 'lucide-react';
 import type { BreezeState } from '../lib/api';
-import { setTheme, type Theme, useTheme } from '../lib/theme';
+import { useLook } from '../lib/look';
+import { setLook, setTheme, type Theme, useTheme } from '../lib/theme';
 import type { Connection } from '../lib/connection';
 import { NotificationSettings } from '../components/Notifications';
 import { PhoneSettings } from '../components/Phone';
@@ -476,9 +477,19 @@ function DesktopSettings({ version }: { version: string }) {
 
 function Appearance() {
   const current = useTheme();
+  const look = useLook();
   return (
     <section className={`${cardClass} space-y-3 p-5`} aria-label="Appearance">
-      <h2 className="text-base font-semibold text-ink">Appearance</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-ink">Appearance</h2>
+        <button
+          type="button"
+          className="link text-xs"
+          onClick={() => setLook(look === 'classic' ? 'studio' : 'classic')}
+        >
+          {look === 'classic' ? 'Use the unified layout' : 'Switch to classic layout'}
+        </button>
+      </div>
       <div className="flex rounded-xl border border-line bg-well p-1">
         {themes.map(({ id, label, icon: Icon }) => (
           <button

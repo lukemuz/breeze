@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lukemuz/breeze/internal/desktop"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/projects"
@@ -15,16 +16,69 @@ import (
 type folderView struct {
 	projects.Project
 	Linked bool `json:"linked"`
+	// Path is where it is, for people to read. NotesPath is where its notes
+	// and pages are, which for a linked folder is another place.
+	Path      string `json:"path"`
+	NotesPath string `json:"notes_path"`
+}
+
+// readable leaves out where a folder is outside the home folder, unless the
+// person asking is at this computer.
+func readable(path string, desktop bool) string {
+	if desktop || strings.HasPrefix(path, "~") {
+		return path
+	}
+	return filepath.Base(path)
+}
+
+// handleContents lists the real files of a folder.
+func (s *Server) handleContents(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	places, err := s.engine.Contents(q.Get("folder"), q.Get("path"))
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	for i := range places {
+		places[i].Path = readable(places[i].Path, device(r).ID == "")
+	}
+	writeJSON(w, 200, map[string]any{"places": places})
+}
+
+// handleOpenFolder shows a folder in the file manager of this computer.
+func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
+	if device(r).ID != "" || !desktop.Direct(r) {
+		writeError(w, 403, "Open folders on the computer that runs Breeze.")
+		return
+	}
+	var input struct {
+		Folder string
+		Linked bool
+	}
+	if decodeJSON(r, &input) != nil {
+		writeError(w, 400, "Choose a folder.")
+		return
+	}
+	path, err := s.engine.FolderPath(input.Folder, input.Linked)
+	if err != nil || desktop.OpenDirectory(path) != nil {
+		writeError(w, 400, "Could not open this folder. Check that it still exists and your file manager is available.")
+		return
+	}
+	writeOK(w, 200, nil)
 }
 
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
-	desktop := device(r).ID == ""
+	here := device(r).ID == ""
 	view := func(p projects.Project) folderView {
-		linked := p.Root != ""
-		if !desktop {
+		out := folderView{
+			Linked: p.Root != "", Path: readable(s.engine.ShortPath(p), here),
+			NotesPath: readable(s.engine.ShortPath(projects.Project{Name: p.Name}), here),
+		}
+		if !here {
 			p.Root = ""
 		}
-		return folderView{p, linked}
+		out.Project = p
+		return out
 	}
 	if r.Method == "POST" {
 		var p projects.Project
@@ -32,11 +86,11 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid folder")
 			return
 		}
-		if !desktop && p.Root != "" {
+		if !here && p.Root != "" {
 			writeError(w, 403, "Open a directory on the desktop.")
 			return
 		}
-		p, err := s.engine.SaveFolder(p, desktop)
+		p, err := s.engine.SaveFolder(p, here)
 		if err != nil {
 			status := 400
 			if errors.Is(err, projects.ErrConflict) {

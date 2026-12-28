@@ -8,11 +8,16 @@ import (
 	"testing"
 
 	"github.com/lukemuz/breeze/internal/notebook"
+	"github.com/lukemuz/breeze/internal/shelf"
 )
 
 func open(t *testing.T, dir string) *Store {
 	t.Helper()
-	book, err := notebook.Open(dir)
+	files, err := shelf.Open(filepath.Join(dir, "files"), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := notebook.Open(dir, files)
 	if err != nil {
 		t.Fatal(err)
 	}

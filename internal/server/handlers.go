@@ -16,8 +16,10 @@ import (
 	"github.com/lukemuz/breeze/internal/chats"
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/connectors"
+	"github.com/lukemuz/breeze/internal/desktop"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/inbox"
+	"github.com/lukemuz/breeze/internal/projects"
 )
 
 type artifactView struct {
@@ -27,7 +29,10 @@ type artifactView struct {
 
 // StateResponse is the snapshot clients load on connect and on state_changed.
 type StateResponse struct {
-	LibraryPath    string                  `json:"library_path,omitempty"`
+	LibraryPath string `json:"library_path,omitempty"`
+	// FilesPath is the folder that holds notes, pages and new folders.
+	FilesPath      string                  `json:"files_path"`
+	CanOpenFolders bool                    `json:"can_open_folders"`
 	DesktopVersion string                  `json:"desktop_version,omitempty"`
 	Desktop        *desktopView            `json:"desktop,omitempty"`
 	Device         string                  `json:"device,omitempty"`
@@ -76,7 +81,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	views := make([]artifactView, 0, len(arts))
 	for _, art := range arts {
 		folder, ok := folders[art.Chat]
-		if art.Chat == "" {
+		if art.Chat == "" || art.Folder != "" {
 			folder = art.Folder
 		} else if !ok {
 			// Archived conversations still own their documents.
@@ -100,6 +105,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, StateResponse{
 		LibraryPath:    libraryPath,
+		FilesPath:      readable(s.engine.ShortPath(projects.Project{}), device(r).ID == ""),
+		CanOpenFolders: device(r).ID == "" && desktop.Direct(r),
 		Desktop:        s.resume(r),
 		DesktopVersion: s.version,
 		Device:         device(r).Name, ChatGPT: s.engine.ChatGPT.State(),

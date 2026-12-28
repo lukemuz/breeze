@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/shell"
@@ -32,7 +34,7 @@ var known = []Agent{
 
 // Installed lists the agents on this computer's PATH.
 func Installed() []Agent {
-	var out []Agent
+	out := []Agent{} // The screens read a list, also when it is empty.
 	for _, a := range known {
 		if path, err := exec.LookPath(string(a.Kind)); err == nil {
 			a.path = path
@@ -83,13 +85,18 @@ func (a Agent) command(ctx context.Context, dir string, args ...string) *exec.Cm
 }
 
 // Model is one choice an agent offers. Default leaves it to the agent.
-type Model struct{ ID, Name string }
+type Model struct {
+	ID, Name string
+	// Efforts are the levels of how hard it can think, lowest first.
+	Efforts []string
+}
 
 const Default = "default"
 
 var modelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/\[\]-]{0,149}$`)
 
-// Models asks an agent what it offers. No prompt is sent.
+// Models asks an agent what it offers. No prompt is sent. Default is in the
+// list only if the agent says what it can do.
 func (a Agent) Models(ctx context.Context) ([]Model, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -101,15 +108,9 @@ func (a Agent) Models(ctx context.Context) ([]Model, error) {
 	case config.ProviderCodex:
 		list, err = a.codexModels(ctx)
 	case config.ProviderAntigravity:
-		var out []byte
-		out, err = a.command(ctx, "", "models").Output()
-		for line := range strings.SplitSeq(string(out), "\n") {
-			if id, name, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok {
-				list = append(list, Model{id, name})
-			}
-		}
+		list, err = a.acpModels(ctx)
 	}
-	seen := map[string]bool{Default: true}
+	seen := map[string]bool{}
 	models := list[:0]
 	for _, m := range list {
 		m.Name = strings.TrimSpace(m.Name)
@@ -126,6 +127,73 @@ func (a Agent) Models(ctx context.Context) ([]Model, error) {
 	return models, nil
 }
 
+// Command is something an agent does when a message starts with its name.
+type Command struct {
+	Name string `json:"name"`
+	// Hint shows what can follow the name.
+	Hint    string   `json:"hint,omitempty"`
+	About   string   `json:"about"`
+	Aliases []string `json:"-"`
+}
+
+var commandName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$`)
+
+// Is reports whether text runs this command, with or without arguments.
+func (c Command) Is(text string) bool {
+	name, ok := strings.CutPrefix(text, "/")
+	if at := strings.IndexFunc(name, unicode.IsSpace); at >= 0 {
+		name = name[:at]
+	}
+	return ok && (name == c.Name || slices.Contains(c.Aliases, name))
+}
+
+// Commands asks an agent which of its own commands work in dir. No prompt is
+// sent.
+func (a Agent) Commands(ctx context.Context, dir string) ([]Command, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var list []Command
+	var err error
+	switch a.Kind {
+	case config.ProviderClaudeCode:
+		list, err = a.claudeCommands(ctx, dir)
+	case config.ProviderCodex:
+		list, err = a.codexCommands(ctx, dir)
+	case config.ProviderAntigravity:
+		list, err = a.acpCommands(ctx, dir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("could not list the commands of %s", a.Name)
+	}
+	seen := map[string]bool{}
+	out := []Command{} // The screens read a list, also when it is empty.
+	for _, c := range list {
+		if commandName.MatchString(c.Name) && !seen[c.Name] {
+			seen[c.Name] = true
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// quiet is the answer to a command that ended without one.
+func quiet(command string) string {
+	if (Command{Name: "compact"}).Is(command) {
+		return "Compacted"
+	}
+	return "Done"
+}
+
+// SplitEffort splits the ID of a model that thinks at one level only. For
+// Antigravity, each level is a model of its own.
+func SplitEffort(kind config.ProviderKind, id string) (base, level string) {
+	at := strings.LastIndex(id, "-")
+	if kind != config.ProviderAntigravity || at < 0 || !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, id[at+1:]) {
+		return "", ""
+	}
+	return id[:at], id[at+1:]
+}
+
 // Turn is one message to an agent.
 type Turn struct {
 	// Dir is where the agent works. Write lets it change files there, with
@@ -140,8 +208,13 @@ type Turn struct {
 	// Resume continues an earlier session.
 	Resume string
 	Model  string
+	// Effort is one of the model's levels, or empty to leave it to the agent.
+	Effort string
 	Prompt string
 	Images []Image
+	// Command is one of the agent's own, as the user wrote it. Prompt is then
+	// only the background to it.
+	Command string
 	// Tools are Breeze's own, offered next to the agent's.
 	Tools []Tool
 
@@ -166,8 +239,9 @@ type Turn struct {
 type Image struct{ MediaType, Data string }
 
 type Message struct {
-	Text   string
-	Images []Image
+	Text    string
+	Images  []Image
+	Command string
 }
 
 // Step is one use of an agent's own tools. Names and arguments follow Claude

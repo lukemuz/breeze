@@ -405,6 +405,21 @@ type ModelChoice struct {
 	Model    string       `json:"model"`
 }
 
+// Effort is how hard one model thinks in a chat. Any other model keeps its
+// own level.
+type Effort struct {
+	Model ModelChoice `json:"model"`
+	Level string      `json:"level"`
+}
+
+// For returns the level for a model, or nothing to leave it to the model.
+func (e Effort) For(m ModelChoice) string {
+	if e.Model != m {
+		return ""
+	}
+	return e.Level
+}
+
 // Apply redirects one conversation. Saved settings never change here.
 func (c ModelChoice) Apply(cfg Settings) Settings {
 	if c.Provider == "" {

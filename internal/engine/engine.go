@@ -25,6 +25,7 @@ import (
 	"github.com/lukemuz/breeze/internal/notebook"
 	"github.com/lukemuz/breeze/internal/notify"
 	"github.com/lukemuz/breeze/internal/projects"
+	"github.com/lukemuz/breeze/internal/shelf"
 	"github.com/lukemuz/luft"
 )
 
@@ -91,18 +92,20 @@ type Engine struct {
 	ChatGPT     *chatgpt.Manager
 	Connections *connectors.Manager
 	DataDir     string
-	Settings    *config.Store
-	Memory      *memory.Store
-	Notebook    *notebook.Store
-	Artifacts   *artifacts.Store
-	Approvals   *approvals.Broker
-	Briefing    *briefing.Store
-	summary     summaryCache
-	catalog     modelCatalog
-	Inbox       *inbox.Store
-	Notify      *notify.Service
-	notify      func(context.Context, notify.Message) (bool, error)
-	Chats       *chats.Store
+	// Shelf holds the files that belong to the user.
+	Shelf     *shelf.Shelf
+	Settings  *config.Store
+	Memory    *memory.Store
+	Notebook  *notebook.Store
+	Artifacts *artifacts.Store
+	Approvals *approvals.Broker
+	Briefing  *briefing.Store
+	summary   summaryCache
+	catalog   modelCatalog
+	Inbox     *inbox.Store
+	Notify    *notify.Service
+	notify    func(context.Context, notify.Message) (bool, error)
+	Chats     *chats.Store
 
 	agentCatalogs map[config.ProviderKind]*modelCatalog
 
@@ -131,13 +134,25 @@ type Engine struct {
 	following sync.WaitGroup
 }
 
-// New initializes all subsystems under dataDir.
-func New(dataDir string) (*Engine, error) {
+// New keeps everything under dataDir.
+func New(dataDir string) (*Engine, error) { return Open(dataDir, filepath.Join(dataDir, "files")) }
+
+// Open initializes all subsystems. Notes and pages are ordinary files under
+// files, and everything else is private under dataDir.
+func Open(dataDir, files string) (*Engine, error) {
 	cfgStore, err := config.OpenStore(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	book, err := notebook.Open(dataDir)
+	folders := projects.Open(dataDir)
+	shelves, err := shelf.Open(files, dataDir, func(folder string) string {
+		p, _ := folders.Get(folder)
+		return p.Title
+	})
+	if err != nil {
+		return nil, err
+	}
+	book, err := notebook.Open(dataDir, shelves)
 	if err != nil {
 		return nil, err
 	}
@@ -145,14 +160,23 @@ func New(dataDir string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	artStore, err := artifacts.Open(dataDir)
+	history, err := chats.Open(filepath.Join(dataDir, "chats.db"), describeMessage)
+	if err != nil {
+		return nil, err
+	}
+	artStore, err := artifacts.Open(dataDir, shelves, func(chat string) string {
+		c, _ := history.Get(context.Background(), chat)
+		return c.Folder
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	e := &Engine{
 		turns:        make(map[string]*chatTurn),
-		Projects:     projects.Open(dataDir),
+		Projects:     folders,
+		Shelf:        shelves,
+		Chats:        history,
 		ChatGPT:      chatgpt.New(dataDir),
 		Connections:  connectors.NewManager(dataDir),
 		DataDir:      dataDir,
@@ -196,9 +220,6 @@ func New(dataDir string) (*Engine, error) {
 		}
 	})
 	e.notify = e.Notify.Send
-	if e.Chats, err = chats.Open(filepath.Join(dataDir, "chats.db"), describeMessage); err != nil {
-		return nil, err
-	}
 	return e, nil
 }
 

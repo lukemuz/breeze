@@ -53,6 +53,9 @@ func (s *Server) handleBriefingReview(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, err.Error())
 			return
 		}
+		if req.Action == "review" && it.Chat != "" && (it.Kind == "update" || it.Kind == "failure") {
+			_ = s.engine.MarkRead(r.Context(), it.Chat)
+		}
 		s.engine.Changed()
 		writeOK(w, 200, nil)
 		return

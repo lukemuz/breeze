@@ -5,7 +5,10 @@ import type { ArtifactMeta, Note, Task } from '../lib/api';
 import type { TurnSurfaces } from '../lib/chat';
 import { dayLabel, noteTitle } from '../lib/format';
 import { dayKey, useWorkspace } from '../lib/workspace';
-import { Briefing } from './Briefing';
+import { useCalm } from '../lib/look';
+import { plain } from '../lib/start';
+import { briefingSections } from '../lib/today';
+import { Briefing, useBriefing } from './Briefing';
 import { cardClass } from './Cards';
 
 function InlineChecklistCard({ note }: { note: Note }) {
@@ -51,7 +54,7 @@ function InlineChecklistCard({ note }: { note: Note }) {
                 className="mt-0.5"
               />
               <span className={'min-w-0 flex-1 text-sm break-words ' + (t.done ? 'text-faint line-through' : 'text-ink')}>
-                {t.text}
+                {plain(t.text)}
               </span>
               {t.due && (
                 <span
@@ -73,6 +76,13 @@ function InlineChecklistCard({ note }: { note: Note }) {
       </ul>
     </section>
   );
+}
+
+/** In the calm screens the answer says it. The card only adds what is left to do. */
+function TodayIfAny({ onOpenToday }: { onOpenToday: () => void }) {
+  const { report } = useBriefing();
+  const { needs, agenda, news } = briefingSections(report?.items ?? []);
+  return needs.length + agenda.length + news.length ? <InlineTodayCard onOpenToday={onOpenToday} /> : null;
 }
 
 function InlineTodayCard({ onOpenToday }: { onOpenToday: () => void }) {
@@ -119,7 +129,7 @@ function ArtifactCard({ artifact, open }: { artifact: ArtifactMeta; open: boolea
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-ink">{artifact.title}</span>
-        <span className="block truncate text-xs text-dim">{artifact.description || 'Artifact'}</span>
+        <span className="block truncate text-xs text-dim">{artifact.description || artifact.file || 'Artifact'}</span>
       </span>
       <span className="shrink-0 pr-1 text-xs text-dim">{open ? 'Showing' : <ChevronRight size={16} />}</span>
     </button>
@@ -137,6 +147,7 @@ export function ChatSurfaces({
   onOpenToday: () => void;
 }) {
   const w = useWorkspace();
+  const calm = useCalm();
   const notes = surfaces.notes
     .map((id) => w.notes.find((n) => n.id === id && inChat(n) && n.tasks.length > 0))
     .filter((n): n is Note => Boolean(n));
@@ -147,7 +158,7 @@ export function ChatSurfaces({
   if (!surfaces.briefing && !notes.length && !artifacts.length) return null;
   return (
     <div className="space-y-3">
-      {surfaces.briefing && <InlineTodayCard onOpenToday={onOpenToday} />}
+      {surfaces.briefing && (calm ? <TodayIfAny onOpenToday={onOpenToday} /> : <InlineTodayCard onOpenToday={onOpenToday} />)}
       {notes.map((n) => (
         <InlineChecklistCard key={n.id} note={n} />
       ))}

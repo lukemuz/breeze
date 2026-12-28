@@ -50,6 +50,7 @@ func run() error {
 
 	addr := flag.String("addr", envOr("BREEZE_ADDR", "127.0.0.1:8787"), "HTTP listen address")
 	dataDir := flag.String("data", defaultData, "Directory for chats, memory, settings and the API token")
+	filesDir := flag.String("files", os.Getenv("BREEZE_FILES_DIR"), "Directory for notes and pages as ordinary files (default: Breeze in your documents folder)")
 	token := flag.String("token", os.Getenv("BREEZE_TOKEN"), "Bearer token for /api/* (default: generated and stored in <data>/token)")
 	staticDir := flag.String("static", os.Getenv("BREEZE_STATIC_DIR"), "Optional directory containing the built web UI (ui/dist)")
 	allowOrigins := flag.String("allow-origin", os.Getenv("BREEZE_ALLOW_ORIGINS"), "Comma-separated extra browser origins allowed to call the API (e.g. https://breeze.tailnet.ts.net)")
@@ -111,7 +112,13 @@ func run() error {
 	defer listener.Close()
 	*addr = listener.Addr().String()
 
-	eng, err := engine.New(*dataDir)
+	if *filesDir == "" {
+		*filesDir = filepath.Join(*dataDir, "files")
+		if filepath.Clean(*dataDir) == filepath.Join(home, ".breeze") {
+			*filesDir = filepath.Join(documents(home), "Breeze")
+		}
+	}
+	eng, err := engine.Open(*dataDir, *filesDir)
 	if err != nil {
 		return fmt.Errorf("breezed: init engine: %v", err)
 	}
@@ -164,7 +171,7 @@ func run() error {
 	}()
 
 	settings := eng.Settings.Get()
-	log.Printf("breezed listening on http://%s (provider=%s, data=%s)", *addr, settings.Provider, *dataDir)
+	log.Printf("breezed listening on http://%s (provider=%s, data=%s, files=%s)", *addr, settings.Provider, *dataDir, *filesDir)
 	if isApp {
 		if !*background {
 			ticket := app.Ticket()
@@ -189,6 +196,22 @@ func run() error {
 	eng.Wait()
 	_ = eng.Chats.Close()
 	return nil
+}
+
+// documents is the user's documents folder. Linux desktops can translate or
+// move it, and note where it is.
+func documents(home string) string {
+	config := envOr("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	raw, _ := os.ReadFile(filepath.Join(config, "user-dirs.dirs"))
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "XDG_DOCUMENTS_DIR="); ok {
+			dir := strings.Replace(strings.Trim(v, `"`), "$HOME", home, 1)
+			if filepath.IsAbs(dir) && filepath.Clean(dir) != filepath.Clean(home) {
+				return dir
+			}
+		}
+	}
+	return filepath.Join(home, "Documents")
 }
 
 func envOr(k, fallback string) string {

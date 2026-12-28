@@ -35,7 +35,7 @@ export function ChatHeader({
     <>
     {back}
     <section aria-label="What Breeze keeps doing here" className="shrink-0 border-b border-line text-sm">
-      <div className="mx-auto max-w-3xl px-4">
+      <div className="follow-strip mx-auto max-w-3xl px-4">
         <button
           type="button"
           aria-expanded={open}

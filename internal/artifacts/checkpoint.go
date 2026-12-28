@@ -2,6 +2,7 @@ package artifacts
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"github.com/lukemuz/breeze/internal/shelf"
 )
 
 // keepCheckpoints is how many earlier states of an artifact stay on disk.
@@ -90,8 +93,8 @@ func (s *Store) checkpoint(slug string) (string, error) {
 
 // Revision identifies the current html or data of an artifact.
 func (s *Store) Revision(slug, surface string) (string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.revision(slug, surface)
 }
 
@@ -113,7 +116,7 @@ func (s *Store) revision(slug, surface string) (string, error) {
 func (s *Store) Revert(slug, surface, id, revision string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, metaPath, dataPath, err := s.paths(slug)
+	_, _, dataPath, err := s.paths(slug)
 	if err != nil {
 		return err
 	}
@@ -149,7 +152,7 @@ func (s *Store) Revert(slug, surface, id, revision string) error {
 		if old.Data == nil {
 			old.Data = []byte("{}")
 		}
-		return replace(dataPath, old.Data)
+		return s.replace(slug, dataPath, old.Data)
 	}
 	if err := s.writeHTML(slug, old.HTML); err != nil {
 		return err
@@ -157,5 +160,16 @@ func (s *Store) Revert(slug, surface, id, revision string) error {
 	if len(bytes.TrimSpace(old.Meta)) == 0 {
 		return nil
 	}
-	return atomicWrite(metaPath, old.Meta)
+	// The file keeps its place, and gets back the title it had.
+	now, ok := s.meta(slug)
+	var was Meta
+	if err := json.Unmarshal(old.Meta, &was); err != nil || !ok {
+		return err
+	}
+	title := cmp.Or(was.Title, now.Title)
+	was.Slug, was.Title, was.Folder, was.File, was.Sum = slug, now.Title, now.Folder, now.File, shelf.Sum([]byte(old.HTML))
+	if was, err = s.settle(was, title, now.Folder); err != nil {
+		return err
+	}
+	return s.writeMeta(was)
 }

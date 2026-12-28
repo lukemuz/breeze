@@ -22,6 +22,7 @@ export function UserMessage({
   const w = useWorkspace();
   const [text, setText] = useState<string>();
   const [copied, setCopied] = useState(false);
+  const [tapped, tap] = useState(false);
   // Notes that every chat reads go without saying.
   const sources = Object.entries(message.sources ?? {}).map(([key, rev]) => ({ key, rev, note: w.notes.find((n) => key === 'note:' + n.id) }));
   const named = sources.filter((s) => s.note?.access !== 'always');
@@ -61,9 +62,10 @@ export function UserMessage({
         </div>
       </div>
     );
+  // Without a mouse, a tap on your words brings up what you can do with them.
   return (
-    <div className="group mb-2 flex sm:-mb-1 flex-col items-end">
-      <div className="max-w-[82%] space-y-2 rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-[15px] leading-relaxed break-words whitespace-pre-wrap text-ink">
+    <div className="said-by-you group mb-2 flex flex-col items-end sm:-mb-1" data-tapped={tapped || undefined} onClick={() => tap(!tapped)}>
+      <div className="bubble max-w-[82%] space-y-2 rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-[15px] leading-relaxed break-words whitespace-pre-wrap text-ink">
         {!!message.attachments?.length && (
           <div className="flex flex-wrap gap-2">
             {message.attachments.map((att, i) =>
@@ -95,7 +97,7 @@ export function UserMessage({
           </details>
         )}
       </div>
-      <div className="mt-0.5 flex items-center text-xs text-faint">
+      <div className="said-actions mt-0.5 flex items-center text-xs text-faint">
         <div className="flex focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">
           <button
             type="button"

@@ -45,6 +45,7 @@ type Chat struct {
 type Options struct {
 	Folder string             `json:"folder,omitempty"`
 	Model  config.ModelChoice `json:"model,omitzero"`
+	Effort config.Effort      `json:"effort,omitzero"`
 	Notes  []string           `json:"notes,omitempty"`
 	// Condensed stands in for older messages when talking to a model.
 	Condensed Condensed `json:"condensed,omitzero"`
@@ -58,6 +59,8 @@ type Options struct {
 	// own. Places holds every one the user let it work in.
 	Place  string            `json:"place,omitempty"`
 	Places map[string]Access `json:"places,omitempty"`
+	// Moved is set once the user put a conversation in another folder.
+	Moved bool `json:"moved,omitempty"`
 	// Unread is set when Breeze adds something while the user is away.
 	Unread bool    `json:"unread,omitempty"`
 	Follow *Follow `json:"follow,omitempty"`
@@ -156,8 +159,9 @@ type Message struct {
 // NativeSession belongs to exactly one assistant answer. It is consumed
 // before continuing, so an older branch cannot resume a newer conversation.
 type NativeSession struct {
-	ID    string
-	Scope string
+	ID     string
+	Scope  string
+	Effort string `json:",omitempty"`
 }
 
 type Details struct {

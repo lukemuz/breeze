@@ -36,6 +36,7 @@ func (e *Engine) buildChatToolset(sessionID string, s config.Settings, selected 
 	bindings = append(bindings, e.noteSaveBinding(sessionID), e.conversationBinding(sessionID))
 	bindings = append(bindings, e.followBinding(sessionID, s))
 	bindings = append(bindings, e.artifactBindings(sessionID)...)
+	bindings = append(bindings, e.screenBindings(sessionID)...)
 	bindings = append(bindings, e.fileBindings(sessionID)...)
 
 	if c, err := e.chat(context.Background(), sessionID); err == nil && (c.Task == nil || !s.Provider.IsCLI()) {
@@ -128,13 +129,13 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 				return "", errLibrary
 			}
 			art, err := e.changeArtifact(ctx, session, slug, "html", func() (artifacts.Meta, error) {
-				a, err := e.Artifacts.Put(artifacts.Meta{Slug: slug, Title: in.Title, Description: in.Description, RefreshPrompt: in.RefreshPrompt, Chat: session}, in.HTML)
+				a, err := e.Artifacts.Put(artifacts.Meta{Slug: slug, Title: in.Title, Description: in.Description, RefreshPrompt: in.RefreshPrompt, Chat: session, Folder: e.scope(session)}, in.HTML)
 				return a.Meta, err
 			})
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Saved artifact %q (slug=%s). The user can open it from this chat.", art.Title, art.Slug), nil
+			return fmt.Sprintf("Saved artifact %q (slug=%s) as the file %s. The user can open it from this chat.", art.Title, art.Slug, art.File), nil
 		},
 	)
 
@@ -170,7 +171,7 @@ func (e *Engine) artifactBindings(session string) []luft.ToolBinding {
 				return "", err
 			}
 			if _, err := e.changeArtifact(ctx, session, in.Slug, "html", func() (artifacts.Meta, error) {
-				a, err := e.Artifacts.Put(artifacts.Meta{Slug: in.Slug, Chat: session}, html)
+				a, err := e.Artifacts.Put(artifacts.Meta{Slug: in.Slug, Chat: session, Folder: e.scope(session)}, html)
 				return a.Meta, err
 			}); err != nil {
 				return "", err
@@ -230,14 +231,18 @@ func (e *Engine) apartFromData(dir string) bool {
 	if err != nil {
 		return false
 	}
-	data, err := realDir(e.DataDir)
-	if err != nil {
-		return false
-	}
-	for _, pair := range [][2]string{{root, data}, {data, root}} {
-		rel, err := filepath.Rel(pair[0], pair[1])
-		if err != nil || filepath.IsLocal(rel) {
+	// Notes are hidden from the commands that run in a folder, because some
+	// are private. So no such folder may hold them.
+	for _, own := range []string{e.DataDir, e.Shelf.Root} {
+		data, err := realDir(own)
+		if err != nil {
 			return false
+		}
+		for _, pair := range [][2]string{{root, data}, {data, root}} {
+			rel, err := filepath.Rel(pair[0], pair[1])
+			if err != nil || filepath.IsLocal(rel) {
+				return false
+			}
 		}
 	}
 	return true

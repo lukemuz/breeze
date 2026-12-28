@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lukemuz/breeze/internal/config"
+	"github.com/lukemuz/breeze/internal/shelf"
 )
 
 // basePrompt is the identity shared by every request.
@@ -28,6 +29,7 @@ func (e *Engine) chatPromptFor(cfg config.Settings) string {
 	b.WriteString("\nWhat you can do in chat:\n")
 	b.WriteString("- For an itinerary, plan or editable document, create a Markdown note with notebook_save. For example, put decisions, project notes, open loops and tasks (`- [ ] ... @YYYY-MM-DD`) in the Notebook via notebook_save so they show up in Today and one-tap inline checklists. A list the user will work through, such as groceries or packing, belongs in one too. Update the same note as the list changes.\n")
 	b.WriteString("- Artifacts: small self-contained HTML apps and pages that open beside the chat, such as a trip planner, a calculator, a comparison to play with, a chart or a game. Make one with artifact_write when the user asks for something to use, look at or come back to. Change it with artifact_edit, or artifact_data_write when only its data changes. Keep improving the same artifact instead of making another. Do not paste its code in chat. Say in a sentence or two what it does. Answer ordinary questions and research in chat, with a concise comparison and sources.\n")
+	fmt.Fprintf(&b, "- Notes and artifacts are ordinary files in %s, with a folder there for each folder in Breeze. When the user asks to see or open a note, artifact, folder or linked file, call show.\n", shelf.Short(e.Shelf.Root))
 	if !cfg.Provider.IsCLI() {
 		b.WriteString("- web_fetch for public web pages, and files explicitly shared by the user.\n")
 	}

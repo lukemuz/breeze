@@ -329,8 +329,8 @@ func (e *Engine) workIn(ctx context.Context, session, name, why string) (string,
 
 // placeNotice repeats where a chat works once that changed, because earlier
 // messages may say something else.
-func (e *Engine) placeNotice(turn *chatTurn, path []chats.Message) string {
-	moved := slices.ContainsFunc(path, func(m chats.Message) bool {
+func (e *Engine) placeNotice(turn *chatTurn, moved bool, path []chats.Message) string {
+	moved = moved || slices.ContainsFunc(path, func(m chats.Message) bool {
 		return slices.ContainsFunc(m.Content, func(b luft.ContentBlock) bool { return b.Type == luft.TypeToolUse && b.Name == workTool })
 	})
 	switch {

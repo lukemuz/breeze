@@ -133,6 +133,16 @@ export interface ModelOption extends ModelChoice {
   output_price?: number;
   images: boolean;
   created?: number;
+  /** How hard it can think, lowest first. "auto" leaves it to the agent. */
+  efforts?: string[];
+}
+
+/** One of an installed agent's own slash commands. */
+export interface AgentCommand {
+  name: string;
+  /** What can follow the name. */
+  hint?: string;
+  about: string;
 }
 
 export interface PushDevice {
@@ -226,7 +236,27 @@ export interface InboxItem {
   dismissed: boolean;
 }
 
+/** One file or directory, the way a file manager lists it. */
+export interface FolderItem {
+  name: string;
+  dir?: boolean;
+  modified: string;
+  /** What opens for it, if it is more than a file. */
+  note?: string;
+  page?: string;
+  folder?: string;
+}
+export interface FolderPlace {
+  path: string;
+  linked: boolean;
+  items: FolderItem[];
+  more?: number;
+}
+
 export interface Project {
+  /** Where it is on the computer, and where its notes and pages are. */
+  path?: string;
+  notes_path?: string;
   parent?: string;
   subdir?: string;
   closed?: boolean;
@@ -245,6 +275,8 @@ export interface Project {
 export type NoteAccess = 'private' | 'local' | 'selected' | 'general' | 'always';
 export type Task = { line: number; text: string; due?: string; done: boolean };
 export type Note = {
+  /** Its name in the folder. */
+  file?: string;
   editor?: string;
   source_chat?: string;
   archived?: boolean;
@@ -333,6 +365,8 @@ export interface StepDetail {
 }
 
 export interface ArtifactMeta {
+  /** Its name in the folder. */
+  file?: string;
   folder?: string;
   slug: string;
   title: string;
@@ -383,6 +417,9 @@ export interface PublicSettings {
 export interface BreezeState {
   desktop_version?: string;
   library_path?: string;
+  /** The folder with notes, pages and new folders. */
+  files_path?: string;
+  can_open_folders?: boolean;
   device?: string;
   desktop?: { session: string; note?: string };
   chatgpt?: ChatGPTState;
@@ -392,7 +429,7 @@ export interface BreezeState {
   companion_name: string;
   session_id: string;
   threads?: ChatThread[];
-  chat_model?: ModelChoice & { default: boolean };
+  chat_model?: ModelChoice & { default: boolean; effort?: string };
   chat_notes?: NoteRef[];
   chat_follow?: ChatFollow;
   /** Connected tools that may act in this chat without asking. */
@@ -428,6 +465,8 @@ export interface WireEvent {
     | 'tool_output'
     | 'tool_end'
     | 'approval'
+    /** Breeze puts something on screen because the user asked. */
+    | 'show'
     | 'artifact_updated'
     | 'notes_changed'
     | 'state_changed'
@@ -541,6 +580,14 @@ export class BreezeClient {
   models(agent?: string): Promise<{ models: ModelOption[]; problem?: string }> {
     return this.request('/api/models' + (agent ? '?' + new URLSearchParams({ agent }) : ''));
   }
+  /** Sets how hard the chat's model thinks. "auto" leaves it to the model. */
+  setChatEffort(session: string, effort: string): Promise<{ ok: boolean }> {
+    return this.post('/api/chat/effort', { session_id: session, effort });
+  }
+  /** What the agent in this chat offers. It has no commands unless the chat works in a folder. */
+  agentCommands(session: string): Promise<{ commands: AgentCommand[]; efforts: string[] | null }> {
+    return this.request('/api/chat/commands?' + new URLSearchParams({ session }));
+  }
   /** Sends what was left waiting when a reply stopped. */
   sendWaiting(session: string): Promise<unknown> {
     return this.post('/api/chat/waiting', { session_id: session });
@@ -585,6 +632,14 @@ export class BreezeClient {
   }
   toggleFolderTask(folder: string, path: string, revision: string, line: number, done: boolean): Promise<Preview> {
     return this.post('/api/folder/file', { folder, path, revision, line, done });
+  }
+  /** The real files of a folder. */
+  contents(folder: string, path = ''): Promise<{ places: FolderPlace[] }> {
+    return this.request('/api/folder/contents?' + new URLSearchParams({ folder, path }));
+  }
+  /** Shows a folder in the file manager of this computer. */
+  openFolder(folder: string, linked: boolean) {
+    return this.post('/api/folder/open', { folder, linked });
   }
   folderFiles(folder: string): Promise<{ files: string[] }> {
     return this.request('/api/folder/files?' + new URLSearchParams({ folder }));

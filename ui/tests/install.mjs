@@ -38,10 +38,6 @@ echo '{"type":"result","subtype":"success","session_id":"claude-chat","result":"
 await fs.writeFile(
   home + '/agy',
   `#!/bin/sh
-if [ "$1" = models ]; then
-  printf 'example-high\\tExample (High)\\n'
-  exit 0
-fi
 [ "$1" = acp ] || exit 1
 exec "${process.execPath}" "$HOME/acp.cjs"
 `,
@@ -55,7 +51,7 @@ let prompt;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params, result } = JSON.parse(line);
   fs.appendFileSync(process.env.HOME + '/agy.input', line + '\\n');
-  if (method === 'session/new') return send({ id, result: { sessionId } });
+  if (method === 'session/new') return send({ id, result: { sessionId, models: { availableModels: [{ modelId: 'example-high', name: 'Example (High)' }] } } });
   if (method === 'session/prompt') {
     prompt = id;
     return send({ id: 'review', method: 'session/request_permission', params: {
@@ -107,6 +103,9 @@ try {
   await button('All options').click();
   assert.equal(await page.getByText(/demo/i).count(), 0);
   await button('Set up later').click();
+  await page.getByRole('textbox', { name: 'Message Breeze' }).waitFor();
+  if (process.env.BREEZE_TEST_SCREENSHOTS)
+    await page.screenshot({ path: process.env.BREEZE_TEST_SCREENSHOTS + '/desktop-start.png', animations: 'disabled' });
   await fs.mkdir(home + '/git_repos/alpha', { recursive: true });
   await fs.mkdir(home + '/git_repos/beta');
   await fs.writeFile(home + '/git_repos/alpha/one.md', 'first');
@@ -117,15 +116,18 @@ try {
     assert.equal((await response).status(), 200);
     assert.match(await fs.readFile(home + '/opened', 'utf8'), expected);
   };
+  // The first launch is in the unified layout, which tests/calm.mjs covers. The rest is about the classic one.
+  await button('Settings').click();
+  await button('Switch to classic layout').click();
   await page.locator('header').getByRole('button', { name: 'Library' }).click();
-  await reveal('Open in file manager', /\.breeze\/notebook$/);
+  await reveal('Open in file manager', /\/Documents\/Breeze$/);
   await page.getByRole('main').getByRole('button', { name: 'Add existing folder' }).click();
   await button('Enter path').click();
   await page.getByLabel('Directory path').fill('~/git_repos');
   await button('Add to Library').click();
   await button('readme.md').waitFor();
   await reveal('Open in file manager', /\/git_repos$/);
-  await reveal('Show notes on disk', /\.breeze\/notebook\/folder-git-repos-/);
+  await reveal('Show notes on disk', /\/Documents\/Breeze\/git_repos$/);
   assert.deepEqual((await fs.readdir(home + '/git_repos')).sort(), ['alpha', 'beta', 'readme.md']);
   await button('Work in alpha').click();
   await button('one.md').waitFor();

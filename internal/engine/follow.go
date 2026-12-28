@@ -439,6 +439,7 @@ func (e *Engine) StopFollow(ctx context.Context, session string) error {
 	e.interrupt(c.ID)
 	return e.changeChat(ctx, c.ID, func(c *chats.Chat) error {
 		c.Follow = nil
+		c.Unread = false
 		return nil
 	})
 }

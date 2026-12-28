@@ -384,6 +384,29 @@ func TestArtifactsAreNotServedRawAndDataPersists(t *testing.T) {
 	}
 }
 
+func TestFoldersAreReadableButOpenOnlyHere(t *testing.T) {
+	e := newEnv(t)
+	resp := e.do(t, http.MethodGet, "/api/folder/contents?folder=", nil)
+	var got struct {
+		Places []struct {
+			Path  string
+			Items []struct{ Name, Page string }
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || len(got.Places) != 1 || len(got.Places[0].Items) != 2 || got.Places[0].Items[0].Page == "" {
+		t.Fatal(got, err)
+	}
+	if resp := e.do(t, http.MethodGet, "/api/folder/contents?folder=nowhere", nil); resp.StatusCode != 400 {
+		t.Fatal(resp.StatusCode)
+	}
+	// These must never reach the file manager.
+	for _, h := range [][2]string{{"X-Forwarded-For", "192.0.2.1"}, {"Forwarded", "for=192.0.2.1"}, {"Origin", "https://example.org"}} {
+		if resp := e.do(t, http.MethodPost, "/api/folder/open", map[string]any{"folder": ""}, h[0], h[1]); resp.StatusCode != 403 {
+			t.Fatal(h, resp.StatusCode)
+		}
+	}
+}
+
 func TestScheduledChatKeepsGoing(t *testing.T) {
 	e := newEnv(t)
 	e.eng.SetCustomProvider(&morningModel{create: json.RawMessage(`{"what":"watch the Tauri changelog for v3","next":"6h","asked":true}`)})
