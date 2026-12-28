@@ -181,9 +181,9 @@ try {
     await page.getByText(/caught up|need|new/).first().waitFor();
     // Desktop opens with the workspace sidebar visible by default, with unified Files (no separate Notes/Pages nav).
     await side.waitFor();
-    for (const nav of ['Today', 'Ongoing', 'Settings']) await side.getByRole('button', { name: nav, exact: true }).waitFor();
-    assert.equal(await side.getByRole('button', { name: 'Notes', exact: true }).count(), 0);
-    assert.equal(await side.getByRole('button', { name: 'Pages', exact: true }).count(), 0);
+    for (const nav of ['Today', 'Settings']) await side.getByRole('button', { name: nav, exact: true }).waitFor();
+    for (const nav of ['Notes', 'Pages', 'Ongoing'])
+      assert.equal(await side.getByRole('button', { name: nav, exact: true }).count(), 0);
     await side.getByRole('button', { name: 'Search chats, notes and files' }).waitFor();
     await computer.look('start');
 
@@ -348,10 +348,11 @@ try {
   const again = await screen(small, 'phone-later');
   await again.page.goto(url);
   for (const s of [waiting, again]) await s.page.getByText('One thing needs you, and one is new.').waitFor();
-  // Sidebar groups chats by live state (Waiting, Recurring, Idle).
+  // Sidebar groups chats by live state (Waiting, Ongoing, Idle).
   const wSide = waiting.page.locator('#side');
   await wSide.getByRole('button', { name: /^Waiting/ }).waitFor();
-  await wSide.getByRole('button', { name: /^Recurring/ }).waitFor();
+  await wSide.getByRole('button', { name: /^Ongoing/ }).waitFor();
+  await wSide.getByRole('button', { name: /Flight prices.*Next look tomorrow.*\d:\d\d/ }).waitFor();
   await wSide.getByRole('button', { name: /^Idle/ }).waitFor();
   // Today shows tasks, scheduled checks, and 1-tap dismissible updates.
   await wSide.getByRole('button', { name: /^Today/ }).click();
@@ -363,7 +364,8 @@ try {
   await again.page.getByText(/^One thing needs you\.$/).waitFor();
   assert.equal(await waiting.page.getByText(/Snoozed and reviewed/).count(), 0);
   await Promise.all([waiting.look('today-after-dismiss'), again.look('needs')]);
-  await wSide.getByRole('button', { name: /^Ongoing/ }).click();
+  // The page that manages every schedule opens from Today.
+  await waiting.page.getByRole('button', { name: 'Manage' }).click();
   await waiting.page.getByRole('heading', { name: 'Ongoing' }).waitFor();
   await waiting.look('ongoing');
   await again.by('button', /Work in/).click();

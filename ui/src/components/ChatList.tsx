@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Archive, MoreHorizontal, Pencil, Repeat, Settings, Square, Trash2, X } from 'lucide-react';
 import type { ChatThread } from '../lib/api';
 import { errorMessage, relativeTime } from '../lib/format';
-import { followStatus } from '../lib/follow';
+import { followShort, followStatus } from '../lib/follow';
 import { chatTitle } from '../lib/notes';
 import { useWorkspace } from '../lib/workspace';
 import { FolderTree, type FolderNav } from './Folders';
@@ -93,7 +93,12 @@ export function ChatRow({
           </span>
         )}
         {!thread.empty && !thread.asking && !thread.copy && (
-          <span className="chat-time shrink-0 text-xs text-faint">{relativeTime(thread.updated_at).replace(/^just | ago$/, '')}</span>
+          <span
+            title={thread.follow && followStatus(thread.follow)}
+            className={'chat-time shrink-0 text-xs ' + (thread.follow?.failing ? 'text-accent' : 'text-faint')}
+          >
+            {thread.follow ? followShort(thread.follow) : relativeTime(thread.updated_at).replace(/^just | ago$/, '')}
+          </span>
         )}
       </button>
       {!thread.empty ? (
@@ -103,7 +108,7 @@ export function ChatRow({
           items={[
             { label: 'Rename', icon: Pencil, onSelect: () => setName(title) },
             !!thread.follow && {
-              label: 'Stop recurring',
+              label: 'Stop checking',
               icon: Square,
               onSelect: () =>
                 void w.client.follow(thread.id, 'stop').then(

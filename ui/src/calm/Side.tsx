@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   PanelLeftClose,
-  Repeat,
   Search,
   Settings,
   SquarePen,
@@ -18,7 +17,7 @@ import { ongoing } from '../lib/follow';
 import type { Source } from '../lib/start';
 import { useWorkspace } from '../lib/workspace';
 import { Explorer } from './Explorer';
-import { StatusDot, type Status } from './Icons';
+import type { Status } from './Icons';
 
 const mac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac');
 const navRow =
@@ -27,7 +26,7 @@ const footerBtn =
   'flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-dim transition-colors hover:bg-hover hover:text-ink';
 const CHAT_GROUPS_KEY = 'breeze.chatGroups';
 
-type ChatBucket = 'waiting' | 'working' | 'recurring' | 'idle' | 'completed';
+type ChatBucket = 'waiting' | 'working' | 'ongoing' | 'idle' | 'completed';
 
 interface BucketSpec {
   id: ChatBucket;
@@ -41,7 +40,7 @@ interface BucketSpec {
 function categorizeChats(all: ChatThread[], hasDraft: (id: string) => boolean): BucketSpec[] {
   const waiting: ChatThread[] = [];
   const working: ChatThread[] = [];
-  const recurring: ChatThread[] = [];
+  const following: ChatThread[] = [];
   const idle: ChatThread[] = [];
   const completed: ChatThread[] = [];
 
@@ -49,7 +48,7 @@ function categorizeChats(all: ChatThread[], hasDraft: (id: string) => boolean): 
     if (t.empty && !hasDraft(t.id)) continue;
     if (t.asking || t.copy) waiting.push(t);
     else if (t.busy || t.running || t.follow?.checking) working.push(t);
-    else if (t.follow) recurring.push(t);
+    else if (t.follow) following.push(t);
     else if (t.parent) completed.push(t);
     else idle.push(t);
   }
@@ -57,7 +56,7 @@ function categorizeChats(all: ChatThread[], hasDraft: (id: string) => boolean): 
   return [
     { id: 'waiting', label: 'Waiting', items: waiting, dot: 'need', defaultOpen: true, limit: 15 },
     { id: 'working', label: 'Working', items: working, dot: 'work', defaultOpen: true, limit: 15 },
-    { id: 'recurring', label: 'Recurring', items: recurring, dot: 'new', defaultOpen: true, limit: 15 },
+    { id: 'ongoing', label: 'Ongoing', items: ongoing(following), dot: 'new', defaultOpen: true, limit: 15 },
     { id: 'idle', label: 'Idle', items: idle, defaultOpen: true, limit: 25 },
     { id: 'completed', label: 'Completed', items: completed, defaultOpen: false, limit: 15 },
   ];
@@ -115,9 +114,6 @@ export function Side({
 
   const threads = w.state?.threads ?? [];
   const pendingCount = (w.state?.approvals ?? []).filter((a) => a.status === 'pending').length;
-  const activeOngoing = ongoing(threads).filter((t) => !t.follow?.paused).length;
-  const activeTasks = threads.filter((t) => t.parent && (t.running || t.busy || t.copy)).length;
-  const ongoingTotal = activeOngoing + activeTasks;
 
   const buckets = categorizeChats(threads, chats.hasDraft);
   const nonEmpty = buckets.filter((b) => b.items.length > 0);
@@ -217,21 +213,6 @@ export function Side({
                 {pendingCount > 0 && (
                   <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-accent">
                     {pendingCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                aria-current={screen === 'ongoing' ? 'page' : undefined}
-                className={navRow + (screen === 'ongoing' ? ' bg-active font-medium text-strong' : '')}
-                onClick={go(() => nav.section('ongoing'))}
-              >
-                <Repeat size={15} className="shrink-0 text-dim" />
-                <span className="flex-1 text-left">Ongoing</span>
-                {ongoingTotal > 0 && (
-                  <span className="flex items-center gap-1.5 text-xs tabular-nums text-dim">
-                    <StatusDot is={activeTasks > 0 ? 'work' : 'new'} />
-                    {ongoingTotal}
                   </span>
                 )}
               </button>

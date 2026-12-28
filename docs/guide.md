@@ -91,7 +91,7 @@ New chats and tasks start with what you chose on the folder's page, and so does 
 
 ## Finding your way
 
-Breeze opens on a fresh start screen with the message box front and center, showing anything waiting for your approval, tasks due today and your pinned pages. The sidebar lists **Today**, **Ongoing**, **Notes**, **Pages**, your real folders as a file tree and recent chats (toggle it with **Ctrl+B** on desktop or the menu button on a phone). **Folders are ordinary folders on your computer.** **Open in file manager** opens them there.
+Breeze opens on a fresh start screen with the message box front and center, showing anything waiting for your approval, tasks due today and your pinned pages. The sidebar lists **Today**, your real folders as a file tree and your chats, grouped by what they are doing (toggle it with **Ctrl+B** on desktop or the menu button on a phone). **Folders are ordinary folders on your computer.** **Open in file manager** opens them there.
 
 Choose Light, Dark or System appearance under **Settings → Appearance**, where you can also switch to the classic layout.
 
@@ -124,7 +124,7 @@ OpenRouter [charges for each search](https://openrouter.ai/docs/guides/features/
 Ask in any chat, in your own words. Breeze decides when to look again from what you asked. Correct it the same way: “only on weekdays” or “stop telling me about layovers”.
 
 - **You start it.** If you didn't ask, Breeze has to ask you first.
-- **You can see it.** The bar at the top shows what it is doing, when it looks next and what recent checks found. **Library → Ongoing** lists every chat that keeps going.
+- **You can see it.** The bar at the top shows what it is doing, when it looks next and what recent checks found. The **Ongoing** group in the sidebar lists the chats that keep going and when each looks next. **Today → Manage** shows them all with their controls (**Library → Ongoing** in the classic layout).
 - **It goes on where it started.** A check on a project works in that folder with the permissions you gave the chat there. If a command it needs is not allowed yet, it asks you each time. **Always in this chat** ends that.
 - **You can end it.** Use **Check now**, **Pause** or **Stop**, or say so. Archiving the chat also stops it.
 - **It notices when you lose interest.** After five updates you haven't opened, over at least three days, it pauses and asks.
@@ -135,7 +135,7 @@ Each check uses your model's allowance. A chat checks at most every five minutes
 
 ### Background tasks
 
-For longer work, such as research, or several changes at once, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. **Library → Ongoing** lists them.
+For longer work, such as research, or several changes at once, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. They are under **Working** in the sidebar, then **Completed** (**Library → Ongoing** in the classic layout).
 
 When several tasks may change the same Git project, each works in a separate copy, which starts from your files as they are. Edits there don't ask first, because nothing reaches the project until you open the task, look at the changed files and choose **Bring into the project**. That commits nothing. If the project changed the same lines meanwhile, **Combine both** lets the task sort it out, and you review it again.
 

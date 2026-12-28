@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { followStatus, lookTime, ongoing } from '../src/lib/follow.ts';
+import { followShort, followStatus, lookTime, ongoing } from '../src/lib/follow.ts';
 import { answerVersions } from '../src/lib/chat.ts';
 
 const now = new Date(2026, 0, 14, 22, 0); // A Wednesday.
@@ -23,6 +23,17 @@ test('status covers every state a chat can be in', () => {
   assert.equal(followStatus({ ...f, next: undefined, paused: true }, false, now), 'Paused');
   assert.equal(followStatus({ ...f, checking: true }, false, now), 'Looking now…');
   assert.equal(followStatus({ ...f, checking: true }, true, now), 'Needs your OK');
+});
+
+test('a sidebar row says when a chat looks next', () => {
+  const f = { what: 'x', since: at(1, 1), next: at(15, 1) };
+  assert.equal(followShort(f, now), clock(15, 1));
+  assert.equal(followShort({ ...f, next: at(19, 9) }, now), new Date(2026, 0, 19).toLocaleDateString(undefined, { weekday: 'short' }));
+  assert.match(followShort({ ...f, next: at(28, 9) }, now), /28/);
+  assert.equal(followShort({ ...f, next: at(14, 1) }, now), 'soon');
+  assert.equal(followShort({ ...f, next: undefined }, now), 'Your turn');
+  assert.equal(followShort({ ...f, next: undefined, paused: true }, now), 'Paused');
+  assert.equal(followShort({ ...f, checking: true }, now), 'now');
 });
 
 test('ongoing chats list what needs the user first and paused ones last', () => {
