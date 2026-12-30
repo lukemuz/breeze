@@ -231,7 +231,9 @@ func (f *fake) act(ask func(id, kind, subject, text string) bool, report func(id
 			subject, text := rest, ""
 			if verb == "edit" {
 				subject, text, _ = strings.Cut(rest, " ")
-				subject = filepath.Join(f.log.Dir, subject)
+				if !filepath.IsAbs(subject) {
+					subject = filepath.Join(f.log.Dir, subject)
+				}
 			}
 			ok := ask(id, verb, subject, text)
 			f.log.Decisions = append(f.log.Decisions, ok)

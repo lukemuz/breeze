@@ -456,3 +456,116 @@ func TestAgentsGoFromFolderToFolder(t *testing.T) {
 		})
 	}
 }
+
+// An agent that runs a command or edits a file inside a linked folder before
+// calling work_in gets a normal Work in prompt and continues in that folder.
+func TestAgentStepsAskToWorkInLinkedFolder(t *testing.T) {
+	log := agentstest.Install(t)
+	for _, kind := range agentKinds {
+		t.Run(string(kind), func(t *testing.T) {
+			e, ctx := newTestEngine(t), t.Context()
+			useAgents(t, e, true)
+			one := linkFolder(t, e, "One", map[string]string{"a.txt": "old\n"})
+			two := linkFolder(t, e, "Two", map[string]string{"b.txt": "old\n"})
+			all := linkFolder(t, e, "Projects", map[string]string{"site/.git/config": "", "site/src/c.txt": "old\n"})
+			agentChat(t, e, MainSession, kind)
+
+			// A sibling prefix or an ambiguous two-folder command stays blocked without asking.
+			stop := answer(t, e, yes)
+			if _, err := e.SendMessage(ctx, MainSession, "run ls "+one+"-other\nrun ls "+one+" "+two); err != nil {
+				t.Fatal(err)
+			}
+			if asked := stop(); len(asked) != 0 || getChat(t, e, MainSession).Place != "" {
+				t.Fatalf("unexpected promotion: %v place=%q", asked, getChat(t, e, MainSession).Place)
+			}
+
+			// Declining Work in leaves the chat outside the folder.
+			stop = answer(t, e, func(approvals.Item) approvals.Decision { return approvals.Decision{} })
+			if _, err := e.SendMessage(ctx, MainSession, "run rg voice "+one); err != nil {
+				t.Fatal(err)
+			}
+			if asked := stop(); len(asked) != 1 || asked[0] != "Work in One?" || getChat(t, e, MainSession).Place != "" {
+				t.Fatalf("declined work_in: %v place=%q", asked, getChat(t, e, MainSession).Place)
+			}
+
+			// Approving Work in for a command moves the agent into the folder and continues.
+			stop = answer(t, e, yes)
+			if _, err := e.SendMessage(ctx, MainSession, "run rg voice "+one); err != nil {
+				t.Fatal(err)
+			}
+			asked := stop()
+			if len(asked) != 2 || asked[0] != "Work in One?" || !strings.Contains(asked[1], "run a command") {
+				t.Fatalf("expected Work in then command approval: %v", asked)
+			}
+			if run := agentstest.Last(t, log, string(kind)); run.Dir != one || getChat(t, e, MainSession).Place != "one" {
+				t.Fatalf("did not move to One: dir=%q place=%q", run.Dir, getChat(t, e, MainSession).Place)
+			}
+
+			// Leaving and editing a file inside a nested repo promotes straight to that repo.
+			if err := e.LeaveFolder(ctx, MainSession); err != nil {
+				t.Fatal(err)
+			}
+			stop = answer(t, e, func(i approvals.Item) approvals.Decision {
+				return approvals.Decision{Approved: true, Auto: i.CanAuto}
+			})
+			targetFile := filepath.Join(all, "site", "src", "c.txt")
+			if _, err := e.SendMessage(ctx, MainSession, "edit "+targetFile+" fixed"); err != nil {
+				t.Fatal(err)
+			}
+			asked = stop()
+			if len(asked) != 1 || asked[0] != "Work in Projects / site?" || contents(t, filepath.Join(all, "site"), "src/c.txt") != "fixed\n" {
+				t.Fatalf("nested repo edit promotion failed: %v content=%q", asked, contents(t, filepath.Join(all, "site"), "src/c.txt"))
+			}
+		})
+	}
+}
+
+// Agents without native directory/search tools get Breeze's read-only browse
+// tools until they move into a working folder.
+func TestAgentsBrowseToolsWithoutFolder(t *testing.T) {
+	log := agentstest.Install(t)
+	for _, kind := range agentKinds {
+		t.Run(string(kind), func(t *testing.T) {
+			e, ctx := newTestEngine(t), t.Context()
+			useAgents(t, e, true)
+			linkFolder(t, e, "Demo", map[string]string{"voice.txt": "whisper runs locally\n"})
+			agentChat(t, e, MainSession, kind)
+
+			prompt := "Hi"
+			if kind != config.ProviderClaudeCode {
+				prompt = `tool Grep {"path":"Demo","pattern":"whisper"}`
+			}
+			stop := answer(t, e, yes)
+			reply, err := e.SendMessage(ctx, MainSession, prompt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if asked := stop(); len(asked) != 0 {
+				t.Fatalf("browse needed approval: %v", asked)
+			}
+			run := agentstest.Last(t, log, string(kind))
+			wantBrowse := kind != config.ProviderClaudeCode
+			for _, name := range []string{"Grep", "Glob", "list_directory", "read_file"} {
+				if slices.Contains(run.Tools, name) != wantBrowse {
+					t.Fatalf("%s tool %s present=%v want=%v (%v)", kind, name, !wantBrowse, wantBrowse, run.Tools)
+				}
+			}
+			if wantBrowse && !strings.Contains(reply.Body, "whisper runs locally") {
+				t.Fatalf("browse Grep did not return match: %q", reply.Body)
+			}
+
+			// Moving into the folder switches back to the agent's own tools.
+			stop = answer(t, e, yes)
+			if _, err := e.SendMessage(ctx, MainSession, `tool work_in {"folder":"Demo","why":"Inspect"}`); err != nil {
+				t.Fatal(err)
+			}
+			_ = stop()
+			run = agentstest.Last(t, log, string(kind))
+			for _, name := range []string{"Grep", "Glob", "list_directory", "read_file"} {
+				if slices.Contains(run.Tools, name) {
+					t.Fatalf("%s kept browse tool %s after work_in: %v", kind, name, run.Tools)
+				}
+			}
+		})
+	}
+}

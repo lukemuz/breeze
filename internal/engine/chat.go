@@ -403,7 +403,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			e.mu.Lock()
 			turn.opened = native.folder
 			e.mu.Unlock()
-			here = e.agentPrompt(sessionID, native.folder, native.write, second) + focus
+			here = e.agentPrompt(sessionID, native.agent.Kind, native.folder, native.write, second) + focus
 		}
 		if stored.Folder != "" {
 			here += fmt.Sprintf("\nThis conversation belongs to folder %q. Keep its decisions here and cite the relevant note titles. Never put folder details in global memory.\n", e.Projects.DisplayPath(stored.Folder))
@@ -428,7 +428,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			ts = e.wakeTools(ts, turn)
 		}
 		if native != nil {
-			ts = agentTools(ts)
+			ts = agentTools(ts, native.agent.Kind, native.write)
 		}
 		return ts
 	}
@@ -600,6 +600,7 @@ func (e *Engine) sendMessage(ctx context.Context, req ChatRequest, accepted chan
 			// It opens a folder only when it starts, so it starts again there
 			// and goes on from what it did so far. The user sees one reply.
 			here = setting()
+			native.tools = buildTools()
 			if background, stepErr = e.liveNotes(turn, attached, room); stepErr != nil {
 				break
 			}
