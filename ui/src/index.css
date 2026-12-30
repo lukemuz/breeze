@@ -114,6 +114,11 @@
   .breeze-md {
     overflow-wrap: anywhere;
   }
+  /* Wide tables scroll sideways instead of squeezing words into letters. */
+  .breeze-md :is(th, td) {
+    min-width: 5.5rem;
+    overflow-wrap: break-word;
+  }
   .breeze-md input[type='checkbox'] {
     margin-right: 6px;
     vertical-align: -0.2em;

@@ -61,6 +61,7 @@ type StateResponse struct {
 	// AboutMe is the note about the user, or empty while there is none.
 	AboutMe    string                `json:"about_me"`
 	Artifacts  []artifactView        `json:"artifacts"`
+	Pins       []string              `json:"pins"`
 	Settings   config.PublicSettings `json:"settings"`
 	ServerTime string                `json:"server_time"`
 }
@@ -125,6 +126,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		ChatAuto:      s.engine.Auto(r.Context(), sessionID),
 		AboutMe:       s.engine.Memory.ID(),
 		Artifacts:     views,
+		Pins:          append([]string{}, settings.Pins...),
 		Settings:      settings.Public(),
 		ServerTime:    time.Now().UTC().Format(time.RFC3339),
 	})

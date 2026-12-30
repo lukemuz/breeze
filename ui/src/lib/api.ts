@@ -450,6 +450,8 @@ export interface BreezeState {
   chat_auto: boolean;
   /** The note about the user. Empty while there is none. */
   about_me: string;
+  /** Pinned notes and files, as note:ID or file:FOLDER/PATH. Pages have their own mark. */
+  pins?: string[];
   artifacts: ArtifactMeta[];
   settings: PublicSettings;
   server_time: string;
@@ -830,6 +832,10 @@ export class BreezeClient {
       method: 'PUT',
       body: JSON.stringify(data ?? {}),
     });
+  }
+  /** Pins a note:ID or file:FOLDER/PATH. */
+  pinFile(item: string, pinned: boolean): Promise<{ ok: boolean }> {
+    return this.post('/api/folder/pin', { item, pinned });
   }
   pinArtifact(slug: string, pinned: boolean): Promise<{ ok: boolean }> {
     return this.post(`/api/artifacts/${encodeURIComponent(slug)}/pin`, { pinned });

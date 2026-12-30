@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Archive, CheckCheck, Download, History, MoreHorizontal, Pencil, RefreshCw, Undo2 } from 'lucide-react';
 import { Bar } from '../calm/Bar';
 import type { Note } from '../lib/api';
+import { usePins } from '../lib/pins';
 import { useWorkspace } from '../lib/workspace';
 import { errorMessage, relativeTime } from '../lib/format';
 import { sharing } from '../lib/notes';
@@ -27,6 +28,7 @@ export function Document({
   bar?: HTMLElement | null;
 }) {
   const w = useWorkspace();
+  const pins = usePins();
   const completed = note.tasks.filter((t) => t.done).length;
   const total = note.tasks.length;
   const [draft, edit] = useState<Note>();
@@ -86,6 +88,7 @@ export function Document({
     }
   };
   const menuItems = [
+    pins.item('note:' + note.id),
     { label: 'Earlier versions', icon: History, onSelect: showHistory },
     {
       label: 'Download .md',
@@ -258,6 +261,7 @@ export function Document({
 
 export function FilePreview({ file, update, bar }: { file: FileView; update: (f: FileView) => void; bar?: HTMLElement | null }) {
   const w = useWorkspace();
+  const pins = usePins();
   const markdown = /\.(md|markdown)$/i.test(file.path);
   const tasks = file.data.tasks ?? [];
   const completed = tasks.filter((t) => t.done).length;
@@ -315,6 +319,7 @@ export function FilePreview({ file, update, bar }: { file: FileView; update: (f:
             label="More for this file"
             className={paneIcon}
             items={[
+              pins.item('file:' + file.folder + '/' + file.path),
               { label: file.data.diff ? 'Show the file' : 'Git diff', onSelect: () => void refresh(!file.data.diff) },
               { label: 'Refresh', icon: RefreshCw, onSelect: () => void refresh() },
             ]}

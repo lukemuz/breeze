@@ -131,6 +131,22 @@
   border-radius: 0.4rem;
   color: var(--color-faint);
 }
+.studio-tree-row .pin {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.4rem;
+  color: var(--color-faint);
+}
+.studio-tree-row .pin[aria-pressed='true'] {
+  color: var(--color-accent);
+}
+.studio-tree-row .pin[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.studio-tree-row .pin:hover,
 .studio-tree-row .more:hover {
   background: var(--color-active);
   color: var(--color-ink);
@@ -149,6 +165,7 @@
   background: var(--color-active);
 }
 @media (hover: hover) {
+  .studio-tree-row:not(:hover, :focus-within) .pin[aria-pressed='false'],
   .studio-tree-row:not(:hover, :focus-within) .more {
     display: none;
   }
@@ -162,6 +179,10 @@
   }
   .studio-tree-row .name {
     font-size: 0.9rem;
+  }
+  .studio-tree-row :is(.pin, .more) {
+    width: 2.5rem;
+    height: 2.5rem;
   }
 }
 

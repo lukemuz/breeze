@@ -65,6 +65,17 @@ func TestSignInAPhone(t *testing.T) {
 	call(200, "POST", "/api/chat/access", auth, map[string]any{"auto": false})
 	// It can also end a chat's work in a folder.
 	call(200, "POST", "/api/chat/leave", auth, map[string]any{"session_id": "main"})
+	// Pins are shared, so a phone can change them.
+	for _, c := range []struct {
+		pinned bool
+		want   int
+	}{{true, 1}, {true, 1}, {false, 0}} {
+		call(200, "POST", "/api/folder/pin", auth, map[string]any{"item": "file:shop/a.md", "pinned": c.pinned})
+		if n := len(e.state(t).Pins); n != c.want {
+			t.Fatalf("%d pins, want %d", n, c.want)
+		}
+	}
+	call(400, "POST", "/api/folder/pin", auth, map[string]any{"item": "/etc/passwd", "pinned": true})
 	call(403, "POST", "/api/projects", auth, map[string]any{"name": "x", "root": "/"})
 	call(200, "DELETE", "/api/phone/devices/self", auth, nil)
 	call(401, "GET", "/api/state", auth, nil)

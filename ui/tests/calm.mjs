@@ -202,6 +202,33 @@ try {
     await side.getByTitle('~/code/shop', { exact: true }).click();
     await side.getByTitle('tests', { exact: true }).waitFor();
     await computer.look('sidebar');
+    // The whole list folds away and stays so. One click closes every folder.
+    const heading = side.getByRole('button', { name: 'Files', exact: true });
+    const tree = side.getByRole('region', { name: 'Files' }).locator('.studio-tree-row');
+    await heading.click();
+    assert.equal(await tree.count(), 0);
+    await page.reload();
+    await heading.waitFor();
+    assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+    await heading.click();
+    await side.getByTitle('tests', { exact: true }).waitFor();
+    await side.getByRole('button', { name: 'Collapse all folders' }).click();
+    assert.equal(await tree.count(), 2);
+    await computer.look('sidebar-collapsed');
+    await tree.locator('.name').first().click();
+    await side.getByTitle('Lisbon trip', { exact: true }).click();
+    await side.getByTitle('~/code/shop', { exact: true }).click();
+
+    // Any file pins with one click, stays at the top, and unpins from there.
+    const pinned = side.getByRole('region', { name: 'Pinned' });
+    for (const name of ['Hotels.md', 'README.md']) {
+      await row(name).hover();
+      await row(name).getByRole('button', { name: 'Pin ' + name }).click();
+      await pinned.getByText(name).waitFor();
+    }
+    await computer.look('pinned');
+    await pinned.getByRole('button', { name: 'Pin README.md' }).click();
+    await pinned.getByText('README.md').waitFor({ state: 'detached' });
 
     await row('Lisbon trip').hover();
     await row('Lisbon trip').getByRole('button', { name: 'Options for Lisbon trip' }).click();
@@ -286,6 +313,11 @@ try {
     await phone.by('button', 'Show sidebar').click();
     await phone.page.locator('#side').getByText('shop', { exact: true }).waitFor();
     await phone.look('sidebar');
+    // A pinned page opens from the top of the phone's sidebar even with the files folded away.
+    await phone.by('button', 'Files', true).tap();
+    await phone.page.getByRole('region', { name: 'Pinned' }).getByText('Money.html').waitFor();
+    await phone.look('sidebar-folded');
+    await phone.by('button', 'Files', true).tap();
     await phone.page.locator('#side').getByTitle('Lisbon trip', { exact: true }).tap();
     await phone.by('button', 'Options for Lisbon trip').tap();
     await phone.page.getByRole('menuitem', { name: 'Browse folder' }).tap();
@@ -303,6 +335,15 @@ try {
     await phone.say('Is that enough for the trip?', 'Almost. You are €10 short.');
     await phone.page.getByText('Almost. You are €10 short.').first().waitFor();
     await phone.look('answer');
+    // A wide table scrolls inside its own box and keeps its words whole.
+    await phone.say(
+      'Compare the hotels',
+      '| Hotel | Neighbourhood | Breakfast | Cancellation | Price |\n|---|---|---|---|---|\n| Alfama House | Near the tram and the river | Included on weekdays | Free until Thursday | €140 |\n| Bairro Rooms | Uphill and lively at night | Not available | Nonrefundable | €95 |',
+    );
+    const table = phone.page.locator('.breeze-md table').last();
+    await table.waitFor();
+    assert.ok(await table.evaluate((el) => el.parentElement.scrollWidth > el.parentElement.clientWidth), 'a wide table scrolls');
+    await phone.look('table');
   };
 
   // Both light and dark themes work cleanly, and classic layout stays one click away.

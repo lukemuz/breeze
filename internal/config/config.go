@@ -59,7 +59,10 @@ type Settings struct {
 	// DefaultProvider is the saved provider that a chat's own model replaced.
 	DefaultProvider ProviderKind `json:"-"`
 	// FavoriteModels are "provider:model" keys shown first in the picker.
-	FavoriteModels   []string               `json:"favorite_models,omitempty"`
+	FavoriteModels []string `json:"favorite_models,omitempty"`
+	// Pins are the notes and files kept at the top, as note:ID or
+	// file:FOLDER/PATH. Pages keep their own mark.
+	Pins             []string               `json:"pins,omitempty"`
 	OpenRouterAPIKey string                 `json:"openrouter_api_key,omitempty"`
 	LocalBaseURL     string                 `json:"local_base_url"`
 	LocalModel       string                 `json:"local_model"`

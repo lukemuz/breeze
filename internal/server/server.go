@@ -218,6 +218,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/folder/contents", s.handleContents)
 	m.HandleFunc("POST /api/folder/open", s.handleOpenFolder)
 	m.HandleFunc("POST /api/folder/file", s.handleSaveFolderFile)
+	m.HandleFunc("POST /api/folder/pin", s.handlePin)
 	m.HandleFunc("GET /api/folder/files", s.handleFolderFiles)
 	m.HandleFunc("GET /api/projects", s.handleProjects)
 	m.HandleFunc("POST /api/projects", s.handleProjects)

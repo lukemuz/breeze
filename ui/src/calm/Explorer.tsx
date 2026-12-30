@@ -1,9 +1,10 @@
-import { ChevronRight, FilePlus2, FolderOpen, FolderPlus, Link2, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
+import { ChevronRight, ChevronsDownUp, FilePlus2, FolderOpen, FolderPlus, Link2, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FolderItem, FolderPlace, Project } from '../lib/api';
 import type { FileView, FolderNav } from '../components/Folders';
 import { Menu } from '../components/Menu';
 import { errorMessage } from '../lib/format';
+import { usePins } from '../lib/pins';
 import type { Source } from '../lib/start';
 import { useWorkspace } from '../lib/workspace';
 import { DirIcon, DocIcon } from './Icons';
@@ -17,6 +18,9 @@ interface Dir {
 const keyOf = (d: Dir) => (d.linked ? 'at:' : 'in:') + d.folder + '/' + d.path;
 const HOME: Dir = { folder: '', path: '', linked: false };
 const OPEN = 'breeze.tree';
+const REVEALED = 'breeze.treeRevealed.';
+/** Kept with the open directories. Their keys start with in: or at:. */
+const SECTION = 'files';
 
 /** Real folders on the computer as a clean file tree. What the open chat uses is marked inline. */
 export function Explorer({
@@ -35,6 +39,7 @@ export function Explorer({
   go: (act: () => void) => () => void;
 }) {
   const w = useWorkspace();
+  const { pins, toggle } = usePins();
   const [opened, setOpened] = useState<Record<string, boolean>>(() => {
     try {
       return JSON.parse(localStorage.getItem(OPEN) || '{}') ?? {};
@@ -51,6 +56,14 @@ export function Explorer({
       return next;
     });
 
+  // Once per file or project, so a folder the user closes stays closed when the sidebar opens again.
+  const reveal = (kind: string, is: string, dirs: Dir[]) => {
+    if (localStorage.getItem(REVEALED + kind) === is) return;
+    localStorage.setItem(REVEALED + kind, is);
+    open(Object.fromEntries(dirs.map((d) => [keyOf(d), true])));
+    dirs.forEach((d) => void load(d));
+  };
+
   const load = async (d: Dir) => {
     let list: FolderPlace | string;
     try {
@@ -61,6 +74,7 @@ export function Explorer({
     }
     setLists((old) => ({ ...old, [keyOf(d)]: list }));
   };
+  const shown = opened[SECTION] ?? true;
   const showing = useRef(new Map<string, Dir>());
   showing.current = new Map();
   const seen = w.notes.map((n) => n.revision).join() + w.state?.artifacts.map((a) => a.updated_at + a.file).join() + w.folders.length;
@@ -70,6 +84,10 @@ export function Explorer({
     window.addEventListener('focus', all);
     return () => window.removeEventListener('focus', all);
   }, [w.client, seen]);
+  // Directories that were left open inside something closed come into view without a click of their own.
+  useEffect(() => {
+    showing.current.forEach((d, key) => key in lists || void load(d));
+  }, [lists, shown]);
 
   // A file or sub-project in use auto-expands so it's never hidden in a closed folder.
   const using = new Map(sources.map((s) => [s.is, s]));
@@ -83,8 +101,7 @@ export function Explorer({
     const { folder, path } = file.within;
     const parts = path.split('/').slice(0, -1);
     const dirs = [...parts.keys(), parts.length].map((n) => ({ folder, path: parts.slice(0, n).join('/'), linked: true }));
-    open(Object.fromEntries(dirs.map((d) => [keyOf(d), true])));
-    dirs.forEach((d) => void load(d));
+    reveal('file', file.is, dirs);
   }, [file?.is]);
   useEffect(() => {
     if (!activeSub) return;
@@ -100,8 +117,7 @@ export function Explorer({
     const parts = [...chain.slice(1).map((p) => p.subdir || ''), activeSub.subdir || ''].filter(Boolean);
     const dirs = parts.slice(0, -1).map((_, i) => ({ folder: root.name, path: parts.slice(0, i + 1).join('/'), linked: true }));
     dirs.unshift({ folder: root.name, path: '', linked: true });
-    open(Object.fromEntries(dirs.map((d) => [keyOf(d), true])));
-    dirs.forEach((d) => void load(d));
+    reveal('project', activeSub.name, dirs);
   }, [activeSub?.name]);
 
   const preview = async (folder: string, path: string) => {
@@ -124,6 +140,14 @@ export function Explorer({
       </button>
     ) : (
       <em>in use</em>
+    );
+  };
+  const pinButton = (is: string, name: string) => {
+    const on = pins.includes(is);
+    return (
+      <button type="button" className="pin" aria-pressed={on} aria-label={'Pin ' + name} title={on ? 'Unpin' : 'Pin'} onClick={() => toggle(is)}>
+        <Pin size={13} />
+      </button>
     );
   };
   const indent = (depth: number) => ({ paddingLeft: 0.25 + depth * 0.85 + 'rem' });
@@ -213,7 +237,6 @@ export function Explorer({
             ? () => void preview(d.folder, path)
             : undefined;
       const dot = it.name.lastIndexOf('.');
-      const pinned = !!(it.page && w.state?.artifacts.find((a) => a.slug === it.page)?.pinned);
       return (
         <li key={it.name}>
           <div className="studio-tree-row" data-used={using.has(is) || undefined}>
@@ -232,9 +255,9 @@ export function Explorer({
                 {dot > 0 && !it.dir ? it.name.slice(0, dot) : it.name}
                 {dot > 0 && !it.dir && <span className="text-faint">{it.name.slice(dot)}</span>}
               </span>
-              {pinned && !using.has(is) && <Pin size={11} className="shrink-0 text-faint" aria-label="Pinned" />}
             </button>
             {mark(is)}
+            {openItem && pinButton(is, it.name)}
           </div>
         </li>
       );
@@ -260,16 +283,78 @@ export function Explorer({
 
   const away = w.state?.device;
   const linkedFolders = w.folders.filter((f) => f.linked && !f.parent);
+  const anyOpen = isOpen(HOME) || linkedFolders.some((f) => isOpen({ folder: f.name, path: '', linked: true }));
+  const headButton = 'grid size-10 shrink-0 place-items-center rounded-md text-faint hover:bg-hover hover:text-ink lg:size-6';
+
+  // Pinned files open from the top, wherever they are. One that is gone from Breeze is left out.
+  const pinned = pins.flatMap((is) => {
+    const id = is.slice(5);
+    if (is.startsWith('note:')) {
+      const n = w.notes.find((x) => x.id === id);
+      return n ? [{ is, name: n.file || n.title, where: n.project, open: () => w.openNote(id, n.project) }] : [];
+    }
+    if (is.startsWith('page:')) {
+      const a = w.state?.artifacts.find((x) => x.slug === id);
+      return a ? [{ is, name: a.file || a.title, where: a.folder || '', open: () => w.openArtifact(id) }] : [];
+    }
+    const f = w.folders.find((x) => x.linked && id.startsWith(x.name + '/'));
+    if (!f) return [];
+    const path = id.slice(f.name.length + 1);
+    return [{ is, name: path.split('/').at(-1)!, where: f.name, open: () => void preview(f.name, path) }];
+  });
 
   return (
+    <>
+    {pinned.length > 0 && (
+      <section aria-label="Pinned">
+        <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wider text-faint uppercase">Pinned</div>
+        <ul className="space-y-0.5">
+          {pinned.map((p) => (
+            <li key={p.is}>
+              <div className="studio-tree-row">
+                <button
+                  type="button"
+                  className="name"
+                  style={{ paddingLeft: '0.625rem' }}
+                  aria-current={current === p.is ? 'page' : undefined}
+                  title={(p.where ? w.folderTitle(p.where) : w.state?.companion_name || 'Breeze') + ' / ' + p.name}
+                  onClick={go(p.open)}
+                >
+                  <DocIcon name={p.name} page={p.is.startsWith('page:')} />
+                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                </button>
+                {pinButton(p.is, p.name)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
     <section aria-label="Files">
-      <div className="mb-1 flex items-center justify-between px-2.5">
-        <span className="text-[11px] font-semibold tracking-wider text-faint uppercase">
+      <div className="mb-1 flex items-center pr-1">
+        <button
+          type="button"
+          aria-expanded={shown}
+          className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left text-[11px] font-semibold tracking-wider text-faint uppercase transition-colors hover:text-ink lg:min-h-6"
+          onClick={() => open({ [SECTION]: !shown })}
+        >
+          <ChevronRight size={12} className={'shrink-0 transition-transform ' + (shown ? 'rotate-90' : '')} />
           {away ? 'Computer files' : 'Files'}
-        </span>
+        </button>
+        {shown && anyOpen && (
+          <button
+            type="button"
+            aria-label="Collapse all folders"
+            title="Collapse all folders"
+            className={headButton}
+            onClick={() => open(Object.fromEntries([keyOf(HOME), ...Object.keys(opened).filter((k) => k !== SECTION)].map((k) => [k, false])))}
+          >
+            <ChevronsDownUp size={14} />
+          </button>
+        )}
         <Menu
           label="Add file or folder"
-          className="grid size-6 place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"
+          className={headButton}
           items={[
             { label: 'New note', icon: FilePlus2, onSelect: go(() => nav.action('note')) },
             !away && { label: 'Link folder on computer…', icon: FolderOpen, onSelect: go(() => nav.action('link')) },
@@ -279,12 +364,15 @@ export function Explorer({
           <Plus size={14} />
         </Menu>
       </div>
+      {shown && (
       <ul className="space-y-0.5">
         {w.state?.files_path && directory(HOME, w.state?.companion_name || 'Breeze', w.state.files_path, 0, 'folder:')}
         {linkedFolders.map((f) =>
           directory({ folder: f.name, path: '', linked: true }, f.title, f.path || f.title, 0, 'folder:' + f.name, true),
         )}
       </ul>
+      )}
     </section>
+    </>
   );
 }

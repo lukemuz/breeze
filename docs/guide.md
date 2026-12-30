@@ -91,7 +91,7 @@ New chats and tasks start with what you chose on the folder's page, and so does 
 
 ## Finding your way
 
-Breeze opens on a fresh start screen with the message box front and center, showing anything waiting for your approval, tasks due today and your pinned pages. The sidebar lists **Today**, your real folders as a file tree and your chats, grouped by what they are doing (toggle it with **Ctrl+B** on desktop or the menu button on a phone). **Folders are ordinary folders on your computer.** **Open in file manager** opens them there.
+Breeze opens on a fresh start screen with the message box front and center, showing anything waiting for your approval, tasks due today and your pinned pages. The sidebar lists **Today**, your real folders as a file tree and your chats, grouped by what they are doing (toggle it with **Ctrl+B** on desktop or the menu button on a phone). Choose the pin beside a file to keep it at the top on every device, and **Files** to fold the list away. **Folders are ordinary folders on your computer.** **Open in file manager** opens them there.
 
 Choose Light, Dark or System appearance under **Settings → Appearance**, where you can also switch to the classic layout.
 
