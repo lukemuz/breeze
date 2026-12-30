@@ -13,7 +13,7 @@
 
 **Settings → Model** sets the default for chats. Choose ChatGPT, OpenRouter, Local or an installed agent. The [README](../README.md#choose-a-model) says what each one needs.
 
-- **Switch in one chat:** choose the model name at the message box. The list covers your ChatGPT plan, local server, enabled agents and OpenRouter models with prices. Star the ones you use most. The new model receives the earlier messages.
+- **Switch in one chat:** choose the model name at the message box. The list covers your ChatGPT plan, local server, enabled agents and OpenRouter models with prices. Star the ones you use most, and choose **Hide** beside a provider you no longer use. The new model receives the earlier messages.
 - **Compare answers:** the round arrow under the latest answer opens **Retry** and **Retry with another model…**. Step between answers with **‹ 1/2 ›**. The chat continues from the one you can see. An answer that changed something can't be retried, so send a follow-up instead.
 - **Reword a message:** choose the pencil under it. **‹ 1/2 ›** brings back the earlier wording and everything after it.
 - **Long chats:** when a chat outgrows the model, Breeze has the oldest messages condensed and sends that instead. You still see and can search the originals.
@@ -80,7 +80,7 @@ Choose how much to be asked beside the folder's name, even while it works. This 
 | Setting | What happens |
 | --- | --- |
 | **Ask me first** | Breeze shows each edit as a diff, and each command, before it happens. **Always in this chat** stops asking about that one thing, also after you switch models. Antigravity edits files in the project without asking, so this reads **Ask before commands** for it. Agents also skip questions about what you already allowed in their own settings. |
-| **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. You can also choose this when Breeze asks. A paired phone can turn it off, but not on. |
+| **Approve for me** | Edits and sandboxed commands run right away. Installed agents use their own auto mode. You can also choose this when Breeze asks, on your computer or a paired phone. |
 
 New chats and tasks start with what you chose on the folder's page, and so does a chat that picks the folder up. Projects inside a folder follow that folder until you choose something else there. A chat that already started keeps its own setting.
 
@@ -91,7 +91,7 @@ New chats and tasks start with what you chose on the folder's page, and so does 
 
 ## Finding your way
 
-Breeze opens on a fresh start screen with the message box front and center, showing anything waiting for your approval, tasks due today and your pinned pages. The sidebar lists **Today**, **Ongoing**, **Notes**, **Pages**, your real folders as a file tree and recent chats (toggle it with **Ctrl+B** on desktop or the menu button on a phone). **Folders are ordinary folders on your computer.** **Open in file manager** opens them there.
+Breeze opens on a fresh start screen with the message box front and center, showing anything waiting for your approval, tasks due today and your pinned pages. The sidebar lists **Today**, your real folders as a file tree and your chats, grouped by what they are doing (toggle it with **Ctrl+B** on desktop or the menu button on a phone). Choose the pin beside a file to keep it at the top on every device, and **Files** to fold the list away. **Folders are ordinary folders on your computer.** **Open in file manager** opens them there.
 
 Choose Light, Dark or System appearance under **Settings → Appearance**, where you can also switch to the classic layout.
 
@@ -101,7 +101,7 @@ Choose Light, Dark or System appearance under **Settings → Appearance**, where
 - Type `/` at the start of the composer to see Breeze commands. Use the arrow keys and Enter or click a command. Escape dismisses the list. Try `/model`, `/new`, `/library`, `/search`, `/today`, `/settings`, `/notes` or `/attach`.
 - In the chat’s **…** menu, **Archive** keeps the conversation for later. **Delete chat** permanently removes its messages, alternate versions, attachments and scheduled checks from Breeze after confirmation. To delete an archived chat, open it under **Archived chats**. Saved notes, memory and artifacts remain. External services and installed agents may retain their own history.
 - **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and note titles and searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
-- **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: images up to 4 MB, PDFs up to 6 MB (these need `pdftotext`) and text files.
+- **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: photos and other images of any usual size (large ones are shrunk before sending), PDFs up to 6 MB (these need `pdftotext`) and text files.
 - **Attach a note:** also under **+**. Breeze reads its current text with every message until you remove it.
 - **Speak:** choose the microphone or press **Alt+V**. This uses your browser's speech recognition, or a server of your own set in **Settings → Voice input**.
 - **Keep an answer:** the bookmark under it saves it as a note or a decision.
@@ -124,7 +124,7 @@ OpenRouter [charges for each search](https://openrouter.ai/docs/guides/features/
 Ask in any chat, in your own words. Breeze decides when to look again from what you asked. Correct it the same way: “only on weekdays” or “stop telling me about layovers”.
 
 - **You start it.** If you didn't ask, Breeze has to ask you first.
-- **You can see it.** The bar at the top shows what it is doing, when it looks next and what recent checks found. **Library → Ongoing** lists every chat that keeps going.
+- **You can see it.** The bar at the top shows what it is doing, when it looks next and what recent checks found. The **Ongoing** group in the sidebar lists the chats that keep going and when each looks next. **Today → Manage** shows them all with their controls (**Library → Ongoing** in the classic layout).
 - **It goes on where it started.** A check on a project works in that folder with the permissions you gave the chat there. If a command it needs is not allowed yet, it asks you each time. **Always in this chat** ends that.
 - **You can end it.** Use **Check now**, **Pause** or **Stop**, or say so. Archiving the chat also stops it.
 - **It notices when you lose interest.** After five updates you haven't opened, over at least three days, it pauses and asks.
@@ -135,7 +135,7 @@ Each check uses your model's allowance. A chat checks at most every five minutes
 
 ### Background tasks
 
-For longer work, such as research, or several changes at once, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. **Library → Ongoing** lists them.
+For longer work, such as research, or several changes at once, a chat can start a task. A task is a chat of its own, with a brief you can read. Open it to watch, reply or stop it. Its report appears in the chat that started it. Up to four run at once, and they follow the same permissions as any other chat. They are under **Working** in the sidebar, then **Completed** (**Library → Ongoing** in the classic layout).
 
 When several tasks may change the same Git project, each works in a separate copy, which starts from your files as they are. Edits there don't ask first, because nothing reaches the project until you open the task, look at the changed files and choose **Bring into the project**. That commits nothing. If the project changed the same lines meanwhile, **Combine both** lets the task sort it out, and you review it again.
 

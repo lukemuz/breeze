@@ -2,9 +2,26 @@ import { useEffect, useState } from 'react';
 import { Check, Search, Star } from 'lucide-react';
 import type { ModelChoice, ModelOption } from '../lib/api';
 import { errorMessage } from '../lib/format';
-import { modelGroups, modelKey, priceLabel } from '../lib/models';
+import { modelGroups, modelKey, priceLabel, sourceName } from '../lib/models';
 import { useWorkspace } from '../lib/workspace';
 import { Sheet } from './Sheet';
+
+// Asking every provider takes seconds, so the last list shows meanwhile.
+const LAST = 'breeze.models.';
+const lastList = (agent = ''): ModelOption[] | undefined => {
+  try {
+    return JSON.parse(localStorage.getItem(LAST + agent) || 'null') ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+const keepList = (agent = '', list: ModelOption[]) => {
+  try {
+    localStorage.setItem(LAST + agent, JSON.stringify(list));
+  } catch {
+    // Without room for it, the list only takes longer to show.
+  }
+};
 
 // One sheet serves the chat's model and one-off retries.
 export function ModelSheet({
@@ -35,28 +52,33 @@ export function ModelSheet({
   const [problem, setProblem] = useState('');
   const saved = w.state?.settings.favorite_models ?? [];
   const [favorites, setFavorites] = useState(saved);
+  const hidden = w.state?.settings.hidden_providers ?? [];
 
   useEffect(() => {
     if (!open) return;
-    let active = true;
     setQuery('');
-    setOptions(undefined);
-    setProblem('');
     setFavorites(saved);
+    // Favorites are edited here and saved as they change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setOptions(lastList(agent));
+    setProblem('');
     w.client
       .models(agent)
       .then((r) => {
         if (!active) return;
         setOptions(r.models ?? []);
         setProblem(r.problem ?? '');
+        if (!r.problem) keepList(agent, r.models ?? []);
       })
       .catch((err) => active && setProblem(errorMessage(err, 'Could not load models')));
     return () => {
       active = false;
     };
-    // Favorites are edited here and saved as they change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, w.client, agent]);
+  }, [open, w.client, agent, hidden.join()]);
 
   const star = async (m: ModelOption) => {
     const key = modelKey(m);
@@ -70,7 +92,11 @@ export function ModelSheet({
       setProblem(errorMessage(err, 'Could not save favorites'));
     }
   };
-  const groups = modelGroups(options ?? [], favorites, query);
+  const hide = (provider: string, on: boolean) =>
+    void w.client.hideModels(provider, on).then(w.refresh, (err) => setProblem(errorMessage(err, 'Could not change this')));
+  // A list for one agent was asked for by name.
+  const shown = agent ? options : options?.filter((o) => !hidden.includes(o.provider));
+  const groups = modelGroups(shown ?? [], favorites, query);
   const paid = options?.some((o) => o.provider === 'openrouter');
   const efforts = (onEffort && current && options?.find((o) => modelKey(o) === modelKey(current))?.efforts) || [];
   return (
@@ -107,10 +133,22 @@ export function ModelSheet({
       </label>
       <div className="-mx-1 mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-2">
         {!options && !problem && <p className="py-4 text-dim">Loading models…</p>}
-        {options && !groups.length && <p className="py-4 text-dim">{query ? 'No matching models.' : 'No models set up yet.'}</p>}
+        {options && !groups.length && <p className="py-4 text-dim">{query ? 'No matching models.' : options.length || hidden.length ? 'Every model is hidden.' : 'No models set up yet.'}</p>}
         {groups.map((g) => (
           <section key={g.title} aria-label={g.title}>
-            <h3 className="mb-1 text-xs font-medium text-dim">{g.title}</h3>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-dim">{g.title}</h3>
+              {g.provider && !agent && (
+                <button
+                  type="button"
+                  aria-label={'Hide ' + g.title}
+                  className="min-h-8 rounded-lg px-2 text-xs text-faint hover:bg-hover hover:text-ink"
+                  onClick={() => hide(g.provider!, true)}
+                >
+                  Hide
+                </button>
+              )}
+            </div>
             {g.items.map((m) => {
               const key = modelKey(m);
               const active = !!current && modelKey(current) === key;
@@ -148,6 +186,24 @@ export function ModelSheet({
             })}
           </section>
         ))}
+        {!agent && !query && hidden.length > 0 && (
+          <section aria-label="Hidden">
+            <h3 className="mb-1 text-xs font-medium text-dim">Hidden</h3>
+            {hidden.map((id) => (
+              <div key={id} className="flex min-h-10 items-center justify-between gap-2 pl-3 text-dim">
+                {sourceName(id)}
+                <button
+                  type="button"
+                  aria-label={'Show ' + sourceName(id)}
+                  className="min-h-8 rounded-lg px-2 text-xs text-faint hover:bg-hover hover:text-ink"
+                  onClick={() => hide(id, false)}
+                >
+                  Show
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
         {problem && (
           <p role="alert" className="text-accent">
             {problem}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -67,23 +68,44 @@ func (e *Engine) chatLimit(ctx context.Context, cfg config.Settings) (limit int,
 		}
 		return unknown, true
 	}
-	if window, images := localWindow(ctx, cfg.LocalBaseURL); window > 0 {
+	if window, images := localWindow(ctx, cfg.LocalBaseURL, cfg.LocalModel, cfg.LocalAPIKey); window > 0 {
 		// Reading a long chat again takes minutes on a personal computer.
 		return min(40_000, max(8_000, min(window-chatReply-12_000, window*5/6))), images
+	}
+	if cfg.LocalBaseURL != "" {
+		for _, m := range e.localModels(ctx, cfg) {
+			if m.Model == cfg.LocalModel {
+				if m.Context > 0 {
+					return min(40_000, max(8_000, min(m.Context-chatReply-12_000, m.Context*5/6))), m.Images
+				}
+				return local, m.Images
+			}
+		}
 	}
 	return local, true
 }
 
 // localWindow asks a llama.cpp server how much it can read and whether it
 // sees pictures. Other servers do not say.
-func localWindow(ctx context.Context, base string) (tokens int, images bool) {
+func localWindow(ctx context.Context, base, model, apiKey string) (tokens int, images bool) {
+	root := localRoot(base)
+	if root == "" {
+		return 0, true
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")+"/props", nil)
+	target := root + "/props"
+	if model != "" {
+		target += "?model=" + url.QueryEscape(model) + "&autoload=false"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return 0, true
 	}
-	resp, err := http.DefaultClient.Do(req)
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	resp, err := localHTTPClient().Do(req)
 	if err != nil {
 		return 0, true
 	}

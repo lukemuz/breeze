@@ -410,8 +410,7 @@ export function FolderPage({ nav, open, save }: { nav: FolderNav; open: (file: F
                 }
               >
                 <option value="ask">Ask me first</option>
-                {/* A phone can take this permission away, but not give it. */}
-                <option value="auto" disabled={!!w.state?.device && !p.auto}>Approve for me</option>
+                <option value="auto">Approve for me</option>
               </Select>
             </label>
             {nav.folders.some((f) => f.parent === p.name) && (

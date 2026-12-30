@@ -34,12 +34,23 @@ export function followKeyboard() {
   const view = window.visualViewport;
   if (!view || !isIOS()) return;
   const root = document.documentElement;
+  let later: ReturnType<typeof setTimeout>;
   const fit = () => {
-    const open = root.clientHeight - view.height > 100 && view.scale === 1;
+    // While the phone turns, the page and the visible area briefly disagree. Without a field in use that is no keyboard.
+    const typing = !!document.activeElement?.matches('input, textarea, select, iframe, [contenteditable]');
+    const open = typing && root.clientHeight - view.height > 100 && view.scale === 1;
     root.classList.toggle('keyboard', open);
     root.style.setProperty('--app-height', open ? `${view.height}px` : '100dvh');
     if (open) window.scrollTo(0, 0);
   };
-  view.addEventListener('resize', fit);
+  // iOS can report the last size before it is final, so measure again once things are still.
+  const settle = () => {
+    fit();
+    clearTimeout(later);
+    later = setTimeout(fit, 500);
+  };
+  view.addEventListener('resize', settle);
   view.addEventListener('scroll', fit);
+  window.addEventListener('resize', settle);
+  window.addEventListener('orientationchange', settle);
 }

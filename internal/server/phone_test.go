@@ -60,11 +60,22 @@ func TestSignInAPhone(t *testing.T) {
 	for _, p := range []string{"/api/phone/code", "/api/settings", "/api/mcp/test", "/api/chatgpt"} {
 		call(403, "POST", p, auth, nil)
 	}
-	// A phone may make a chat ask again, but not stop it from asking.
-	call(403, "POST", "/api/chat/access", auth, map[string]any{"auto": true})
+	// A phone has the same say as the computer in when a chat asks.
+	call(200, "POST", "/api/chat/access", auth, map[string]any{"auto": true})
 	call(200, "POST", "/api/chat/access", auth, map[string]any{"auto": false})
-	// The same goes for a folder that a chat works in.
+	// It can also end a chat's work in a folder.
 	call(200, "POST", "/api/chat/leave", auth, map[string]any{"session_id": "main"})
+	// Pins are shared, so a phone can change them.
+	for _, c := range []struct {
+		pinned bool
+		want   int
+	}{{true, 1}, {true, 1}, {false, 0}} {
+		call(200, "POST", "/api/folder/pin", auth, map[string]any{"item": "file:shop/a.md", "pinned": c.pinned})
+		if n := len(e.state(t).Pins); n != c.want {
+			t.Fatalf("%d pins, want %d", n, c.want)
+		}
+	}
+	call(400, "POST", "/api/folder/pin", auth, map[string]any{"item": "/etc/passwd", "pinned": true})
 	call(403, "POST", "/api/projects", auth, map[string]any{"name": "x", "root": "/"})
 	call(200, "DELETE", "/api/phone/devices/self", auth, nil)
 	call(401, "GET", "/api/state", auth, nil)
@@ -138,19 +149,16 @@ func TestPhonePersistsAcrossRestart(t *testing.T) {
 	call("GET", "/api/state", nil, 200)
 	call("POST", "/api/projects", map[string]string{"name": "Home", "title": "Home", "root": e.workspace}, 403)
 	call("POST", "/api/desktop-view", map[string]string{"session": "main"}, 403)
-	// A phone can take away the permission to work without asking, not give it.
+	// A phone can give the permission to work without asking, and take it away.
 	if _, err := e.eng.SaveFolder(projects.Project{Name: "code", Title: "code", Root: e.workspace}, true); err != nil {
 		t.Fatal(err)
 	}
 	for path, name := range map[string]string{"/api/projects/access": "folder", "/api/chat/access": "session_id"} {
 		target := map[string]string{"folder": "code", "session_id": "main"}[name]
-		call("POST", path, map[string]any{name: target, "auto": true}, 403)
-		if r := e.do(t, "POST", path, map[string]any{name: target, "auto": true}); r.StatusCode != 200 {
-			t.Fatal(path, r.StatusCode)
-		}
+		call("POST", path, map[string]any{name: target, "auto": true}, 200)
 		call("POST", path, map[string]any{name: target, "auto": false}, 200)
 	}
-	call("POST", "/api/approvals/any", map[string]any{"approved": true, "auto": true}, 403)
+	call("POST", "/api/approvals/any", map[string]any{"approved": true, "auto": true}, 404)
 	call("POST", "/api/directories", map[string]string{}, 403)
 	var phone struct{ Sessions []struct{ ID, Name string } }
 	if err := json.NewDecoder(e.do(t, "GET", "/api/phone", nil).Body).Decode(&phone); err != nil || len(phone.Sessions) != 1 || phone.Sessions[0].Name != "My phone" {

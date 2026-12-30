@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/lukemuz/breeze/internal/config"
 	"github.com/lukemuz/breeze/internal/desktop"
 	"github.com/lukemuz/breeze/internal/engine"
 	"github.com/lukemuz/breeze/internal/notebook"
@@ -67,6 +69,32 @@ func (s *Server) handleOpenFolder(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, 200, nil)
 }
 
+// handlePin keeps a note or file at the top of the sidebar on every device.
+func (s *Server) handlePin(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Item   string
+		Pinned bool
+	}
+	if decodeJSON(r, &input) != nil || len(input.Item) > 4096 ||
+		!strings.HasPrefix(input.Item, "note:") && !strings.HasPrefix(input.Item, "file:") {
+		writeError(w, 400, "Choose a file to pin.")
+		return
+	}
+	_, err := s.engine.Settings.Update(func(cfg *config.Settings) {
+		pins := slices.DeleteFunc(slices.Clone(cfg.Pins), func(v string) bool { return v == input.Item })
+		if input.Pinned {
+			pins = append(pins, input.Item)
+		}
+		cfg.Pins = pins
+	})
+	if err != nil {
+		writeError(w, 500, "Could not save this pin.")
+		return
+	}
+	s.engine.Changed()
+	writeOK(w, 200, nil)
+}
+
 func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	here := device(r).ID == ""
 	view := func(p projects.Project) folderView {
@@ -122,10 +150,6 @@ func (s *Server) handleFolderAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	if decodeJSON(r, &req) != nil {
 		writeError(w, 400, "choose a folder")
-		return
-	}
-	if req.Auto && device(r).ID != "" {
-		writeError(w, 403, "turn this on at the computer that runs Breeze")
 		return
 	}
 	turnError(w, s.engine.SetFolderAuto(r.Context(), req.Folder, req.Auto), 200)

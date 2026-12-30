@@ -181,16 +181,52 @@ try {
     await page.getByText(/caught up|need|new/).first().waitFor();
     // Desktop opens with the workspace sidebar visible by default, with unified Files (no separate Notes/Pages nav).
     await side.waitFor();
-    for (const nav of ['Today', 'Ongoing', 'Settings']) await side.getByRole('button', { name: nav, exact: true }).waitFor();
-    assert.equal(await side.getByRole('button', { name: 'Notes', exact: true }).count(), 0);
-    assert.equal(await side.getByRole('button', { name: 'Pages', exact: true }).count(), 0);
+    for (const nav of ['Today', 'Settings']) await side.getByRole('button', { name: nav, exact: true }).waitFor();
+    for (const nav of ['Notes', 'Pages', 'Ongoing'])
+      assert.equal(await side.getByRole('button', { name: nav, exact: true }).count(), 0);
     await side.getByRole('button', { name: 'Search chats, notes and files' }).waitFor();
     await computer.look('start');
 
     // The model is inside the composer, and can be changed there.
     await by('button', 'Change model. Now using Test model').click();
-    await page.getByRole('dialog', { name: 'Model for this chat' }).waitFor();
+    const models = page.getByRole('dialog', { name: 'Model for this chat' });
+    // A provider that is no longer paid for can be put away, and brought back.
+    await models.getByRole('button', { name: 'Hide On your computer' }).click();
+    await models.getByRole('button', { name: 'Show On your computer' }).waitFor();
+    assert.equal(await models.getByRole('button', { name: /^Test model/ }).count(), 0);
+    await computer.look('models-hidden');
+    await models.getByRole('button', { name: 'Show On your computer' }).click();
+    await models.getByRole('button', { name: /^Test model/ }).waitFor();
+    await computer.look('models');
     await page.keyboard.press('Escape');
+    // The list shows at once the next time, even while the providers are slow.
+    await page.route('**/api/models', () => {});
+    await by('button', 'Change model. Now using Test model').click();
+    await models.getByRole('button', { name: /^Test model/ }).waitFor();
+    await page.unroute('**/api/models');
+    await page.keyboard.press('Escape');
+
+    // A photo straight from a camera is shrunk instead of refused.
+    const photo = await page.evaluate(async () => {
+      const c = Object.assign(document.createElement('canvas'), { width: 4032, height: 3024 });
+      const p = c.getContext('2d');
+      const noise = p.createImageData(4032, 3024);
+      for (let i = 0; i < noise.data.length; i++) noise.data[i] = i % 4 === 3 ? 255 : Math.random() * 255;
+      p.putImageData(noise, 0, 0);
+      return c.toDataURL('image/jpeg', 0.95).split(',')[1];
+    });
+    const camera = Buffer.from(photo, 'base64');
+    assert.ok(camera.length > 4 * 1024 * 1024, 'the test photo is over the old limit');
+    await page.locator('input[type=file]').last().setInputFiles({ name: 'IMG_1.jpeg', mimeType: 'image/jpeg', buffer: camera });
+    await page.getByText('IMG_1.jpg').first().waitFor({ state: 'attached' });
+    const sent = page.waitForRequest((r) => r.url().endsWith('/api/chat') && r.method() === 'POST');
+    await computer.say('What is in this photo?', 'Just noise.');
+    const [picture] = (await sent).postDataJSON().attachments;
+    assert.equal(picture.media_type, 'image/jpeg');
+    assert.ok(picture.data.length < 4 * 1024 * 1024, 'the photo was shrunk');
+    await page.getByText('Just noise.').first().waitFor();
+    await side.getByRole('button', { name: /New chat/ }).click();
+    await computer.title.waitFor();
 
     // The file explorer opens Breeze by default, showing real notes (.md) and pages (.html) alongside linked folders.
     const row = (name) => side.locator('.studio-tree-row').filter({ has: page.getByTitle(name, { exact: true }) });
@@ -202,6 +238,33 @@ try {
     await side.getByTitle('~/code/shop', { exact: true }).click();
     await side.getByTitle('tests', { exact: true }).waitFor();
     await computer.look('sidebar');
+    // The whole list folds away and stays so. One click closes every folder.
+    const heading = side.getByRole('button', { name: 'Files', exact: true });
+    const tree = side.getByRole('region', { name: 'Files' }).locator('.studio-tree-row');
+    await heading.click();
+    assert.equal(await tree.count(), 0);
+    await page.reload();
+    await heading.waitFor();
+    assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+    await heading.click();
+    await side.getByTitle('tests', { exact: true }).waitFor();
+    await side.getByRole('button', { name: 'Collapse all folders' }).click();
+    assert.equal(await tree.count(), 2);
+    await computer.look('sidebar-collapsed');
+    await tree.locator('.name').first().click();
+    await side.getByTitle('Lisbon trip', { exact: true }).click();
+    await side.getByTitle('~/code/shop', { exact: true }).click();
+
+    // Any file pins with one click, stays at the top, and unpins from there.
+    const pinned = side.getByRole('region', { name: 'Pinned' });
+    for (const name of ['Hotels.md', 'README.md']) {
+      await row(name).hover();
+      await row(name).getByRole('button', { name: 'Pin ' + name }).click();
+      await pinned.getByText(name).waitFor();
+    }
+    await computer.look('pinned');
+    await pinned.getByRole('button', { name: 'Pin README.md' }).click();
+    await pinned.getByText('README.md').waitFor({ state: 'detached' });
 
     await row('Lisbon trip').hover();
     await row('Lisbon trip').getByRole('button', { name: 'Options for Lisbon trip' }).click();
@@ -286,6 +349,11 @@ try {
     await phone.by('button', 'Show sidebar').click();
     await phone.page.locator('#side').getByText('shop', { exact: true }).waitFor();
     await phone.look('sidebar');
+    // A pinned page opens from the top of the phone's sidebar even with the files folded away.
+    await phone.by('button', 'Files', true).tap();
+    await phone.page.getByRole('region', { name: 'Pinned' }).getByText('Money.html').waitFor();
+    await phone.look('sidebar-folded');
+    await phone.by('button', 'Files', true).tap();
     await phone.page.locator('#side').getByTitle('Lisbon trip', { exact: true }).tap();
     await phone.by('button', 'Options for Lisbon trip').tap();
     await phone.page.getByRole('menuitem', { name: 'Browse folder' }).tap();
@@ -303,6 +371,15 @@ try {
     await phone.say('Is that enough for the trip?', 'Almost. You are €10 short.');
     await phone.page.getByText('Almost. You are €10 short.').first().waitFor();
     await phone.look('answer');
+    // A wide table scrolls inside its own box and keeps its words whole.
+    await phone.say(
+      'Compare the hotels',
+      '| Hotel | Neighbourhood | Breakfast | Cancellation | Price |\n|---|---|---|---|---|\n| Alfama House | Near the tram and the river | Included on weekdays | Free until Thursday | €140 |\n| Bairro Rooms | Uphill and lively at night | Not available | Nonrefundable | €95 |',
+    );
+    const table = phone.page.locator('.breeze-md table').last();
+    await table.waitFor();
+    assert.ok(await table.evaluate((el) => el.parentElement.scrollWidth > el.parentElement.clientWidth), 'a wide table scrolls');
+    await phone.look('table');
   };
 
   // Both light and dark themes work cleanly, and classic layout stays one click away.
@@ -348,10 +425,11 @@ try {
   const again = await screen(small, 'phone-later');
   await again.page.goto(url);
   for (const s of [waiting, again]) await s.page.getByText('One thing needs you, and one is new.').waitFor();
-  // Sidebar groups chats by live state (Waiting, Recurring, Idle).
+  // Sidebar groups chats by live state (Waiting, Ongoing, Idle).
   const wSide = waiting.page.locator('#side');
   await wSide.getByRole('button', { name: /^Waiting/ }).waitFor();
-  await wSide.getByRole('button', { name: /^Recurring/ }).waitFor();
+  await wSide.getByRole('button', { name: /^Ongoing/ }).waitFor();
+  await wSide.getByRole('button', { name: /Flight prices.*Next look tomorrow.*\d:\d\d/ }).waitFor();
   await wSide.getByRole('button', { name: /^Idle/ }).waitFor();
   // Today shows tasks, scheduled checks, and 1-tap dismissible updates.
   await wSide.getByRole('button', { name: /^Today/ }).click();
@@ -363,7 +441,8 @@ try {
   await again.page.getByText(/^One thing needs you\.$/).waitFor();
   assert.equal(await waiting.page.getByText(/Snoozed and reviewed/).count(), 0);
   await Promise.all([waiting.look('today-after-dismiss'), again.look('needs')]);
-  await wSide.getByRole('button', { name: /^Ongoing/ }).click();
+  // The page that manages every schedule opens from Today.
+  await waiting.page.getByRole('button', { name: 'Manage' }).click();
   await waiting.page.getByRole('heading', { name: 'Ongoing' }).waitFor();
   await waiting.look('ongoing');
   await again.by('button', /Work in/).click();

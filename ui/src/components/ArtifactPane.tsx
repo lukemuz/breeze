@@ -118,7 +118,7 @@ export function ArtifactPane({
                 }),
             },
             {
-              label: artifact.pinned ? 'Unpin' : 'Pin to top',
+              label: artifact.pinned ? 'Unpin' : 'Pin',
               icon: artifact.pinned ? PinOff : Pin,
               onSelect: () => void change(() => client.pinArtifact(slug, !artifact.pinned), artifact.pinned ? 'Unpinned' : 'Pinned'),
             },
