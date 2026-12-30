@@ -25,6 +25,18 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (s *Server) handleHideModels(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Provider config.ProviderKind `json:"provider"`
+		Hidden   bool                `json:"hidden"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	turnError(w, s.engine.HideModels(req.Provider, req.Hidden), http.StatusOK)
+}
+
 func (s *Server) handleChatCommands(w http.ResponseWriter, r *http.Request) {
 	session := r.URL.Query().Get("session")
 	list, err := s.engine.AgentCommands(r.Context(), session)

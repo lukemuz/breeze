@@ -136,37 +136,61 @@ func (e *Engine) fetchCatalog(ctx context.Context) ([]ModelOption, error) {
 	return out, nil
 }
 
-// Models lists what the user can choose now. Chat depends on tools, so
-// OpenRouter models without tool support are left out.
+// Models lists what the user can choose now, without the providers they hid.
+// Chat depends on tools, so OpenRouter models without tool support are left out.
 func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 	cfg := e.Settings.Get()
-	out := []ModelOption{}
-	if plan := e.ChatGPT.State(); plan.Active != "" {
-		for _, m := range plan.Models {
-			out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderChatGPT, Model: m.Slug}, Name: m.Name, Images: true})
-		}
+	hidden := func(p config.ProviderKind) bool { return slices.Contains(cfg.HiddenProviders, p) }
+	// Starting an agent or asking a server takes a moment, so ask all at once.
+	var sources []func() ([]ModelOption, error)
+	if plan := e.ChatGPT.State(); plan.Active != "" && !hidden(config.ProviderChatGPT) {
+		sources = append(sources, func() (out []ModelOption, _ error) {
+			for _, m := range plan.Models {
+				out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderChatGPT, Model: m.Slug}, Name: m.Name, Images: true})
+			}
+			return out, nil
+		})
 	}
-	if cfg.LocalBaseURL != "" {
-		out = append(out, e.localModels(ctx, cfg)...)
+	if cfg.LocalBaseURL != "" && !hidden(config.ProviderLocal) {
+		sources = append(sources, func() ([]ModelOption, error) { return e.localModels(ctx, cfg), nil })
 	}
-	var agentErr error
 	for _, a := range agents.Installed() {
-		if cfg.Agents[string(a.Kind)].On {
-			list, err := e.AgentModels(ctx, a.Kind)
-			agentErr = errors.Join(agentErr, err)
-			out = append(out, list...)
+		if cfg.Agents[string(a.Kind)].On && !hidden(a.Kind) {
+			sources = append(sources, func() ([]ModelOption, error) { return e.AgentModels(ctx, a.Kind) })
 		}
 	}
-	if cfg.EffectiveOpenRouterKey() == "" {
-		return out, agentErr
+	if cfg.EffectiveOpenRouterKey() != "" && !hidden(config.ProviderOpenRouter) {
+		sources = append(sources, func() ([]ModelOption, error) {
+			catalog, err := e.openRouterCatalog(ctx)
+			return slices.DeleteFunc(slices.Clone(catalog), func(m ModelOption) bool { return !m.tools }), err
+		})
 	}
-	catalog, err := e.openRouterCatalog(ctx)
-	for _, m := range catalog {
-		if m.tools {
-			out = append(out, m)
+	lists, errs := make([][]ModelOption, len(sources)), make([]error, len(sources))
+	var wg sync.WaitGroup
+	for i, list := range sources {
+		wg.Go(func() { lists[i], errs[i] = list() })
+	}
+	wg.Wait()
+	return append([]ModelOption{}, slices.Concat(lists...)...), errors.Join(errs...)
+}
+
+// HideModels leaves a provider out of the model picker, or brings it back.
+// Chats that already use it keep it.
+func (e *Engine) HideModels(p config.ProviderKind, hide bool) error {
+	if !p.Valid() {
+		return errModelChoice
+	}
+	_, err := e.Settings.Update(func(cfg *config.Settings) {
+		list := slices.DeleteFunc(slices.Clone(cfg.HiddenProviders), func(v config.ProviderKind) bool { return v == p })
+		if hide {
+			list = append(list, p)
 		}
+		cfg.HiddenProviders = list
+	})
+	if err == nil {
+		e.Changed()
 	}
-	return out, errors.Join(agentErr, err)
+	return err
 }
 
 func localRoot(base string) string {

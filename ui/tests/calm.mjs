@@ -189,8 +189,44 @@ try {
 
     // The model is inside the composer, and can be changed there.
     await by('button', 'Change model. Now using Test model').click();
-    await page.getByRole('dialog', { name: 'Model for this chat' }).waitFor();
+    const models = page.getByRole('dialog', { name: 'Model for this chat' });
+    // A provider that is no longer paid for can be put away, and brought back.
+    await models.getByRole('button', { name: 'Hide On your computer' }).click();
+    await models.getByRole('button', { name: 'Show On your computer' }).waitFor();
+    assert.equal(await models.getByRole('button', { name: /^Test model/ }).count(), 0);
+    await computer.look('models-hidden');
+    await models.getByRole('button', { name: 'Show On your computer' }).click();
+    await models.getByRole('button', { name: /^Test model/ }).waitFor();
+    await computer.look('models');
     await page.keyboard.press('Escape');
+    // The list shows at once the next time, even while the providers are slow.
+    await page.route('**/api/models', () => {});
+    await by('button', 'Change model. Now using Test model').click();
+    await models.getByRole('button', { name: /^Test model/ }).waitFor();
+    await page.unroute('**/api/models');
+    await page.keyboard.press('Escape');
+
+    // A photo straight from a camera is shrunk instead of refused.
+    const photo = await page.evaluate(async () => {
+      const c = Object.assign(document.createElement('canvas'), { width: 4032, height: 3024 });
+      const p = c.getContext('2d');
+      const noise = p.createImageData(4032, 3024);
+      for (let i = 0; i < noise.data.length; i++) noise.data[i] = i % 4 === 3 ? 255 : Math.random() * 255;
+      p.putImageData(noise, 0, 0);
+      return c.toDataURL('image/jpeg', 0.95).split(',')[1];
+    });
+    const camera = Buffer.from(photo, 'base64');
+    assert.ok(camera.length > 4 * 1024 * 1024, 'the test photo is over the old limit');
+    await page.locator('input[type=file]').last().setInputFiles({ name: 'IMG_1.jpeg', mimeType: 'image/jpeg', buffer: camera });
+    await page.getByText('IMG_1.jpg').first().waitFor({ state: 'attached' });
+    const sent = page.waitForRequest((r) => r.url().endsWith('/api/chat') && r.method() === 'POST');
+    await computer.say('What is in this photo?', 'Just noise.');
+    const [picture] = (await sent).postDataJSON().attachments;
+    assert.equal(picture.media_type, 'image/jpeg');
+    assert.ok(picture.data.length < 4 * 1024 * 1024, 'the photo was shrunk');
+    await page.getByText('Just noise.').first().waitFor();
+    await side.getByRole('button', { name: /New chat/ }).click();
+    await computer.title.waitFor();
 
     // The file explorer opens Breeze by default, showing real notes (.md) and pages (.html) alongside linked folders.
     const row = (name) => side.locator('.studio-tree-row').filter({ has: page.getByTitle(name, { exact: true }) });

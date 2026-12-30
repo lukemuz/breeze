@@ -181,6 +181,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/chat/notes", s.handleChatNotes)
 	m.HandleFunc("POST /api/chat/model", s.handleChatModel)
 	m.HandleFunc("GET /api/models", s.handleModels)
+	m.HandleFunc("POST /api/models/hide", s.handleHideModels)
 	m.HandleFunc("GET /api/chat/commands", s.handleChatCommands)
 	m.HandleFunc("POST /api/chat/effort", s.handleChatEffort)
 	m.HandleFunc("POST /api/chat/search", s.handleSearch)

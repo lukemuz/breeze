@@ -37,6 +37,9 @@ export function modelName(m?: ModelChoice, options: ModelOption[] = []): string 
 export const providerName = (id: string) =>
   isAgent(id) ? 'Installed agent' : ({ chatgpt: 'ChatGPT plan', local: 'On your computer', openrouter: 'OpenRouter' })[id] ?? id;
 
+/** The name of a whole group of models. */
+export const sourceName = (id: string) => AGENTS[id] ?? providerName(id);
+
 export function priceLabel(m: ModelOption): string {
   if (isAgent(m.provider)) return m.model === 'default' ? 'Its own default model' : AGENTS[m.provider];
   if (m.provider === 'chatgpt') return 'Included in your plan';
@@ -48,6 +51,8 @@ export function priceLabel(m: ModelOption): string {
 
 interface ModelGroup {
   title: string;
+  /** Whose models these are, if they can be hidden together. */
+  provider?: string;
   items: ModelOption[];
 }
 
@@ -74,10 +79,10 @@ export function modelGroups(options: ModelOption[], favorites: string[], query: 
   );
   return [
     { title: 'Favorites', items: starred },
-    { title: 'Your ChatGPT plan', items: rest.filter((o) => o.provider === 'chatgpt') },
+    { title: 'Your ChatGPT plan', provider: 'chatgpt', items: rest.filter((o) => o.provider === 'chatgpt') },
     { title: 'Installed agents', items: rest.filter((o) => isAgent(o.provider) && o.model === 'default') },
-    ...Object.entries(AGENTS).map(([id, title]) => ({ title, items: rest.filter((o) => o.provider === id && o.model !== 'default') })),
-    { title: 'On your computer', items: rest.filter((o) => o.provider === 'local') },
-    { title: 'Newest on OpenRouter', items: recent },
+    ...Object.entries(AGENTS).map(([id, title]) => ({ title, provider: id, items: rest.filter((o) => o.provider === id && o.model !== 'default') })),
+    { title: 'On your computer', provider: 'local', items: rest.filter((o) => o.provider === 'local') },
+    { title: 'Newest on OpenRouter', provider: 'openrouter', items: recent },
   ].filter((g) => g.items.length);
 }

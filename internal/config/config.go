@@ -60,6 +60,8 @@ type Settings struct {
 	DefaultProvider ProviderKind `json:"-"`
 	// FavoriteModels are "provider:model" keys shown first in the picker.
 	FavoriteModels []string `json:"favorite_models,omitempty"`
+	// HiddenProviders are left out of the model picker.
+	HiddenProviders []ProviderKind `json:"hidden_providers,omitempty"`
 	// Pins are the notes and files kept at the top, as note:ID or
 	// file:FOLDER/PATH. Pages keep their own mark.
 	Pins             []string               `json:"pins,omitempty"`
@@ -130,6 +132,7 @@ type PublicSettings struct {
 	Provider            ProviderKind           `json:"provider"`
 	OpenRouterModel     string                 `json:"openrouter_model"`
 	FavoriteModels      []string               `json:"favorite_models"`
+	HiddenProviders     []ProviderKind         `json:"hidden_providers"`
 	HasLocalAPIKey      bool                   `json:"has_local_api_key"`
 	HasOpenRouterAPIKey bool                   `json:"has_openrouter_api_key"`
 	LocalBaseURL        string                 `json:"local_base_url"`
@@ -193,6 +196,7 @@ func (s Settings) Public() PublicSettings {
 		Provider:            s.Provider,
 		OpenRouterModel:     s.OpenRouterModel,
 		FavoriteModels:      append([]string{}, s.FavoriteModels...),
+		HiddenProviders:     append([]ProviderKind{}, s.HiddenProviders...),
 		HasLocalAPIKey:      s.LocalAPIKey != "",
 		HasOpenRouterAPIKey: s.EffectiveOpenRouterKey() != "",
 		LocalBaseURL:        s.LocalBaseURL,

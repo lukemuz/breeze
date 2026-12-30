@@ -40,6 +40,7 @@ import { Saved } from '../components/Saved';
 import { UserMessage } from '../components/UserMessage';
 import { Waiting } from '../components/Waiting';
 import { activeAgents, isAgent, modelKey, modelName } from '../lib/models';
+import { shrinkPhoto } from '../lib/photo';
 import { VoiceButton } from '../components/VoiceButton';
 import { Work } from '../calm/Work';
 import {
@@ -57,14 +58,11 @@ type PendingAttachment = AttachmentInput & { previewUrl?: string };
 
 const MAX_ATTACHMENTS = 4;
 
-function readFileAsAttachment(file: File): Promise<PendingAttachment> {
+async function readFileAsAttachment(original: File): Promise<PendingAttachment> {
+  const file = original.type.startsWith('image/') ? await shrinkPhoto(original) : original;
   return new Promise((resolve, reject) => {
     const isImage = file.type.startsWith('image/');
     const isPDF = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    if (isImage && file.size > 4 * 1024 * 1024) {
-      reject(new Error(`${file.name} exceeds the 4 MiB image limit`));
-      return;
-    }
     if (isPDF && file.size > 6 * 1024 * 1024) {
       reject(new Error(`${file.name} exceeds the 6 MiB PDF limit`));
       return;

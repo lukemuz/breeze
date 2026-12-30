@@ -13,7 +13,7 @@
 
 **Settings → Model** sets the default for chats. Choose ChatGPT, OpenRouter, Local or an installed agent. The [README](../README.md#choose-a-model) says what each one needs.
 
-- **Switch in one chat:** choose the model name at the message box. The list covers your ChatGPT plan, local server, enabled agents and OpenRouter models with prices. Star the ones you use most. The new model receives the earlier messages.
+- **Switch in one chat:** choose the model name at the message box. The list covers your ChatGPT plan, local server, enabled agents and OpenRouter models with prices. Star the ones you use most, and choose **Hide** beside a provider you no longer use. The new model receives the earlier messages.
 - **Compare answers:** the round arrow under the latest answer opens **Retry** and **Retry with another model…**. Step between answers with **‹ 1/2 ›**. The chat continues from the one you can see. An answer that changed something can't be retried, so send a follow-up instead.
 - **Reword a message:** choose the pencil under it. **‹ 1/2 ›** brings back the earlier wording and everything after it.
 - **Long chats:** when a chat outgrows the model, Breeze has the oldest messages condensed and sends that instead. You still see and can search the originals.
@@ -101,7 +101,7 @@ Choose Light, Dark or System appearance under **Settings → Appearance**, where
 - Type `/` at the start of the composer to see Breeze commands. Use the arrow keys and Enter or click a command. Escape dismisses the list. Try `/model`, `/new`, `/library`, `/search`, `/today`, `/settings`, `/notes` or `/attach`.
 - In the chat’s **…** menu, **Archive** keeps the conversation for later. **Delete chat** permanently removes its messages, alternate versions, attachments and scheduled checks from Breeze after confirmation. To delete an archived chat, open it under **Archived chats**. Saved notes, memory and artifacts remain. External services and installed agents may retain their own history.
 - **Find a chat:** the list is beside the conversation, or behind the top-left button on a phone. **Ctrl+K** (**⌘K** on a Mac) finds folder and note titles and searches every chat, archived ones included. Use quotes for an exact phrase. You can also just ask Breeze what you discussed.
-- **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: images up to 4 MB, PDFs up to 6 MB (these need `pdftotext`) and text files.
+- **Attach:** choose **+**, paste a screenshot or drop in files. Up to four per message: photos and other images of any usual size (large ones are shrunk before sending), PDFs up to 6 MB (these need `pdftotext`) and text files.
 - **Attach a note:** also under **+**. Breeze reads its current text with every message until you remove it.
 - **Speak:** choose the microphone or press **Alt+V**. This uses your browser's speech recognition, or a server of your own set in **Settings → Voice input**.
 - **Keep an answer:** the bookmark under it saves it as a note or a decision.

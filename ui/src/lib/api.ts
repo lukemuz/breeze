@@ -394,6 +394,8 @@ export interface PublicSettings {
   agents: Record<string, { on: boolean; model?: string }>;
   openrouter_model: string;
   favorite_models?: string[];
+  /** Providers left out of the model picker. */
+  hidden_providers?: string[];
   has_openrouter_api_key: boolean;
   has_local_api_key: boolean;
   local_base_url: string;
@@ -581,6 +583,10 @@ export class BreezeClient {
   }
   models(agent?: string): Promise<{ models: ModelOption[]; problem?: string }> {
     return this.request('/api/models' + (agent ? '?' + new URLSearchParams({ agent }) : ''));
+  }
+  /** Leaves a provider out of the model picker, or brings it back. */
+  hideModels(provider: string, hidden: boolean): Promise<{ ok: boolean }> {
+    return this.post('/api/models/hide', { provider, hidden });
   }
   /** Sets how hard the chat's model thinks. "auto" leaves it to the model. */
   setChatEffort(session: string, effort: string): Promise<{ ok: boolean }> {
