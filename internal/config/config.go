@@ -431,6 +431,10 @@ func (c ModelChoice) Apply(cfg Settings) Settings {
 		cfg.OpenRouterModel = c.Model
 	case ProviderChatGPT:
 		cfg.ChatGPTModel = c.Model
+	case ProviderLocal:
+		if c.Model != "" {
+			cfg.LocalModel = c.Model
+		}
 	default:
 		if c.Provider.IsCLI() {
 			cfg.Agents = maps.Clone(cfg.Agents)

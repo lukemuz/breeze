@@ -69,3 +69,16 @@ test('only agents that are installed and turned on can answer', () => {
   assert.deepEqual(activeAgents(state).map((a) => a.id), ['codex']);
   assert.deepEqual(activeAgents(null), []);
 });
+
+test('multiple local models stay distinct in groups, favorites and search', () => {
+  const a = { provider: 'local', model: 'qwen4-35b-a3b', name: 'qwen4-35b-a3b', images: false };
+  const b = { provider: 'local', model: 'qwen4-35b-a3b-uncensored', name: 'qwen4-35b-a3b-uncensored', images: true };
+  assert.deepEqual(
+    modelGroups([a, b], ['local:qwen4-35b-a3b-uncensored'], '').map((g) => [g.title, g.items.map((m) => m.model)]),
+    [
+      ['Favorites', ['qwen4-35b-a3b-uncensored']],
+      ['On your computer', ['qwen4-35b-a3b']],
+    ],
+  );
+  assert.deepEqual(modelGroups([a, b], [], 'uncensored')[0].items, [b]);
+});

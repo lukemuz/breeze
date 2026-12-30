@@ -146,8 +146,8 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 			out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderChatGPT, Model: m.Slug}, Name: m.Name, Images: true})
 		}
 	}
-	if cfg.LocalBaseURL != "" && cfg.LocalModel != "" {
-		out = append(out, ModelOption{ModelChoice: ModelChoice{Provider: config.ProviderLocal, Model: cfg.LocalModel}, Name: cfg.LocalModel, Images: true})
+	if cfg.LocalBaseURL != "" {
+		out = append(out, e.localModels(ctx, cfg)...)
 	}
 	var agentErr error
 	for _, a := range agents.Installed() {
@@ -167,6 +167,89 @@ func (e *Engine) Models(ctx context.Context) ([]ModelOption, error) {
 		}
 	}
 	return out, errors.Join(agentErr, err)
+}
+
+func localRoot(base string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(base), "/"), "/v1")
+}
+
+func localHTTPClient() *http.Client {
+	return &http.Client{
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// localModels asks the configured OpenAI-compatible server which models it
+// serves. If the server is unreachable or returns none, it falls back to the
+// single model named in Settings.
+func (e *Engine) localModels(ctx context.Context, cfg config.Settings) []ModelOption {
+	root := localRoot(cfg.LocalBaseURL)
+	if root == "" {
+		return nil
+	}
+	fallback := func() []ModelOption {
+		if cfg.LocalModel == "" {
+			return nil
+		}
+		return []ModelOption{{ModelChoice: ModelChoice{Provider: config.ProviderLocal, Model: cfg.LocalModel}, Name: cfg.LocalModel, Images: true}}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, root+"/v1/models", nil)
+	if err != nil {
+		return fallback()
+	}
+	if cfg.LocalAPIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.LocalAPIKey)
+	}
+	res, err := localHTTPClient().Do(req)
+	if err != nil {
+		return fallback()
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fallback()
+	}
+	var list struct {
+		Data []struct {
+			ID            string `json:"id"`
+			ContextLength int    `json:"context_length"`
+			Architecture  struct {
+				Input []string `json:"input_modalities"`
+			} `json:"architecture"`
+			Meta struct {
+				Context int `json:"n_ctx"`
+			} `json:"meta"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&list); err != nil {
+		return fallback()
+	}
+	seen := map[string]bool{}
+	var out []ModelOption
+	for _, m := range list.Data {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || len(id) > 200 || strings.ContainsAny(id, "\r\n\x00") || seen[id] {
+			continue
+		}
+		seen[id] = true
+		images := len(m.Architecture.Input) == 0 || slices.Contains(m.Architecture.Input, "image")
+		out = append(out, ModelOption{
+			ModelChoice: ModelChoice{Provider: config.ProviderLocal, Model: id},
+			Name:        id,
+			Context:     cmp.Or(m.ContextLength, m.Meta.Context),
+			Images:      images,
+		})
+	}
+	if len(out) == 0 {
+		return fallback()
+	}
+	if idx := slices.IndexFunc(out, func(o ModelOption) bool { return o.Model == cfg.LocalModel }); idx > 0 {
+		def := out[idx]
+		copy(out[1:idx+1], out[:idx])
+		out[0] = def
+	}
+	return out
 }
 
 func (e *Engine) AgentModels(ctx context.Context, provider config.ProviderKind) ([]ModelOption, error) {
@@ -257,6 +340,9 @@ func (e *Engine) checkChoice(ctx context.Context, c ModelChoice) error {
 			return errModelChoice
 		}
 	case config.ProviderLocal:
+		if len(c.Model) > 200 || strings.ContainsAny(c.Model, "\r\n\x00") {
+			return errModelChoice
+		}
 	case config.ProviderAntigravity, config.ProviderClaudeCode, config.ProviderCodex:
 		list, _ := e.AgentModels(ctx, c.Provider)
 		if !slices.ContainsFunc(list, func(o ModelOption) bool { return o.ModelChoice == c }) {
@@ -284,9 +370,6 @@ func (e *Engine) SetChatModel(ctx context.Context, session string, c ModelChoice
 		c = ModelChoice{}
 	} else if err := e.checkChoice(ctx, c); err != nil {
 		return err
-	}
-	if c.Provider == config.ProviderLocal {
-		c.Model = "" // Always the local model in Settings.
 	}
 	// The effort goes along to another model of the same agent.
 	model := e.resolved(c.Apply(e.Settings.Get()))

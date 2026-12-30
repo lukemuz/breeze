@@ -32,6 +32,12 @@ func TestModelEndpoints(t *testing.T) {
 	if st.ChatModel.Default || st.ChatModel.Provider != "local" || st.ChatModel.Model == "" || len(st.Settings.FavoriteModels) != 1 {
 		t.Fatalf("state %+v %+v", st.ChatModel, st.Settings.FavoriteModels)
 	}
+	if res := e.do(t, http.MethodPost, "/api/chat/model", map[string]any{"provider": "local", "model": "qwen4-35b-a3b-uncensored"}); res.StatusCode != 200 {
+		t.Fatalf("specific local model = %d", res.StatusCode)
+	}
+	if st = e.state(t); st.ChatModel.Default || st.ChatModel.Provider != "local" || st.ChatModel.Model != "qwen4-35b-a3b-uncensored" {
+		t.Fatalf("specific local model state %+v", st.ChatModel)
+	}
 	if res := e.do(t, http.MethodGet, "/api/models", nil, "Authorization", ""); res.StatusCode != 401 {
 		t.Errorf("models without a token = %d", res.StatusCode)
 	}

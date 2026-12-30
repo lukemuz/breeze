@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -370,5 +373,105 @@ func TestChatModelKeepsToolApprovals(t *testing.T) {
 		if ran := strings.Contains(calls(), "reserve"); ran == switched {
 			t.Errorf("settings switched=%v, approved action ran=%v", switched, ran)
 		}
+	}
+}
+
+func TestLocalModelsDiscoveryAndPerChatSelection(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "")
+	key := filepath.Join(t.TempDir(), "vault")
+	if err := os.WriteFile(key, make([]byte, 32), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BREEZE_CONNECTION_KEY_FILE", key)
+	var authHeader, propsQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader = r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"object":"list","data":[
+				{"id":"qwen4-35b-a3b-uncensored","context_length":65536,"architecture":{"input_modalities":["text","image"]}},
+				{"id":"qwen4-35b-a3b","architecture":{"input_modalities":["text"]},"meta":{"n_ctx":65536}},
+				{"id":"qwen4-unloaded","context_length":65536,"architecture":{"input_modalities":["text"]}},
+				{"id":"qwen4-35b-a3b"},
+				{"id":"bad\nid"}
+			]}`)
+		case "/props":
+			propsQuery = r.URL.RawQuery
+			switch r.URL.Query().Get("model") {
+			case "qwen4-35b-a3b-uncensored":
+				_, _ = io.WriteString(w, `{"default_generation_settings":{"n_ctx":65536},"modalities":{"vision":true}}`)
+			case "qwen4-35b-a3b":
+				_, _ = io.WriteString(w, `{"default_generation_settings":{"n_ctx":32768},"modalities":{"vision":false}}`)
+			default:
+				http.Error(w, "unloaded", http.StatusBadRequest)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	e := newTestEngine(t)
+	if _, err := e.Settings.Update(func(s *config.Settings) {
+		s.Provider = config.ProviderLocal
+		s.LocalBaseURL = srv.URL + "/v1"
+		s.LocalModel = "qwen4-35b-a3b"
+		s.LocalAPIKey = "secret-local"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := e.Models(t.Context())
+	if err != nil || len(list) != 3 {
+		t.Fatalf("models %+v %v", list, err)
+	}
+	if authHeader != "Bearer secret-local" {
+		t.Fatalf("missing auth header %q", authHeader)
+	}
+	if list[0].Model != "qwen4-35b-a3b" || list[0].Images || list[0].Context != 65536 {
+		t.Fatalf("default local model should come first: %+v", list[0])
+	}
+	if list[1].Model != "qwen4-35b-a3b-uncensored" || !list[1].Images || list[1].Context != 65536 {
+		t.Fatalf("second local model wrong: %+v", list[1])
+	}
+
+	ctx := t.Context()
+	other, err := e.CreateThread(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uncensored := ModelChoice{Provider: config.ProviderLocal, Model: "qwen4-35b-a3b-uncensored"}
+	if err := e.SetChatModel(ctx, other.ID, uncensored); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetChatModel(ctx, other.ID, ModelChoice{Provider: config.ProviderLocal, Model: "bad\nname"}); err == nil {
+		t.Fatal("accepted control character in local model")
+	}
+	if m := e.ChatModel(ctx, other.ID); m.Default || m.ModelChoice != uncensored {
+		t.Fatalf("other chat model %+v", m)
+	}
+	if m := e.ChatModel(ctx, MainSession); !m.Default || m.Model != "qwen4-35b-a3b" {
+		t.Fatalf("main chat model changed %+v", m)
+	}
+	if _, model, err := e.providerFor(uncensored.Apply(e.Settings.Get()), false); err != nil || model != "qwen4-35b-a3b-uncensored" {
+		t.Fatalf("providerFor returned %q %v", model, err)
+	}
+	if limit, images := e.chatLimit(ctx, uncensored.Apply(e.Settings.Get())); limit != 40_000 || !images || propsQuery != "model=qwen4-35b-a3b-uncensored&autoload=false" {
+		t.Fatalf("uncensored limit=%d images=%v query=%q", limit, images, propsQuery)
+	}
+	if limit, images := e.chatLimit(ctx, e.Settings.Get()); limit != 12_576 || images {
+		t.Fatalf("default local limit=%d images=%v", limit, images)
+	}
+	// An unloaded router model falls back to /v1/models metadata without autoloading.
+	unloaded := ModelChoice{Provider: config.ProviderLocal, Model: "qwen4-unloaded"}
+	if limit, images := e.chatLimit(ctx, unloaded.Apply(e.Settings.Get())); limit != 40_000 || images {
+		t.Fatalf("unloaded local limit=%d images=%v", limit, images)
+	}
+	// Selecting local without a model name still follows Settings.
+	if err := e.SetChatModel(ctx, other.ID, ModelChoice{Provider: config.ProviderLocal}); err != nil {
+		t.Fatal(err)
+	}
+	if m := e.ChatModel(ctx, other.ID); m.Default || m.Model != "qwen4-35b-a3b" {
+		t.Fatalf("empty local model did not resolve to default: %+v", m)
 	}
 }
